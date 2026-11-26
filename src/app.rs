@@ -24,6 +24,8 @@ struct Settings {
     #[serde(alias = "hud_opacity")]
     hud_background_transparency: f32,
     telemetry_setup_seen: bool,
+    /// How much the overlay bends toward the screen edge, like the game's visor HUD.
+    visor_curve: f32,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
             overlay_position: None,
             hud_background_transparency: 1.,
             telemetry_setup_seen: false,
+            visor_curve: 0.12,
         }
     }
 }
@@ -113,6 +116,7 @@ pub struct StarWing {
     adjust_overlay: bool,
     reset_overlay: bool,
     overlay_height: f32,
+    overlay_width: f32,
     api: Option<Api>,
     session: Option<Session>,
     pairing: Option<(String, Url)>,
@@ -154,6 +158,7 @@ impl StarWing {
             adjust_overlay: false,
             reset_overlay: false,
             overlay_height: 300.,
+            overlay_width: 420.,
             api: None,
             session: None,
             pairing: None,
@@ -709,6 +714,13 @@ impl StarWing {
                     .text("Overlay transparency")
                     .custom_formatter(|value, _| format!("{:.0}%", value * 100.)),
             );
+            if !self.wayland {
+                ui.add(
+                    egui::Slider::new(&mut self.settings.visor_curve, 0.0..=0.4)
+                        .text("Visor curve")
+                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.)),
+                );
+            }
         }
         if self.show_overlay && !self.wayland {
             ui.horizontal(|ui| {
@@ -735,10 +747,16 @@ impl StarWing {
         let lock = !self.adjust_overlay;
         let transparency = self.settings.hud_background_transparency;
         let wayland = self.wayland;
+        // The Wayland companion is a normal window, so it stays flat.
+        let visor = if wayland {
+            0.
+        } else {
+            self.settings.visor_curve.clamp(0., 0.4)
+        };
         let mut builder = ViewportBuilder::default()
             .with_title(title.clone())
             .with_transparent(true)
-            .with_inner_size([420., self.overlay_height])
+            .with_inner_size([self.overlay_width, self.overlay_height * (1. + visor)])
             .with_min_inner_size([300., 60.]);
         if !wayland {
             builder = builder
@@ -769,7 +787,7 @@ impl StarWing {
             {
                 self.settings.overlay_position = Some([rect.min.x, rect.min.y]);
             }
-            let height = egui::CentralPanel::default()
+            let size = egui::CentralPanel::default()
                 .frame(Frame::new().inner_margin(3))
                 .show(ctx, |ui| {
                     hud::paint(
@@ -780,13 +798,27 @@ impl StarWing {
                         !wayland && !lock,
                         // Windows fades the whole window instead (see set_overlay_opacity).
                         if cfg!(windows) { 0. } else { transparency },
+                        !wayland,
                     )
                 })
                 .inner;
             // Fit the borderless overlay to its cards so nothing is clipped or scrolled.
             // ponytail: capped at 1000 px; add scrolling if wings get larger than that.
             if !wayland {
-                self.overlay_height = (height + 6.).clamp(60., 1000.).ceil();
+                self.overlay_height = (size.y + 6.).clamp(60., 1000.).ceil();
+                // Right edge of the widest row, plus the card's right padding and frame.
+                self.overlay_width = (size.x + 12.).clamp(300., 1600.).ceil();
+                // ponytail: picks the side from the monitor egui reports; on multi-monitor
+                // setups that may be the wrong monitor. Offer a left/right toggle if it is.
+                let left_edge = ctx.input(|input| {
+                    let viewport = input.viewport();
+                    match (viewport.outer_rect, viewport.monitor_size) {
+                        (Some(rect), Some(monitor)) => rect.center().x < monitor.x / 2.,
+                        _ => true,
+                    }
+                });
+                let content = egui::vec2(self.overlay_width, self.overlay_height);
+                hud::visor_warp(ctx, content, left_edge, visor);
             }
             #[cfg(windows)]
             set_overlay_opacity(&title, 1. - transparency * 0.85);

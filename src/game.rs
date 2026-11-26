@@ -171,6 +171,7 @@ pub struct ShipHud {
     /// (label, state) where state is 1 nominal … 6 major on.
     pub annunciators: Vec<(&'static str, i32)>,
     pub power_off: Vec<&'static str>,
+    pub shields_off: bool,
     pub altitude: Option<f32>,
     pub vertical_speed: Option<f32>,
     pub g_load: Option<f32>,
@@ -357,6 +358,7 @@ fn ship_hud(
             .collect();
         }
         if let Some(power) = &vehicle.power {
+            ship.shields_off = !power.shield_generators;
             ship.power_off = [
                 ("PLANT", power.powerplants),
                 ("ENG", power.engines),

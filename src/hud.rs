@@ -7,9 +7,69 @@ use eframe::egui::{
     vec2,
 };
 use std::{
+    cell::Cell,
     f32::consts::{FRAC_PI_2, TAU},
     sync::Arc,
 };
+
+thread_local! {
+    /// Set while painting the overlay: rows stay on one line and the right edge of the
+    /// widest row is recorded, so the overlay can size itself to fit.
+    static NO_WRAP: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// Bends the overlay like the game's visor HUD: the side nearest the screen edge is
+/// stretched taller, easing off to no stretch on the inner side. Every shape (text too) is
+/// tessellated into a mesh and its vertices moved, so this runs after the overlay painted.
+/// `content` is the unwarped size; the window must be `content.y * (1 + strength)` tall.
+pub fn visor_warp(ctx: &egui::Context, content: egui::Vec2, left_edge: bool, strength: f32) {
+    use egui::{Mesh, epaint::Tessellator, layers::ShapeIdx};
+    if strength <= 0. || content.x <= 0. {
+        return;
+    }
+    let font_size = ctx.fonts(|fonts| fonts.font_image_size());
+    // Pre-rasterized discs only speed up small circles, and their atlas isn't reachable here.
+    let options = egui::epaint::TessellationOptions {
+        prerasterized_discs: false,
+        ..ctx.tessellation_options(|options| *options)
+    };
+    let mut tessellator = Tessellator::new(ctx.pixels_per_point(), options, font_size, Vec::new());
+    let middle = content.y * (1. + strength) / 2.;
+    let warp = |point: Pos2| {
+        let across = (point.x / content.x).clamp(0., 1.);
+        let edge = if left_edge { 1. - across } else { across };
+        let scale = 1. + strength * edge;
+        pos2(point.x, middle + (point.y - content.y / 2.) * scale)
+    };
+    ctx.graphics_mut(|layers| {
+        let list = layers.entry(egui::LayerId::background());
+        for index in 0..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(index), |clipped| {
+                let mut mesh = Mesh::default();
+                let shape = std::mem::replace(&mut clipped.shape, Shape::Noop);
+                tessellator.tessellate_shape(shape, &mut mesh);
+                for vertex in &mut mesh.vertices {
+                    vertex.pos = warp(vertex.pos);
+                }
+                clipped.shape = Shape::mesh(mesh);
+                clipped.clip_rect = Rect::EVERYTHING;
+            });
+        }
+    });
+}
+
+/// A row of card items: wraps in the main window, stays on one line in the overlay.
+fn flow(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    match NO_WRAP.get() {
+        Some(widest) => {
+            let right = ui.horizontal(add).response.rect.right();
+            NO_WRAP.set(Some(widest.max(right)));
+        }
+        None => {
+            ui.horizontal_wrapped(add);
+        }
+    }
+}
 
 // NERV/MAGI-style palette (see reference/nerv-magi/src/tv/gfx.rs).
 pub const ORANGE: Color32 = Color32::from_rgb(255, 153, 0);
@@ -131,15 +191,20 @@ pub fn paint(
     local: Option<&HudTelemetry>,
     movable: bool,
     background_transparency: f32,
-) -> f32 {
+    fit: bool,
+) -> egui::Vec2 {
     let alpha = (255. * (1. - background_transparency.clamp(0., 1.))).round() as u8;
     // Not pure black: the Windows overlay keys pure black out as see-through.
     let background = Color32::from_rgba_unmultiplied(6, 6, 6, alpha);
     let top = ui.cursor().top();
     header(ui, wing, view, movable, |_| {});
-    let members = view
+    // The overlay is for flying: only wingmates who are online.
+    let members: Vec<_> = view
         .filter(|view| view.connection == Connection::Connected)
-        .map_or(&[][..], |view| view.members.as_slice());
+        .map_or(&[][..], |view| view.members.as_slice())
+        .iter()
+        .filter(|member| member.connected())
+        .collect();
     let huds: Vec<_> = members.iter().map(|member| member.hud()).collect();
     let mut people: Vec<Person> = local
         .map(|local| ("YOU", Some(local), ""))
@@ -153,7 +218,9 @@ pub fn paint(
         };
         (member.display_name.as_str(), hud.as_deref(), status)
     }));
+    NO_WRAP.set(fit.then_some(0.));
     crewed_cards(ui, &people, background, |_, _| {});
+    let widest = NO_WRAP.take().unwrap_or(0.);
     match view {
         Some(view) if view.connection != Connection::Connected => {
             notice(ui, "WING LINK UNAVAILABLE", RED, background)
@@ -163,7 +230,7 @@ pub fn paint(
         }
         _ => {}
     }
-    ui.cursor().top() - top
+    vec2(widest, ui.cursor().top() - top)
 }
 
 /// (name, telemetry, status when there's no telemetry).
@@ -180,10 +247,16 @@ pub fn crewed_cards(
     const MIN_CARD_WIDTH: f32 = 380.;
     const GAP: f32 = 6.;
     let huds: Vec<_> = people.iter().map(|person| person.1).collect();
-    let groups = ship_groups(&huds);
+    let mut groups = ship_groups(&huds);
+    // Offline people last; the sort is stable so everyone else keeps their order.
+    groups.sort_by_key(|group| people[group[0]].2 == "OFFLINE");
     // Wide windows lay cards side by side; narrow ones (and the overlay) keep one column.
     let available = ui.available_width();
-    let columns = (((available + GAP) / (MIN_CARD_WIDTH + GAP)).floor() as usize).max(1);
+    let columns = if NO_WRAP.get().is_some() {
+        1
+    } else {
+        (((available + GAP) / (MIN_CARD_WIDTH + GAP)).floor() as usize).max(1)
+    };
     let width = (available - GAP * (columns - 1) as f32) / columns as f32;
     for row in groups.chunks(columns) {
         ui.horizontal_top(|ui| {
@@ -345,7 +418,7 @@ pub fn card(
         ui.horizontal_top(|ui| {
             badge(ui, mode);
             ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
+                flow(ui, |ui| {
                     ui.label(text(name, 17., WHITE));
                     tag(ui, &state, accent, 12.);
                     if let Some(detail) = detail {
@@ -406,18 +479,23 @@ fn ship_rows(ui: &mut Ui, ship: &ShipHud) {
         shield_display(ui, ship);
         ring(ui, "HEALTH", ship.crew_health);
         ring(ui, "H2", ship.hydrogen);
-        ring(ui, "QT", ship.quantum);
+        // The game often sends no quantum fuel; keep the slot so missing data reads as "--".
+        if ship.kind.is_none() {
+            ring_slot(ui, "QT", ship.quantum);
+        } else {
+            ring(ui, "QT", ship.quantum);
+        }
         ring(ui, "BOOST", ship.boost);
     });
     if !ship.annunciators.is_empty() {
-        ui.horizontal_wrapped(|ui| {
+        flow(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(3., 3.);
             for (label, state) in &ship.annunciators {
                 lamp(ui, label, *state);
             }
         });
     }
-    ui.horizontal_wrapped(|ui| {
+    flow(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(4., 3.);
         ship_tags(ui, ship);
     });
@@ -538,13 +616,13 @@ fn shield_color(percent: f32) -> Color32 {
 /// Front/back/left/right shield faces around the hull percentage.
 fn shield_display(ui: &mut Ui, ship: &ShipHud) {
     // ponytail: assumes the game lists faces front, back, left, right; unverified in combat.
+    // Always drawn on ship cards: grey with "--" when the game sends nothing (shields are
+    // only reported while up), dark red when the shield generators are unpowered.
     let faces: Option<[f32; 4]> = match ship.shield_faces.as_slice() {
         [front, back, left, right, ..] => Some([*front, *back, *left, *right]),
+        _ if ship.shields_off => Some([0.; 4]),
         _ => ship.shields.map(|level| [level; 4]),
     };
-    if faces.is_none() && ship.hull.is_none() {
-        return;
-    }
     let (rect, _) = ui.allocate_exact_size(vec2(62., 62.), Sense::hover());
     let painter = ui.painter();
     let c = pos2(rect.center().x, rect.top() + 25.);
@@ -614,7 +692,7 @@ pub fn crew_row(ui: &mut Ui, name: &str, telemetry: Option<&HudTelemetry>) {
     let Some(HudTelemetry::Ship(ship)) = telemetry else {
         return;
     };
-    ui.horizontal_wrapped(|ui| {
+    flow(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 6.;
         ui.label(text(name, 14., WHITE));
         match ship.life {
@@ -657,14 +735,14 @@ pub fn ship_groups(huds: &[Option<&HudTelemetry>]) -> Vec<Vec<usize>> {
 }
 
 fn gauges(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
+    flow(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(4., 2.);
         add(ui);
     });
 }
 
 fn readouts(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
+    flow(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 10.;
         add(ui);
     });
@@ -682,14 +760,20 @@ fn level(value: f32) -> Color32 {
 
 /// Segmented circular gauge, filled clockwise from the top.
 fn ring(ui: &mut Ui, label: &str, value: Option<f32>) {
+    if value.is_some() {
+        ring_slot(ui, label, value);
+    }
+}
+
+/// A ring that is drawn even without data: unlit with "--" when `value` is None.
+fn ring_slot(ui: &mut Ui, label: &str, value: Option<f32>) {
     const SEGMENTS: usize = 20;
     const RADIUS: f32 = 17.;
-    let Some(value) = value else { return };
     let (rect, _) = ui.allocate_exact_size(vec2(44., 54.), Sense::hover());
     let painter = ui.painter();
     let center = pos2(rect.center().x, rect.top() + RADIUS + 3.);
-    let color = level(value);
-    let lit = (value / 100. * SEGMENTS as f32).round() as usize;
+    let color = value.map_or(GREY, level);
+    let lit = value.map_or(0, |value| (value / 100. * SEGMENTS as f32).round() as usize);
     let gap = 0.05;
     for segment in 0..SEGMENTS {
         let start = segment as f32 / SEGMENTS as f32 * TAU - FRAC_PI_2 + gap;
@@ -708,13 +792,14 @@ fn ring(ui: &mut Ui, label: &str, value: Option<f32>) {
         RADIUS - 5.,
         Stroke::new(0.6, ORANGE.gamma_multiply(0.4)),
     );
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        format!("{value:.0}"),
-        font(14.),
-        if value <= 20. { RED } else { WHITE },
-    );
+    let (number, ink) = match value {
+        Some(value) => (
+            format!("{value:.0}"),
+            if value <= 20. { RED } else { WHITE },
+        ),
+        None => ("--".into(), GREY),
+    };
+    painter.text(center, Align2::CENTER_CENTER, number, font(14.), ink);
     painter.text(
         pos2(center.x, rect.bottom()),
         Align2::CENTER_BOTTOM,
@@ -911,7 +996,7 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(Frame::NONE)
                     .show(ctx, |ui| {
-                        paint(ui, None, None, Some(&actor), false, transparency);
+                        paint(ui, None, None, Some(&actor), false, transparency, true);
                     });
             })
             .shapes
