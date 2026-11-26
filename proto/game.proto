@@ -1,0 +1,196 @@
+syntax = "proto3";
+
+package sc.game.telemetry.v1;
+
+// Wire-compatible subset of the game's local, read-only telemetry RPC.
+service GameTelemetryService {
+  rpc TelemetryStream(TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
+}
+
+message TelemetryStreamRequest {}
+
+message TelemetryStreamResponse {
+  VehicleFrame vehicle = 3;
+  WeaponsFrame weapons = 4;
+  EventsFrame events = 5;
+  ActorFrame actor = 6;
+}
+
+message EventsFrame {
+  repeated GameEvent events = 1;
+}
+
+// 1 spawn, 2 dead, 3 enter seat, 4 leave seat, 5 respawn, 6 downed.
+message GameEvent {
+  int32 type = 1;
+}
+
+message VehicleFrame {
+  VehicleState state = 2;
+}
+
+message VehicleState {
+  // Class plus the ship's entity id, e.g. RSI_Aurora_Mk2_100000000042: one per ship instance.
+  string name = 1;
+  string class_name = 2;
+  // 1 spaceship, 2 ground, 3 gravlev, 4 boat.
+  int32 type = 4;
+  bool lights_enabled = 5;
+  Doors doors = 6;
+  Annunciators annunciators = 7;
+  VehicleFlight flight = 8;
+  Power power = 9;
+  Shields shields = 10;
+  optional float health = 11;
+  MasterMode master_mode = 12;
+}
+
+message Doors {
+  // 1 opened, 2 closed.
+  int32 open = 1;
+  // 1 unlocked, 2 locked.
+  int32 lock = 2;
+}
+
+// 1 nominal, 2 off, 3 minor flashing, 4 minor on, 5 major flashing, 6 major on.
+message Annunciators {
+  int32 pwr = 1;
+  int32 wpn = 2;
+  int32 thr = 3;
+  int32 shld = 4;
+  int32 cool = 5;
+  int32 qdrv = 6;
+  int32 radr = 7;
+  int32 prox = 8;
+  int32 hit = 9;
+  int32 misl = 10;
+}
+
+message Power {
+  bool powerplants = 1;
+  bool engines = 2;
+  bool weapons = 3;
+  bool coolers = 4;
+  bool life_support = 5;
+  bool gravity_generators = 6;
+  bool sensors = 7;
+  bool shield_generators = 8;
+  bool shield_emitters = 9;
+}
+
+message MasterMode {
+  // 1 navigation, 2 SCM, 3 stealth.
+  int32 mode = 1;
+  bool spooled = 2;
+}
+
+message Shields {
+  optional float level = 1;
+  repeated float faces = 2;
+}
+
+message VehicleFlight {
+  FlightState state = 1;
+  FlightSettings settings = 2;
+  FlightInstruments instruments = 3;
+}
+
+// Deployment: 1 retracted, 2 deploying, 3 deployed, 4 retracting.
+message FlightState {
+  bool landed = 1;
+  optional int32 gear = 2;
+  optional int32 vtol = 3;
+  optional int32 transformation = 4;
+}
+
+message Toggle {
+  bool enabled = 1;
+  bool active = 2;
+}
+
+message FlightSettings {
+  Toggle coupled = 1;
+  Toggle esp = 2;
+  Toggle gravity_compensation = 3;
+  Toggle g_safe = 4;
+  Toggle cruise = 5;
+  Toggle speed_limiter = 7;
+  Toggle proximity_assist = 8;
+}
+
+message FlightInstruments {
+  float speed = 1;
+  optional float hydrogen_fuel = 2;
+  optional float quantum_fuel = 3;
+  Gauge g_meter = 4;
+  ThrusterBoost boost = 5;
+  optional float altitude = 6;
+  optional float radar_altitude = 7;
+  optional float vertical_speed = 8;
+  optional float atmospheric_density = 9;
+  optional float heading = 10;
+}
+
+message ThrusterBoost {
+  bool engaged = 1;
+  optional float reserves = 3;
+  bool critical = 4;
+}
+
+message WeaponsFrame {
+  string preset_name = 3;
+  repeated WeaponStatus weapons = 4;
+  repeated Countermeasure countermeasures = 5;
+}
+
+message WeaponStatus {
+  bool ready = 3;
+  bool in_preset = 4;
+}
+
+message Countermeasure {
+  int32 kind = 1;
+  uint32 remaining = 2;
+}
+
+message ActorFrame {
+  ActorVitals vitals = 1;
+  ActorState state = 2;
+  ActorEnvironment environment = 3;
+}
+
+message ActorEnvironment {
+  float external_temperature = 1;
+  float ambient_radiation_rate = 2;
+  bool breathable_atmosphere = 3;
+}
+
+message ActorVitals {
+  Gauge health = 1;
+  Gauge oxygen = 2;
+  Gauge hunger = 3;
+  Gauge thirst = 4;
+  Gauge body_temperature = 5;
+  optional float heart_rate = 7;
+  optional float gravity = 8;
+  optional float pressure = 9;
+  int32 intoxication_level = 10;
+}
+
+enum Locomotion {
+  LOCOMOTION_UNSPECIFIED = 0;
+  LOCOMOTION_ON_FOOT = 1;
+  LOCOMOTION_EVA = 2;
+  LOCOMOTION_SEATED = 3;
+}
+
+message ActorState {
+  Locomotion locomotion = 1;
+  int32 crew_role = 2;
+  string seat_name = 3;
+}
+
+message Gauge {
+  float current = 1;
+  float max = 2;
+}

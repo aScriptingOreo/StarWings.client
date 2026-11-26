@@ -1,0 +1,52 @@
+name: StarWing client
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: windows-x64
+          - runner: ubuntu-22.04
+            platform: linux-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libwayland-dev libxkbcommon-dev pkg-config
+      - name: Select Rust toolchain
+        run: rustup toolchain install 1.94.0 --profile minimal
+      - run: cargo +1.94.0 test --locked
+      - run: cargo +1.94.0 build --release --locked
+      - name: Package Windows EXE
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/release/starwing.exe dist/StarWing.exe
+          $bytes = (Get-Item dist/StarWing.exe).Length
+          "Windows x64 download size: $bytes bytes" >> $env:GITHUB_STEP_SUMMARY
+          Get-FileHash dist/StarWing.exe
+      - name: Package Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          mkdir dist
+          tar -C target/release -czf dist/starwing-linux-x64.tar.gz starwing
+          echo "Linux x64 download size: $(stat -c %s dist/starwing-linux-x64.tar.gz) bytes" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum dist/starwing-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: starwing-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error

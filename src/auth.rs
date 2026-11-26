@@ -1,0 +1,426 @@
+use reqwest::{Client, Method, StatusCode};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{fmt, time::Duration};
+use tokio::time::{Instant, sleep};
+use url::{Host, Url};
+
+#[derive(Clone)]
+pub struct Api {
+    origin: Url,
+    client: Client,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub display_name: String,
+    pub organizations: Vec<Organization>,
+    #[serde(default)]
+    pub discord_organizations: Vec<DiscordOrganization>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordOrganization {
+    pub guild_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Organization {
+    pub org_id: String,
+    pub member_id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub role: Role,
+    pub wing_id: Option<String>,
+    pub wing_name: Option<String>,
+}
+
+/// Admin owns the org, Ops sees every wing, Wing Commanders manage their own wing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Admin,
+    Ops,
+    Commander,
+    #[default]
+    #[serde(other)]
+    Member,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Admin => "ADMIN",
+            Self::Ops => "OPS",
+            Self::Commander => "WING COMMANDER",
+            Self::Member => "MEMBER",
+        }
+    }
+
+    pub fn sees_org(self) -> bool {
+        matches!(self, Self::Admin | Self::Ops)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgDetails {
+    pub you: You,
+    pub wings: Vec<Wing>,
+    pub members: Vec<RosterMember>,
+    pub discord_guild: Option<LinkedGuild>,
+    #[serde(default)]
+    pub discord_roles: Vec<DiscordRole>,
+    pub bot_install_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct You {
+    pub discord_id: String,
+    pub role: Role,
+    pub wing_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Wing {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterMember {
+    pub member_id: String,
+    pub discord_id: String,
+    pub display_name: Option<String>,
+    pub wing_id: Option<String>,
+    pub role: Role,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedGuild {
+    pub name: String,
+    pub ops_role_id: Option<String>,
+    pub commander_role_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DiscordRole {
+    pub id: String,
+    pub name: String,
+}
+
+pub enum OrgAction {
+    CreateWing(String),
+    Assign {
+        discord_id: String,
+        wing_id: Option<String>,
+    },
+    SetRoles {
+        ops: Option<String>,
+        commander: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    token: String,
+    pub code: String,
+    pub verification_url: Url,
+}
+
+#[derive(Deserialize)]
+struct Approval {
+    approved: bool,
+}
+
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: Option<StatusCode>,
+    message: String,
+}
+
+impl ApiError {
+    fn new(message: &str) -> Self {
+        Self {
+            status: None,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Api {
+    pub fn new(origin: &str) -> Result<Self, ApiError> {
+        let origin = Url::parse(origin.trim())
+            .map_err(|_| ApiError::new("Enter the StarWing server URL."))?;
+        let loopback = match origin.host() {
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(Host::Domain("localhost")) => true,
+            _ => false,
+        };
+        let secure = origin.scheme() == "https" || (loopback && origin.scheme() == "http");
+        if !secure
+            || origin.host().is_none()
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.path() != "/"
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err(ApiError::new(
+                "Enter an HTTPS server URL without a path. Local development can use HTTP.",
+            ));
+        }
+        let mut builder = Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none());
+        if loopback {
+            builder = builder.no_proxy();
+        }
+        let client = builder
+            .build()
+            .map_err(|_| ApiError::new("Could not initialize the connection."))?;
+        Ok(Self { origin, client })
+    }
+
+    pub fn origin(&self) -> &str {
+        self.origin.as_str()
+    }
+
+    pub fn live_url(&self, org_id: &str) -> Url {
+        let mut url = self.origin.clone();
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url.set_scheme(scheme).expect("valid WebSocket scheme");
+        url.path_segments_mut()
+            .expect("hierarchical origin")
+            .clear()
+            .extend(["api", "desktop", "organizations", org_id, "live"]);
+        url
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<reqwest::Response, ApiError> {
+        self.send(method, path, token, None).await
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<serde_json::Value>,
+    ) -> Result<reqwest::Response, ApiError> {
+        let url = self.origin.join(path).expect("absolute API path");
+        let mut request = self.client.request(method, url);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| ApiError::new("Could not reach the StarWing server."))?;
+        let status = response.status();
+        if !status.is_success() {
+            #[derive(Deserialize)]
+            struct Failure {
+                error: String,
+            }
+            let message = match response.json::<Failure>().await {
+                Ok(failure) => failure.error.chars().take(200).collect(),
+                Err(_) => format!("StarWing server returned HTTP {status}."),
+            };
+            return Err(ApiError {
+                status: Some(status),
+                message,
+            });
+        }
+        Ok(response)
+    }
+
+    /// Loads an org's management view, applying `action` first when given.
+    pub async fn organization(
+        &self,
+        token: &str,
+        org_id: &str,
+        action: Option<OrgAction>,
+    ) -> Result<OrgDetails, ApiError> {
+        let base = format!("/api/desktop/organizations/{org_id}");
+        let (method, path, body) = match action {
+            None => (Method::GET, base, None),
+            Some(OrgAction::CreateWing(name)) => (
+                Method::POST,
+                base + "/wings",
+                Some(serde_json::json!({ "name": name })),
+            ),
+            Some(OrgAction::Assign {
+                discord_id,
+                wing_id,
+            }) => (
+                Method::PUT,
+                format!("{base}/members/{discord_id}"),
+                Some(serde_json::json!({ "wingId": wing_id })),
+            ),
+            Some(OrgAction::SetRoles { ops, commander }) => (
+                Method::PUT,
+                base + "/roles",
+                Some(serde_json::json!({ "opsRoleId": ops, "commanderRoleId": commander })),
+            ),
+        };
+        self.send(method, &path, Some(token), body)
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an invalid response."))
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<T, ApiError> {
+        self.request(method, path, token)
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an invalid response."))
+    }
+
+    pub async fn start_pairing(&self) -> Result<Pairing, ApiError> {
+        let link: Pairing = self.json(Method::POST, "/api/desktop/links", None).await?;
+        if link.verification_url.origin() != self.origin.origin()
+            || link.verification_url.path() != "/auth/link"
+        {
+            return Err(ApiError::new("The StarWing sign-in link is invalid."));
+        }
+        Ok(link)
+    }
+
+    pub async fn wait_for_pairing(&self, link: Pairing) -> Result<String, ApiError> {
+        let end = Instant::now() + Duration::from_secs(10 * 60);
+        while Instant::now() < end {
+            sleep(Duration::from_secs(2)).await;
+            match self
+                .json::<Approval>(Method::GET, "/api/desktop/links/status", Some(&link.token))
+                .await
+            {
+                Ok(Approval { approved: true }) => return Ok(link.token),
+                Ok(_) => {}
+                Err(error) if error.status.is_none() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ApiError::new("This sign-in link has expired. Start again."))
+    }
+
+    pub async fn profile(&self, token: &str) -> Result<Profile, ApiError> {
+        self.json(Method::GET, "/api/desktop/me", Some(token)).await
+    }
+
+    pub async fn join_discord_organization(
+        &self,
+        token: &str,
+        guild_id: &str,
+    ) -> Result<Profile, ApiError> {
+        self.request(
+            Method::POST,
+            &format!("/api/desktop/discord-organizations/{guild_id}"),
+            Some(token),
+        )
+        .await
+        .map_err(|error| match error.status {
+            Some(StatusCode::FORBIDDEN) => {
+                ApiError::new("Join the Discord server and complete its membership checks first.")
+            }
+            Some(StatusCode::NOT_FOUND) => {
+                ApiError::new("That Discord server is no longer linked to a StarWing organization.")
+            }
+            _ => error,
+        })?;
+        self.profile(token).await
+    }
+
+    pub async fn sign_out(&self, token: &str) -> Result<(), ApiError> {
+        self.request(Method::DELETE, "/api/desktop/session", Some(token))
+            .await?;
+        Ok(())
+    }
+
+    fn credentials(&self) -> Result<keyring::Entry, keyring::Error> {
+        keyring::Entry::new("StarWing desktop", self.origin())
+    }
+
+    pub fn load_token(&self) -> Option<String> {
+        self.credentials().ok()?.get_password().ok()
+    }
+
+    pub fn save_token(&self, token: &str) {
+        if let Ok(entry) = self.credentials() {
+            let _ = entry.set_password(token);
+        }
+    }
+
+    pub fn forget_token(&self) {
+        if let Ok(entry) = self.credentials() {
+            let _ = entry.delete_credential();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_roles_fall_back_to_member() {
+        let parse = |role: &str| serde_json::from_value::<Role>(serde_json::json!(role)).unwrap();
+        assert_eq!(parse("ops"), Role::Ops);
+        assert_eq!(parse("commander"), Role::Commander);
+        assert_eq!(parse("quartermaster"), Role::Member);
+        assert!(Role::Admin.sees_org() && !Role::Commander.sees_org());
+    }
+
+    #[test]
+    fn only_accepts_https_or_plain_loopback_origins() {
+        for invalid in [
+            "http://example.org",
+            "https://test.example/setup",
+            "https://secret@example.org",
+            "file:///tmp",
+        ] {
+            assert!(Api::new(invalid).is_err());
+        }
+        let api = Api::new("http://127.0.0.1:8787").unwrap();
+        assert_eq!(
+            api.live_url("wing").as_str(),
+            "ws://127.0.0.1:8787/api/desktop/organizations/wing/live"
+        );
+        assert_eq!(
+            Api::new("https://example.org")
+                .unwrap()
+                .live_url("org")
+                .scheme(),
+            "wss"
+        );
+    }
+}

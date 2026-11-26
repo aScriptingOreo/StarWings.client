@@ -1,0 +1,6 @@
+/target/
+/dist/
+/reference/
+.env
+.env.*
+!.env.example

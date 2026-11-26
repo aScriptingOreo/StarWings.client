@@ -1,0 +1,991 @@
+use prost::{
+    Message,
+    bytes::{Buf, Bytes},
+    encoding::{decode_key, skip_field},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, time::Duration};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout},
+};
+use tonic::codec::{BufferSettings, Codec, DecodeBuf, Decoder};
+
+pub mod wire {
+    tonic::include_proto!("sc.game.telemetry.v1");
+}
+
+use wire::{
+    ActorFrame, EventsFrame, GameEvent, Gauge, Locomotion, TelemetryStreamRequest,
+    TelemetryStreamResponse, VehicleState, WeaponsFrame,
+};
+
+const GAME_ENDPOINT: &str = "http://127.0.0.1:2942";
+const STALE: Duration = Duration::from_secs(3);
+const VEHICLE_SECTION: u32 = 3;
+const WEAPONS_SECTION: u32 = 4;
+const EVENTS_SECTION: u32 = 5;
+const SPAWN: i32 = 1;
+const DEAD: i32 = 2;
+const ENTER_SEAT: i32 = 3;
+const LEAVE_SEAT: i32 = 4;
+const RESPAWN: i32 = 5;
+const DOWNED: i32 = 6;
+pub const MAX_SNAPSHOT: usize = 256 * 1024;
+
+pub(crate) struct GameFrame {
+    parsed: TelemetryStreamResponse,
+    sections: BTreeMap<u32, Vec<u8>>,
+}
+
+impl GameFrame {
+    fn decode(raw: &[u8]) -> Result<Self, prost::DecodeError> {
+        let parsed = TelemetryStreamResponse::decode(raw)?;
+        let mut sections: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+        let mut remaining = raw;
+        // Preserve fields our display schema does not know how to decode.
+        while !remaining.is_empty() {
+            let start = remaining;
+            let (tag, wire) = decode_key(&mut remaining)?;
+            skip_field(wire, tag, &mut remaining, Default::default())?;
+            sections
+                .entry(tag)
+                .or_default()
+                .extend_from_slice(&start[..start.len() - remaining.len()]);
+        }
+        Ok(Self { parsed, sections })
+    }
+}
+
+struct GameCodec;
+
+impl Codec for GameCodec {
+    type Encode = TelemetryStreamRequest;
+    type Decode = GameFrame;
+    type Encoder = tonic_prost::ProstEncoder<Self::Encode>;
+    type Decoder = Self;
+
+    fn encoder(&mut self) -> Self::Encoder {
+        Self::Encoder::new(BufferSettings::default())
+    }
+
+    fn decoder(&mut self) -> Self::Decoder {
+        Self
+    }
+}
+
+impl Decoder for GameCodec {
+    type Item = GameFrame;
+    type Error = tonic::Status;
+
+    fn decode(&mut self, buffer: &mut DecodeBuf<'_>) -> Result<Option<Self::Item>, Self::Error> {
+        let raw = buffer.copy_to_bytes(buffer.remaining());
+        GameFrame::decode(&raw)
+            .map(Some)
+            .map_err(|_| tonic::Status::data_loss("Invalid game telemetry"))
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading {
+    pub ship_model: Option<String>,
+    pub speed_mps: Option<f32>,
+    pub hydrogen_pct: Option<f32>,
+    pub quantum_pct: Option<f32>,
+    pub health_pct: Option<f32>,
+    pub oxygen_pct: Option<f32>,
+}
+
+#[derive(Debug, PartialEq)]
+// One per wing member, held in an Arc; boxing the ship variant buys nothing.
+#[allow(clippy::large_enum_variant)]
+pub enum HudTelemetry {
+    Actor(ActorHud),
+    Ship(ShipHud),
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct ActorHud {
+    pub activity: &'static str,
+    /// In a seat but the game sent no vehicle data.
+    pub seated: bool,
+    pub health: Option<f32>,
+    pub oxygen: Option<f32>,
+    pub hunger: Option<f32>,
+    pub thirst: Option<f32>,
+    pub temperature: Option<f32>,
+    pub heart_rate: Option<f32>,
+    pub life: Option<&'static str>,
+    pub outside_temperature: Option<f32>,
+    pub radiation: Option<f32>,
+    pub breathable: Option<bool>,
+    pub intoxication: Option<i32>,
+    pub gravity: Option<f32>,
+    pub pressure: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Deployment {
+    Retracted,
+    Moving,
+    Deployed,
+}
+
+fn deployment(raw: Option<i32>) -> Option<Deployment> {
+    match raw? {
+        1 => Some(Deployment::Retracted),
+        2 | 4 => Some(Deployment::Moving),
+        3 => Some(Deployment::Deployed),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct ShipHud {
+    pub model: Option<String>,
+    /// One per ship instance; crew aboard the same ship share it.
+    pub ship_id: Option<String>,
+    pub kind: Option<&'static str>,
+    pub role: Option<&'static str>,
+    /// Kept for grouping/debugging, not displayed.
+    pub seat: Option<String>,
+    pub life: Option<&'static str>,
+    pub crew_health: Option<f32>,
+    pub mode: Option<&'static str>,
+    pub spooled: bool,
+    pub landed: bool,
+    pub gear: Option<Deployment>,
+    pub vtol: Option<Deployment>,
+    pub decoupled: bool,
+    pub cruise: bool,
+    pub g_safe_off: bool,
+    pub esp_off: bool,
+    pub lights: bool,
+    pub doors_open: Option<bool>,
+    pub doors_locked: Option<bool>,
+    pub boost_engaged: bool,
+    pub boost_critical: bool,
+    /// Percent per face, in the game's order (assumed front, back, left, right).
+    pub shield_faces: Vec<f32>,
+    /// (label, state) where state is 1 nominal … 6 major on.
+    pub annunciators: Vec<(&'static str, i32)>,
+    pub power_off: Vec<&'static str>,
+    pub altitude: Option<f32>,
+    pub vertical_speed: Option<f32>,
+    pub g_load: Option<f32>,
+    pub g_limit: Option<f32>,
+    pub air_density: Option<f32>,
+    pub speed: Option<f32>,
+    pub hydrogen: Option<f32>,
+    pub quantum: Option<f32>,
+    pub hull: Option<f32>,
+    pub shields: Option<f32>,
+    pub boost: Option<f32>,
+    pub heading: Option<f32>,
+    pub radar_altitude: Option<f32>,
+    pub preset: Option<String>,
+    pub guns_ready: Option<(usize, usize)>,
+    pub decoys: Option<u32>,
+    pub noise: Option<u32>,
+}
+
+impl HudTelemetry {
+    pub fn from_snapshot(bytes: &[u8]) -> Option<Self> {
+        let frame = TelemetryStreamResponse::decode(bytes).ok()?;
+        let actor = frame.actor.as_ref();
+        let activity = actor.and_then(locomotion);
+        let life = frame.events.as_ref().and_then(life);
+        let vehicle = frame
+            .vehicle
+            .as_ref()
+            .and_then(|frame| frame.state.as_ref());
+        if matches!(activity, Some(Locomotion::OnFoot | Locomotion::Eva)) {
+            return Some(Self::Actor(ActorHud {
+                life,
+                ..actor_hud(actor?, activity)
+            }));
+        }
+        // Some vehicles (an RSI Ursa, as reported) send no vehicle frame: show the
+        // seated player's vitals instead of an empty ship card.
+        if activity == Some(Locomotion::Seated)
+            && vehicle.is_none()
+            && let Some(actor) = actor.filter(|actor| actor.vitals.is_some())
+        {
+            return Some(Self::Actor(ActorHud {
+                life,
+                seated: true,
+                activity: role(actor).unwrap_or("Seated"),
+                ..actor_hud(actor, activity)
+            }));
+        }
+        if activity == Some(Locomotion::Seated) || vehicle.is_some() {
+            return Some(Self::Ship(ShipHud {
+                life,
+                ..ship_hud(actor, vehicle, frame.weapons.as_ref())
+            }));
+        }
+        actor.and_then(|actor| {
+            actor.vitals.as_ref().map(|_| {
+                Self::Actor(ActorHud {
+                    life,
+                    ..actor_hud(actor, activity)
+                })
+            })
+        })
+    }
+
+    pub fn from_reading(reading: &Reading) -> Self {
+        if reading.ship_model.is_some()
+            || reading.speed_mps.is_some()
+            || reading.hydrogen_pct.is_some()
+            || reading.quantum_pct.is_some()
+        {
+            Self::Ship(ShipHud {
+                model: reading.ship_model.clone(),
+                speed: reading.speed_mps,
+                hydrogen: reading.hydrogen_pct,
+                quantum: reading.quantum_pct,
+                ..Default::default()
+            })
+        } else {
+            Self::Actor(ActorHud {
+                activity: "Vitals",
+                health: reading.health_pct,
+                oxygen: reading.oxygen_pct,
+                ..Default::default()
+            })
+        }
+    }
+}
+
+fn ship_hud(
+    actor: Option<&ActorFrame>,
+    vehicle: Option<&VehicleState>,
+    weapons: Option<&WeaponsFrame>,
+) -> ShipHud {
+    let flight = flight_instruments(vehicle);
+    let weapons = weapons.filter(|_| vehicle.is_some());
+    let mut ship = ShipHud {
+        model: vehicle
+            .and_then(|vehicle| model(&vehicle.class_name).or_else(|| model(&vehicle.name))),
+        role: actor.and_then(role),
+        seat: actor
+            .and_then(|actor| short_label(&actor.state.as_ref()?.seat_name.replace('_', " "))),
+        speed: speed(flight),
+        hydrogen: flight.and_then(|flight| fuel(flight.hydrogen_fuel)),
+        quantum: flight.and_then(|flight| fuel(flight.quantum_fuel)),
+        hull: vehicle.and_then(|vehicle| fuel(vehicle.health)),
+        shields: vehicle.and_then(|vehicle| fuel(vehicle.shields.as_ref()?.level)),
+        boost: flight.and_then(|flight| fuel(flight.boost.as_ref()?.reserves)),
+        heading: within(flight.and_then(|flight| flight.heading), 0., 360.)
+            .map(|heading| heading.rem_euclid(360.)),
+        radar_altitude: flight.and_then(|flight| within(flight.radar_altitude, 0., 100_000_000.)),
+        // The game sends f32::MAX when it has no altitude.
+        altitude: flight.and_then(|flight| within(flight.altitude, -1e7, 1e9)),
+        vertical_speed: flight.and_then(|flight| within(flight.vertical_speed, -1e5, 1e5)),
+        g_load: flight.and_then(|flight| {
+            let gauge = flight.g_meter.as_ref()?;
+            within(Some(gauge.current), -100., 100.)
+        }),
+        g_limit: flight.and_then(|flight| {
+            let gauge = flight.g_meter.as_ref()?;
+            within(Some(gauge.max), 0.1, 100.)
+        }),
+        air_density: flight.and_then(|flight| within(flight.atmospheric_density, 0., 1000.)),
+        boost_engaged: flight
+            .and_then(|flight| flight.boost.as_ref())
+            .is_some_and(|boost| boost.engaged),
+        boost_critical: flight
+            .and_then(|flight| flight.boost.as_ref())
+            .is_some_and(|boost| boost.critical),
+        crew_health: health(actor),
+        ..Default::default()
+    };
+    if let Some(vehicle) = vehicle {
+        ship.ship_id = short_label(&vehicle.name);
+        ship.kind = match vehicle.r#type {
+            2 => Some("Ground"),
+            3 => Some("Gravlev"),
+            4 => Some("Boat"),
+            _ => None,
+        };
+        ship.lights = vehicle.lights_enabled;
+        if let Some(doors) = &vehicle.doors {
+            ship.doors_open = match doors.open {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            };
+            ship.doors_locked = match doors.lock {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            };
+        }
+        if let Some(mode) = &vehicle.master_mode {
+            ship.mode = match mode.mode {
+                1 => Some("NAV"),
+                2 => Some("SCM"),
+                3 => Some("Stealth"),
+                _ => None,
+            };
+            ship.spooled = mode.spooled;
+        }
+        if let Some(shields) = &vehicle.shields {
+            ship.shield_faces = shields
+                .faces
+                .iter()
+                .filter_map(|face| fuel(Some(*face)))
+                .collect();
+        }
+        if let Some(lights) = &vehicle.annunciators {
+            ship.annunciators = [
+                ("PWR", lights.pwr),
+                ("WPN", lights.wpn),
+                ("THR", lights.thr),
+                ("SHLD", lights.shld),
+                ("COOL", lights.cool),
+                ("QDRV", lights.qdrv),
+                ("RADR", lights.radr),
+                ("PROX", lights.prox),
+                ("HIT", lights.hit),
+                ("MISL", lights.misl),
+            ]
+            .into_iter()
+            .filter(|(_, state)| (1..=6).contains(state))
+            .collect();
+        }
+        if let Some(power) = &vehicle.power {
+            ship.power_off = [
+                ("PLANT", power.powerplants),
+                ("ENG", power.engines),
+                ("WPN", power.weapons),
+                ("COOL", power.coolers),
+                ("LIFE", power.life_support),
+                ("SENS", power.sensors),
+                ("SHLD", power.shield_generators),
+            ]
+            .into_iter()
+            .filter(|(_, on)| !on)
+            .map(|(name, _)| name)
+            .collect();
+        }
+        if let Some(flight) = &vehicle.flight {
+            if let Some(state) = &flight.state {
+                ship.landed = state.landed;
+                ship.gear = deployment(state.gear);
+                ship.vtol = deployment(state.vtol);
+            }
+            if let Some(settings) = &flight.settings {
+                let off = |toggle: &Option<wire::Toggle>| {
+                    toggle
+                        .as_ref()
+                        .is_some_and(|toggle| toggle.enabled && !toggle.active)
+                };
+                ship.decoupled = off(&settings.coupled);
+                ship.g_safe_off = off(&settings.g_safe);
+                ship.esp_off = off(&settings.esp);
+                ship.cruise = settings.cruise.as_ref().is_some_and(|toggle| toggle.active);
+            }
+        }
+    }
+    if let Some(weapons) = weapons {
+        ship.preset = short_label(&weapons.preset_name);
+        let active = weapons.weapons.iter().filter(|weapon| weapon.in_preset);
+        let total = active.clone().count();
+        ship.guns_ready =
+            (total > 0).then(|| (active.filter(|weapon| weapon.ready).count(), total));
+        let remaining = |kind| {
+            weapons
+                .countermeasures
+                .iter()
+                .find(|item| item.kind == kind)
+                .map(|item| item.remaining)
+        };
+        ship.decoys = remaining(1);
+        ship.noise = remaining(2);
+    }
+    ship
+}
+
+fn actor_hud(actor: &ActorFrame, activity: Option<Locomotion>) -> ActorHud {
+    let gravity = actor
+        .vitals
+        .as_ref()
+        .and_then(|vitals| within(vitals.gravity, 0., 100.));
+    let pressure = actor
+        .vitals
+        .as_ref()
+        .and_then(|vitals| within(vitals.pressure, 0., 1000.));
+    ActorHud {
+        gravity,
+        pressure,
+        ..actor_hud_base(actor, activity)
+    }
+}
+
+fn actor_hud_base(actor: &ActorFrame, activity: Option<Locomotion>) -> ActorHud {
+    let vitals = actor.vitals.as_ref();
+    let environment = actor.environment.as_ref();
+    ActorHud {
+        activity: match activity {
+            Some(Locomotion::OnFoot) => "On foot",
+            Some(Locomotion::Eva) => "EVA",
+            _ => "Vitals",
+        },
+        health: vitals.and_then(|vitals| gauge(vitals.health.as_ref())),
+        oxygen: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
+        hunger: vitals.and_then(|vitals| gauge(vitals.hunger.as_ref())),
+        thirst: vitals.and_then(|vitals| gauge(vitals.thirst.as_ref())),
+        temperature: vitals
+            .and_then(|vitals| within(Some(vitals.body_temperature.as_ref()?.current), 0., 100.)),
+        heart_rate: vitals.and_then(|vitals| within(vitals.heart_rate, 1., 300.)),
+        outside_temperature: environment
+            .and_then(|environment| within(Some(environment.external_temperature), -275., 5000.)),
+        radiation: environment.and_then(|environment| {
+            within(Some(environment.ambient_radiation_rate), 0., 1e9).filter(|rate| *rate > 0.)
+        }),
+        breathable: environment.map(|environment| environment.breathable_atmosphere),
+        intoxication: vitals
+            .map(|vitals| vitals.intoxication_level)
+            .filter(|level| *level > 0),
+        ..Default::default()
+    }
+}
+
+fn life(events: &EventsFrame) -> Option<&'static str> {
+    match events
+        .events
+        .iter()
+        .rev()
+        .map(|event| event.r#type)
+        .find(|kind| [SPAWN, DEAD, RESPAWN, DOWNED].contains(kind))?
+    {
+        DEAD => Some("Dead"),
+        DOWNED => Some("Downed"),
+        _ => None,
+    }
+}
+
+fn health(actor: Option<&ActorFrame>) -> Option<f32> {
+    gauge(actor?.vitals.as_ref()?.health.as_ref())
+}
+
+fn role(actor: &ActorFrame) -> Option<&'static str> {
+    match actor.state.as_ref()?.crew_role {
+        1 => Some("Pilot"),
+        2 => Some("Gunner"),
+        3 => Some("Crew"),
+        _ => None,
+    }
+}
+
+fn locomotion(actor: &ActorFrame) -> Option<Locomotion> {
+    let state = actor.state.as_ref()?.locomotion();
+    (state != Locomotion::Unspecified).then_some(state)
+}
+
+fn flight_instruments(vehicle: Option<&VehicleState>) -> Option<&wire::FlightInstruments> {
+    vehicle?.flight.as_ref()?.instruments.as_ref()
+}
+
+fn within(value: Option<f32>, min: f32, max: f32) -> Option<f32> {
+    value.filter(|value| (min..=max).contains(value))
+}
+
+fn speed(flight: Option<&wire::FlightInstruments>) -> Option<f32> {
+    within(flight.map(|flight| flight.speed), 0., 100_000.).map(f32::round)
+}
+
+#[derive(Clone, Default)]
+pub struct GameState {
+    actor: Option<(ActorFrame, Instant)>,
+    vehicle: Option<(VehicleState, Instant)>,
+    sections: BTreeMap<u32, (Bytes, Instant)>,
+    /// Last DOWNED/DEAD event and the health it happened at. Events fire once, so this sticks.
+    life: Option<(i32, Option<f32>)>,
+}
+
+impl GameState {
+    pub(crate) fn apply(&mut self, mut frame: GameFrame, now: Instant) {
+        frame.sections.remove(&EVENTS_SECTION);
+        let health_now = health(frame.parsed.actor.as_ref())
+            .or_else(|| health(self.actor.as_ref().map(|(actor, _)| actor)));
+        let events = frame.parsed.events.iter().flat_map(|frame| &frame.events);
+        let mut happened = false;
+        for event in events {
+            match event.r#type {
+                DEAD | DOWNED => self.life = Some((event.r#type, health_now)),
+                SPAWN | RESPAWN | ENTER_SEAT | LEAVE_SEAT => self.life = None,
+                _ => continue,
+            }
+            happened = true;
+        }
+        // ponytail: the API has no "revived" event, so a health rise after DOWNED/DEAD clears it.
+        // Unverified in game; swap for a real event if CIG adds one.
+        if !happened
+            && let Some((_, Some(at))) = self.life
+            && health_now.is_some_and(|health| health > at)
+        {
+            self.life = None;
+        }
+        let previous = self.actor.as_ref().and_then(|(actor, _)| locomotion(actor));
+        let next = frame.parsed.actor.as_ref().and_then(locomotion);
+        let changed_seat = previous
+            .zip(next)
+            .is_some_and(|(old, new)| (old == Locomotion::Seated) != (new == Locomotion::Seated));
+        if changed_seat {
+            self.vehicle = None;
+            self.sections.remove(&VEHICLE_SECTION);
+            self.sections.remove(&WEAPONS_SECTION);
+        }
+        if let Some(vehicle) = frame.parsed.vehicle.as_ref() {
+            let previous_model = self.vehicle.as_ref().map(|(state, _)| &state.class_name);
+            let next_model = vehicle.state.as_ref().map(|state| &state.class_name);
+            if previous_model != next_model {
+                self.sections.remove(&WEAPONS_SECTION);
+            }
+        }
+        if let Some(actor) = frame.parsed.actor {
+            self.actor = Some((actor, now));
+        }
+        if let Some(vehicle) = frame.parsed.vehicle {
+            self.vehicle = vehicle.state.map(|state| (state, now));
+        }
+        self.sections.retain(|_, (_, at)| now - *at < STALE);
+        self.sections.extend(
+            frame
+                .sections
+                .into_iter()
+                .map(|(tag, bytes)| (tag, (Bytes::from(bytes), now))),
+        );
+        if self
+            .sections
+            .values()
+            .map(|(bytes, _)| bytes.len())
+            .sum::<usize>()
+            > MAX_SNAPSHOT
+        {
+            // shortcut: fall back to the display reading if a future game update exceeds the snapshot cap.
+            self.sections.clear();
+        }
+    }
+
+    pub fn raw_snapshot(&self, now: Instant) -> Option<Bytes> {
+        let bytes: Vec<_> = self
+            .sections
+            .values()
+            .filter(|(_, at)| now - *at < STALE)
+            .flat_map(|(bytes, _)| bytes.iter().copied())
+            .collect();
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut bytes = bytes;
+        if let Some((kind, _)) = self.life {
+            // Wingmates decode the relayed snapshot, so the sticky state travels as a synthetic event.
+            wire::TelemetryStreamResponse {
+                events: Some(EventsFrame {
+                    events: vec![GameEvent { r#type: kind }],
+                }),
+                ..Default::default()
+            }
+            .encode(&mut bytes)
+            .ok()?;
+        }
+        Some(Bytes::from(bytes))
+    }
+
+    pub fn has_telemetry(&self, now: Instant) -> bool {
+        self.sections.values().any(|(_, at)| now - *at < STALE) || self.snapshot(now).is_some()
+    }
+
+    pub fn hud(&self, now: Instant) -> Option<HudTelemetry> {
+        self.raw_snapshot(now)
+            .and_then(|snapshot| HudTelemetry::from_snapshot(&snapshot))
+            .or_else(|| self.snapshot(now).as_ref().map(HudTelemetry::from_reading))
+    }
+
+    pub fn snapshot(&self, now: Instant) -> Option<Reading> {
+        let actor = self
+            .actor
+            .as_ref()
+            .filter(|(_, at)| now - *at < STALE)
+            .map(|(actor, _)| actor);
+        let seated = !matches!(
+            actor.and_then(locomotion),
+            Some(Locomotion::OnFoot | Locomotion::Eva)
+        );
+        let vehicle = self
+            .vehicle
+            .as_ref()
+            .filter(|(_, at)| seated && now - *at < STALE)
+            .map(|(vehicle, _)| vehicle);
+        let instruments = flight_instruments(vehicle);
+        let vitals = actor.and_then(|actor| actor.vitals.as_ref());
+
+        let reading = Reading {
+            ship_model: vehicle.and_then(|vehicle| model(&vehicle.class_name)),
+            speed_mps: speed(instruments),
+            hydrogen_pct: instruments.and_then(|instruments| fuel(instruments.hydrogen_fuel)),
+            quantum_pct: instruments.and_then(|instruments| fuel(instruments.quantum_fuel)),
+            health_pct: vitals.and_then(|vitals| gauge(vitals.health.as_ref())),
+            oxygen_pct: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
+        };
+        (reading != Reading::default()).then_some(reading)
+    }
+}
+
+fn model(raw: &str) -> Option<String> {
+    let (_, name) = raw.split_once('_').unwrap_or(("", raw));
+    short_label(&name.replace('_', " "))
+}
+
+fn short_label(raw: &str) -> Option<String> {
+    let name: String = raw
+        .trim()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(40)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn fuel(fraction: Option<f32>) -> Option<f32> {
+    fraction
+        .filter(|value| (0. ..=1.).contains(value))
+        .map(|value| (value * 100.).round())
+}
+
+fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
+    let gauge = gauge?;
+    (gauge.max.is_finite() && gauge.max > 0. && gauge.current.is_finite())
+        .then(|| (gauge.current / gauge.max * 100.).clamp(0., 100.).round())
+}
+
+pub async fn collect(output: watch::Sender<GameState>) {
+    // Dev override so the preview server can run beside a live game.
+    let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
+    let mut retry = Duration::from_secs(1);
+    loop {
+        let mut state = GameState::default();
+        if let Ok(mut stream) = game_stream(&endpoint).await {
+            while let Ok(Ok(Some(frame))) = timeout(Duration::from_secs(10), stream.message()).await
+            {
+                retry = Duration::from_secs(1);
+                state.apply(frame, Instant::now());
+                output.send_replace(state.clone());
+            }
+        }
+        output.send_replace(GameState::default());
+        sleep(retry).await;
+        retry = (retry * 2).min(Duration::from_secs(5));
+    }
+}
+
+async fn game_stream(
+    endpoint: &str,
+) -> Result<tonic::Streaming<GameFrame>, Box<dyn std::error::Error + Send + Sync>> {
+    let channel = tonic::transport::Endpoint::from_shared(endpoint.to_owned())?
+        .connect_timeout(Duration::from_secs(3))
+        .connect()
+        .await?;
+    let mut client = tonic::client::Grpc::new(channel).max_decoding_message_size(MAX_SNAPSHOT);
+    let response = timeout(Duration::from_secs(5), async {
+        client
+            .ready()
+            .await
+            .map_err(|_| tonic::Status::unavailable("Game telemetry is unavailable"))?;
+        client
+            .server_streaming(
+                tonic::Request::new(TelemetryStreamRequest {}),
+                tonic::codegen::http::uri::PathAndQuery::from_static(
+                    "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream",
+                ),
+                GameCodec,
+            )
+            .await
+    })
+    .await??;
+    Ok(response.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use tokio_stream::wrappers::TcpListenerStream;
+    use wire::{
+        ActorState, ActorVitals, Countermeasure, FlightInstruments, Shields, VehicleFlight,
+        VehicleFrame, WeaponStatus, WeaponsFrame,
+        game_telemetry_service_server::{GameTelemetryService, GameTelemetryServiceServer},
+    };
+
+    struct Fixture;
+
+    #[tonic::async_trait]
+    impl GameTelemetryService for Fixture {
+        type TelemetryStreamStream =
+            tokio_stream::Iter<std::vec::IntoIter<Result<TelemetryStreamResponse, tonic::Status>>>;
+
+        async fn telemetry_stream(
+            &self,
+            _: tonic::Request<TelemetryStreamRequest>,
+        ) -> Result<tonic::Response<Self::TelemetryStreamStream>, tonic::Status> {
+            let actor = ActorFrame {
+                vitals: Some(ActorVitals {
+                    health: Some(Gauge {
+                        current: 0.,
+                        max: 100.,
+                    }),
+                    oxygen: None,
+                    ..Default::default()
+                }),
+                state: Some(ActorState {
+                    locomotion: Locomotion::Seated as i32,
+                    crew_role: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let vehicle = VehicleFrame {
+                state: Some(VehicleState {
+                    class_name: "MISC_Prospector".into(),
+                    flight: Some(VehicleFlight {
+                        instruments: Some(FlightInstruments {
+                            speed: 0.,
+                            hydrogen_fuel: None,
+                            quantum_fuel: Some(0.5),
+                            heading: Some(12.),
+                            radar_altitude: Some(45.),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    health: Some(0.84),
+                    shields: Some(Shields {
+                        level: Some(0.47),
+                        faces: vec![1., 0.5, 0., 0.25],
+                    }),
+                    ..Default::default()
+                }),
+            };
+            Ok(tonic::Response::new(tokio_stream::iter(vec![
+                Ok(TelemetryStreamResponse {
+                    actor: Some(actor),
+                    ..Default::default()
+                }),
+                Ok(TelemetryStreamResponse {
+                    vehicle: Some(vehicle),
+                    weapons: Some(WeaponsFrame {
+                        preset_name: "Group 1".into(),
+                        weapons: vec![
+                            WeaponStatus {
+                                ready: true,
+                                in_preset: true,
+                            },
+                            WeaponStatus {
+                                ready: false,
+                                in_preset: true,
+                            },
+                            WeaponStatus {
+                                ready: true,
+                                in_preset: false,
+                            },
+                        ],
+                        countermeasures: vec![
+                            Countermeasure {
+                                kind: 1,
+                                remaining: 0,
+                            },
+                            Countermeasure {
+                                kind: 2,
+                                remaining: 5,
+                            },
+                        ],
+                    }),
+                    ..Default::default()
+                }),
+                Ok(TelemetryStreamResponse {
+                    actor: Some(ActorFrame {
+                        vitals: Some(ActorVitals {
+                            hunger: Some(Gauge {
+                                current: 70.,
+                                max: 100.,
+                            }),
+                            thirst: Some(Gauge {
+                                current: 0.,
+                                max: 100.,
+                            }),
+                            heart_rate: Some(69.),
+                            ..Default::default()
+                        }),
+                        state: Some(ActorState {
+                            locomotion: Locomotion::OnFoot as i32,
+                            crew_role: 0,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            ])))
+        }
+    }
+
+    pub(crate) async fn fixture() -> (
+        tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
+        tonic::Streaming<GameFrame>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(GameTelemetryServiceServer::new(Fixture))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let stream = game_stream(&format!("http://{address}")).await.unwrap();
+        (server, stream)
+    }
+
+    #[test]
+    fn seated_without_vehicle_data_shows_vitals() {
+        let frame = TelemetryStreamResponse {
+            actor: Some(ActorFrame {
+                vitals: Some(ActorVitals {
+                    health: Some(Gauge {
+                        current: 80.,
+                        max: 100.,
+                    }),
+                    ..Default::default()
+                }),
+                state: Some(ActorState {
+                    locomotion: Locomotion::Seated as i32,
+                    crew_role: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let Some(HudTelemetry::Actor(actor)) = HudTelemetry::from_snapshot(&frame.encode_to_vec())
+        else {
+            panic!("expected vitals for a seated player without vehicle data");
+        };
+        assert!(actor.seated);
+        assert_eq!(actor.activity, "Pilot");
+        assert_eq!(actor.health, Some(80.));
+    }
+
+    #[test]
+    fn life_events_stick_until_healed_or_respawned() {
+        let frame = |health: Option<f32>, event: Option<i32>| {
+            let response = TelemetryStreamResponse {
+                actor: health.map(|current| ActorFrame {
+                    vitals: Some(ActorVitals {
+                        health: Some(Gauge { current, max: 100. }),
+                        ..Default::default()
+                    }),
+                    state: Some(ActorState {
+                        locomotion: Locomotion::OnFoot as i32,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                events: event.map(|kind| EventsFrame {
+                    events: vec![GameEvent { r#type: kind }],
+                }),
+                ..Default::default()
+            };
+            GameFrame::decode(&response.encode_to_vec()).unwrap()
+        };
+        let life = |state: &GameState| match state.raw_snapshot(Instant::now()) {
+            Some(bytes) => match HudTelemetry::from_snapshot(&bytes) {
+                Some(HudTelemetry::Actor(actor)) => actor.life,
+                other => panic!("expected actor, got {other:?}"),
+            },
+            None => panic!("expected a snapshot"),
+        };
+        let mut state = GameState::default();
+        state.apply(frame(Some(40.), None), Instant::now());
+        state.apply(frame(None, Some(DOWNED)), Instant::now());
+        assert_eq!(life(&state), Some("Downed"));
+        state.apply(frame(Some(40.), Some(99)), Instant::now());
+        assert_eq!(life(&state), Some("Downed"));
+        state.apply(frame(Some(55.), None), Instant::now());
+        assert_eq!(life(&state), None);
+        state.apply(frame(Some(0.), Some(DEAD)), Instant::now());
+        state.apply(frame(Some(0.), None), Instant::now());
+        assert_eq!(life(&state), Some("Dead"));
+        state.apply(frame(Some(0.), Some(RESPAWN)), Instant::now());
+        assert_eq!(life(&state), None);
+    }
+
+    #[test]
+    fn retains_latest_wire_sections_including_unknown_fields() {
+        let mut state = GameState::default();
+        let now = Instant::now();
+        let actor = [0x32, 0x04, 0x12, 0x02, 0x28, 0x7f];
+        let unknown = [0x7a, 0x01, 0x02];
+        let updated = [0x7a, 0x01, 0x03];
+        state.apply(
+            GameFrame::decode(&[actor.as_slice(), &unknown, &unknown].concat()).unwrap(),
+            now,
+        );
+        assert_eq!(
+            state.raw_snapshot(now).unwrap(),
+            [actor.as_slice(), &unknown, &unknown].concat()
+        );
+        let next = now + Duration::from_secs(1);
+        state.apply(GameFrame::decode(&updated).unwrap(), next);
+        assert_eq!(
+            state.raw_snapshot(next).unwrap(),
+            [actor.as_slice(), &updated].concat()
+        );
+        assert_eq!(state.raw_snapshot(now + STALE).unwrap(), updated.as_slice());
+        assert!(state.raw_snapshot(next + STALE).is_none());
+    }
+
+    #[tokio::test]
+    async fn reads_game_stream_and_expires_partial_frames() {
+        let (server, mut stream) = fixture().await;
+        let mut state = GameState::default();
+        let now = Instant::now();
+        state.apply(stream.message().await.unwrap().unwrap(), now);
+        state.apply(
+            stream.message().await.unwrap().unwrap(),
+            now + Duration::from_secs(1),
+        );
+        let reading = state.snapshot(now + Duration::from_secs(2)).unwrap();
+        assert_eq!(reading.ship_model.as_deref(), Some("Prospector"));
+        assert_eq!(reading.health_pct, Some(0.));
+        assert_eq!(reading.speed_mps, Some(0.));
+        assert_eq!(reading.hydrogen_pct, None);
+        assert_eq!(reading.quantum_pct, Some(50.));
+        let Some(HudTelemetry::Ship(ship)) = state.hud(now + Duration::from_secs(2)) else {
+            panic!("expected ship telemetry");
+        };
+        assert_eq!(ship.hull, Some(84.));
+        assert_eq!(ship.shields, Some(47.));
+        assert_eq!(ship.guns_ready, Some((1, 2)));
+        assert_eq!(ship.decoys, Some(0));
+        assert_eq!(ship.noise, Some(5));
+        assert_eq!(ship.shield_faces, vec![100., 50., 0., 25.]);
+        assert_eq!(state.snapshot(now + STALE).unwrap().health_pct, None);
+        state.apply(stream.message().await.unwrap().unwrap(), now + STALE);
+        assert_eq!(state.snapshot(now + STALE), None);
+        assert_eq!(state.snapshot(now + Duration::from_secs(4)), None);
+        let Some(HudTelemetry::Actor(actor)) = state.hud(now + STALE) else {
+            panic!("expected on-foot telemetry");
+        };
+        assert_eq!(actor.activity, "On foot");
+        assert_eq!(actor.hunger, Some(70.));
+        assert_eq!(actor.thirst, Some(0.));
+        assert_eq!(actor.heart_rate, Some(69.));
+        let saved = state.raw_snapshot(now + STALE).unwrap();
+        let saved = TelemetryStreamResponse::decode(saved).unwrap();
+        assert!(saved.vehicle.is_none() && saved.weapons.is_none());
+        assert!(state.hud(now + STALE * 2).is_none());
+        server.abort();
+    }
+}
