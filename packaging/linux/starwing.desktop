@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=StarWing
+Comment=Share live Star Citizen telemetry with your wing
+Exec=starwing
+Icon=starwing
+Categories=Game;Utility;
+Terminal=false

@@ -38,13 +38,19 @@ jobs:
           $bytes = (Get-Item dist/StarWing.exe).Length
           "Windows x64 download size: $bytes bytes" >> $env:GITHUB_STEP_SUMMARY
           Get-FileHash dist/StarWing.exe
-      - name: Package Linux tarball
+      - name: Package Linux AppImage
         if: runner.os == 'Linux'
         run: |
-          mkdir dist
-          tar -C target/release -czf dist/starwing-linux-x64.tar.gz starwing
-          echo "Linux x64 download size: $(stat -c %s dist/starwing-linux-x64.tar.gz) bytes" >> "$GITHUB_STEP_SUMMARY"
-          sha256sum dist/starwing-linux-x64.tar.gz
+          mkdir -p dist AppDir/usr/bin
+          cp target/release/starwing AppDir/usr/bin/
+          cp packaging/linux/starwing.desktop packaging/linux/starwing.svg AppDir/
+          ln -s usr/bin/starwing AppDir/AppRun
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          # The runner has no FUSE; run the tool from its extracted copy.
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir dist/StarWing-x86_64.AppImage
+          echo "Linux x64 AppImage size: $(stat -c %s dist/StarWing-x86_64.AppImage) bytes" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum dist/StarWing-x86_64.AppImage
       - uses: actions/upload-artifact@v7
         with:
           name: starwing-${{ matrix.platform }}
