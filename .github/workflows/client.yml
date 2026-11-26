@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Which build to make
+        type: choice
+        options: [all, linux-x64, windows-x64]
+        default: all
 
 permissions:
   contents: read
@@ -12,11 +18,13 @@ jobs:
   desktop:
     strategy:
       matrix:
-        include:
-          - runner: windows-2022
-            platform: windows-x64
-          - runner: ubuntu-22.04
-            platform: linux-x64
+        # Pushes and PRs build both; a manual run can pick one.
+        include: >-
+          ${{ fromJSON(
+            inputs.platform == 'linux-x64' && '[{"runner":"ubuntu-22.04","platform":"linux-x64"}]' ||
+            inputs.platform == 'windows-x64' && '[{"runner":"windows-2022","platform":"windows-x64"}]' ||
+            '[{"runner":"windows-2022","platform":"windows-x64"},{"runner":"ubuntu-22.04","platform":"linux-x64"}]'
+          ) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6

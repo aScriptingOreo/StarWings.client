@@ -755,6 +755,7 @@ fn actor_rows(ui: &mut Ui, actor: &ActorHud) {
 
 fn ship_rows(ui: &mut Ui, ship: &ShipHud) {
     gauges(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.;
         shield_display(ui, ship);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.;
@@ -767,18 +768,13 @@ fn ship_rows(ui: &mut Ui, ship: &ShipHud) {
             }
             bar(ui, "BOOST", ship.boost);
         });
-    });
-    if !ship.annunciators.is_empty() {
-        flow(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(3., 3.);
-            for (label, state) in &ship.annunciators {
-                lamp(ui, label, *state);
-            }
+        if !ship.annunciators.is_empty() {
+            lamp_board(ui, &ship.annunciators);
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ship_tags(ui, ship);
         });
-    }
-    flow(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(4., 3.);
-        ship_tags(ui, ship);
     });
     readouts(ui, |ui| {
         if let Some(speed) = ship.speed {
@@ -935,6 +931,21 @@ fn shield_display(ui: &mut Ui, ship: &ShipHud) {
     );
 }
 
+/// Annunciator lamps in a board three rows tall, filled column by column.
+fn lamp_board(ui: &mut Ui, lamps: &[(&'static str, i32)]) {
+    const ROWS: usize = 3;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3., 3.);
+        for column in lamps.chunks(ROWS) {
+            ui.vertical(|ui| {
+                for (label, state) in column {
+                    lamp(ui, label, *state);
+                }
+            });
+        }
+    });
+}
+
 /// Annunciator lamp: 1 nominal, 2 off, 3/5 flashing, 4 minor, 6 major.
 fn lamp(ui: &mut Ui, label: &str, state: i32) {
     let (rect, _) = ui.allocate_exact_size(vec2(31., 15.), Sense::hover());
@@ -1081,35 +1092,138 @@ fn segments(painter: &egui::Painter, rect: Rect, value: Option<f32>) {
 /// A labelled bar, drawn even without data: unlit with "--" when `value` is None.
 fn bar_slot(ui: &mut Ui, label: &str, value: Option<f32>) {
     const SEGMENTS: f32 = 46.;
+    let glyph = Glyph::for_label(label);
     let painter = ui.painter();
-    let label = painter.layout_no_wrap(label.into(), font(11.), ORANGE);
+    let text = painter.layout_no_wrap(label.into(), font(11.), ORANGE);
     let (number, ink) = match value {
         Some(value) => (format!("{value:.0}"), level(value)),
         None => ("--".into(), GREY),
     };
     let number = painter.layout_no_wrap(number, font(13.), ink);
-    // Fixed label and number columns so stacked bars line up.
-    let (label_width, number_width) = (label.size().x.max(30.), 24.);
-    let size = vec2(label_width + 4. + SEGMENTS + 4. + number_width, 15.);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    // Fixed label and number columns so stacked bars line up; icons need less room.
+    let label_width = if glyph.is_some() {
+        14.
+    } else {
+        text.size().x.max(30.)
+    };
+    let size = vec2(label_width + 4. + SEGMENTS + 4. + 24., 15.);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.on_hover_text(label);
     let painter = ui.painter();
     let middle = rect.center().y;
-    painter.galley(
-        pos2(rect.left(), middle - label.size().y / 2.),
-        label,
-        ORANGE,
-    );
+    match glyph {
+        Some(glyph) => {
+            let icon = Rect::from_center_size(pos2(rect.left() + 7., middle), vec2(13., 13.));
+            glyph.paint(painter, icon, ORANGE);
+        }
+        None => {
+            painter.galley(pos2(rect.left(), middle - text.size().y / 2.), text, ORANGE);
+        }
+    }
     let bars = Rect::from_min_size(
         pos2(rect.left() + label_width + 4., middle - 4.5),
         vec2(SEGMENTS, 9.),
     );
     segments(painter, bars, value);
-    let number_left = bars.right() + 4.;
     painter.galley(
-        pos2(number_left, middle - number.size().y / 2.),
+        pos2(bars.right() + 4., middle - number.size().y / 2.),
         number,
         ink,
     );
+}
+
+/// Small line icons standing in for gauge labels.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Oxygen,
+    Food,
+    Water,
+    Hydrogen,
+    Quantum,
+    Boost,
+    Hull,
+    Shield,
+}
+
+impl Glyph {
+    fn for_label(label: &str) -> Option<Self> {
+        Some(match label {
+            "O2" => Self::Oxygen,
+            "FOOD" => Self::Food,
+            "WATER" => Self::Water,
+            "H2" => Self::Hydrogen,
+            "QT" => Self::Quantum,
+            "BOOST" => Self::Boost,
+            "HULL" => Self::Hull,
+            "SHD" => Self::Shield,
+            _ => return None,
+        })
+    }
+
+    /// Drawn in `rect` (about 13 px square) with 1.4 px strokes.
+    fn paint(self, painter: &egui::Painter, rect: Rect, color: Color32) {
+        let stroke = Stroke::new(1.4, color);
+        let at = |x: f32, y: f32| rect.center() + vec2(x, y) * rect.width() / 13.;
+        let line = |points: &[(f32, f32)]| {
+            let points = points.iter().map(|(x, y)| at(*x, *y)).collect();
+            painter.add(Shape::line(points, stroke));
+        };
+        match self {
+            // Two bubbles.
+            Self::Oxygen => {
+                painter.circle_stroke(at(-1.5, 1.5), 3.6 * rect.width() / 13., stroke);
+                painter.circle_stroke(at(3.5, -3.5), 2. * rect.width() / 13., stroke);
+            }
+            // Fork.
+            Self::Food => {
+                line(&[(0., -6.), (0., 6.)]);
+                line(&[(-3., -6.), (-3., -2.), (3., -2.), (3., -6.)]);
+            }
+            // Droplet.
+            Self::Water => {
+                let points: Vec<_> = (0..=12)
+                    .map(|step| {
+                        let angle = std::f32::consts::PI * step as f32 / 12.;
+                        (4. * angle.cos(), 2. + 4. * angle.sin())
+                    })
+                    .chain([(0., -6.)])
+                    .collect();
+                let points: Vec<Pos2> = points.iter().map(|(x, y)| at(*x, *y)).collect();
+                painter.add(Shape::closed_line(points, stroke));
+            }
+            // Fuel can: body and spout.
+            Self::Hydrogen => {
+                line(&[(-4., -3.), (-4., 6.), (4., 6.), (4., -3.), (-4., -3.)]);
+                line(&[(-1., -3.), (-1., -6.), (2., -6.)]);
+            }
+            // Orbit around a core.
+            Self::Quantum => {
+                painter.circle_stroke(at(0., 0.), 5.5 * rect.width() / 13., stroke);
+                painter.circle_filled(at(0., 0.), 1.8 * rect.width() / 13., color);
+            }
+            // Double chevron.
+            Self::Boost => {
+                line(&[(-5., -5.), (0., 0.), (-5., 5.)]);
+                line(&[(0., -5.), (5., 0.), (0., 5.)]);
+            }
+            // Hull: the ship delta from the mode badge.
+            Self::Hull => {
+                let points = [(0., -6.), (5.5, 5.), (0., 2.5), (-5.5, 5.)]
+                    .iter()
+                    .map(|(x, y)| at(*x, *y))
+                    .collect();
+                painter.add(Shape::closed_line(points, stroke));
+            }
+            // Shield crest.
+            Self::Shield => {
+                let points = [(-5., -5.), (5., -5.), (5., 0.), (0., 6.), (-5., 0.)]
+                    .iter()
+                    .map(|(x, y)| at(*x, *y))
+                    .collect();
+                painter.add(Shape::closed_line(points, stroke));
+            }
+        }
+    }
 }
 
 /// Unlabelled bar sized to sit under a badge, with the value beneath it.

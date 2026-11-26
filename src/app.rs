@@ -31,6 +31,15 @@ struct Settings {
     overlay_scale: f32,
     /// Full cards in the overlay instead of one line per pilot.
     overlay_detailed: bool,
+    /// Game.log path; empty means find it.
+    game_log: String,
+}
+
+impl Settings {
+    fn chosen_log(&self) -> Option<std::path::PathBuf> {
+        let path = self.game_log.trim();
+        (!path.is_empty()).then(|| path.into())
+    }
 }
 
 impl Default for Settings {
@@ -43,6 +52,7 @@ impl Default for Settings {
             visor_curve: 0.12,
             overlay_scale: 1.,
             overlay_detailed: false,
+            game_log: String::new(),
         }
     }
 }
@@ -135,6 +145,8 @@ pub struct StarWing {
     notify: AccountEvents,
     game: watch::Receiver<game::GameState>,
     intel: watch::Receiver<gamelog::LogIntel>,
+    /// The Game.log path from Settings, for the log reader.
+    game_log: watch::Sender<Option<std::path::PathBuf>>,
     telemetry_setup: Option<telemetry_setup::Prompt>,
     live: Option<Live>,
     tab: Tab,
@@ -159,7 +171,8 @@ impl StarWing {
         let (game_output, game) = watch::channel(game::GameState::default());
         runtime.spawn(game::collect(game_output));
         let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
-        runtime.spawn(gamelog::collect(intel_output));
+        let (game_log, chosen_log) = watch::channel(settings.chosen_log());
+        runtime.spawn(gamelog::collect(intel_output, chosen_log));
         let telemetry_setup = (!settings.telemetry_setup_seen && !telemetry_setup::configured())
             .then(telemetry_setup::Prompt::default);
         let mut app = Self {
@@ -184,6 +197,7 @@ impl StarWing {
             },
             game,
             intel,
+            game_log,
             telemetry_setup,
             live: None,
             tab: Tab::Me,
@@ -735,6 +749,7 @@ impl StarWing {
                 self.telemetry_setup = Some(telemetry_setup::Prompt::default());
             }
         }
+        self.game_log_controls(ui);
         ui.checkbox(
             &mut self.show_overlay,
             if self.wayland {
@@ -774,6 +789,29 @@ impl StarWing {
                     .on_hover_text("Move the overlay back to the top-left of the main screen.")
                     .clicked();
             });
+        }
+    }
+
+    /// Where Game.log is read from, and an override for installs we can't find.
+    fn game_log_controls(&mut self, ui: &mut Ui) {
+        match self.intel.borrow().source.as_deref() {
+            Some(path) => hud::status(ui, "GAME LOG", &path.display().to_string(), hud::GREEN),
+            None => hud::status(ui, "GAME LOG", "NOT FOUND", hud::AMBER),
+        }
+        ui.horizontal(|ui| {
+            let edit = egui::TextEdit::singleline(&mut self.settings.game_log)
+                .hint_text("Auto-detect (or paste the full path to Game.log)")
+                .desired_width(ui.available_width());
+            if ui.add(edit).changed() {
+                self.game_log.send_replace(self.settings.chosen_log());
+            }
+        });
+        if cfg!(target_os = "linux") {
+            ui.label(hud::text(
+                "On Linux it's inside your Wine prefix, e.g. ~/Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Game.log",
+                12.,
+                hud::GREY,
+            ));
         }
     }
 

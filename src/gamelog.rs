@@ -58,6 +58,8 @@ pub struct LogEvent {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LogIntel {
+    /// The Game.log being read, for the Settings status line.
+    pub source: Option<PathBuf>,
     pub presence: Presence,
     pub missions: Vec<Mission>,
     /// Newest last. Only lines written after StarWing started reading the file.
@@ -376,11 +378,13 @@ struct Tail {
 
 impl Tail {
     fn new(path: PathBuf) -> Self {
+        let mut parser = Parser::default();
+        parser.intel.source = Some(path.clone());
         Self {
             path,
             position: 0,
             partial: Vec::new(),
-            parser: Parser::default(),
+            parser,
         }
     }
 
@@ -393,7 +397,10 @@ impl Tail {
             // A new game session truncated the log: start over, and it's all new.
             self.position = 0;
             self.partial.clear();
-            parser.intel = LogIntel::default();
+            parser.intel = LogIntel {
+                source: parser.intel.source.take(),
+                ..LogIntel::default()
+            };
         }
         if length == self.position {
             return Ok(false);
@@ -418,14 +425,25 @@ impl Tail {
     }
 }
 
-pub async fn collect(output: watch::Sender<LogIntel>) {
+/// `chosen` is the path set in Settings (None: find it); it wins over everything else.
+pub async fn collect(
+    output: watch::Sender<LogIntel>,
+    mut chosen: watch::Receiver<Option<PathBuf>>,
+) {
     let mut tail: Option<Tail> = None;
     for polls in 0u32.. {
-        if polls % RESCAN == 0 {
-            let found = tokio::task::spawn_blocking(find_log).await.ok().flatten();
-            if found.is_some() && found.as_ref() != tail.as_ref().map(|tail| &tail.path) {
-                // A different file: replay its history quietly.
+        let picked = chosen.has_changed().unwrap_or(false);
+        if picked || polls % RESCAN == 0 {
+            let setting = chosen.borrow_and_update().clone();
+            let found = match setting {
+                Some(path) => Some(path).filter(|path| path.is_file()),
+                None => tokio::task::spawn_blocking(find_log).await.ok().flatten(),
+            };
+            if found.as_ref() != tail.as_ref().map(|tail| &tail.path) {
+                // A different file (or none): replay its history quietly.
                 tail = found.map(Tail::new);
+                let fresh = tail.as_ref().map(|tail| tail.parser.intel.clone());
+                output.send_replace(fresh.unwrap_or_default());
             }
         }
         if let Some(mut current) = tail.take() {
@@ -584,7 +602,14 @@ mod tests {
         assert!(tail.parser.intel.presence.shard.is_some());
         std::fs::write(&path, "").unwrap();
         tail.poll().unwrap();
-        assert_eq!(tail.parser.intel, LogIntel::default());
+        let cleared = LogIntel {
+            source: Some(path.clone()),
+            ..LogIntel::default()
+        };
+        assert_eq!(
+            tail.parser.intel, cleared,
+            "a new session clears state, keeps the file"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

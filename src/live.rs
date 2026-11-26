@@ -57,8 +57,9 @@ pub struct Member {
     updated_at: Option<u64>,
     #[serde(default)]
     pub presence: Option<Presence>,
+    /// None when the server doesn't know (it just woke up); keep what we had.
     #[serde(default)]
-    pub missions: Vec<Mission>,
+    missions: Option<Vec<Mission>>,
     #[serde(skip)]
     hud: Option<Arc<HudTelemetry>>,
     /// The last full snapshot, by section, that partial ones merge into.
@@ -69,6 +70,20 @@ pub struct Member {
 impl Member {
     pub fn connected(&self) -> bool {
         self.connected
+    }
+
+    pub fn missions(&self) -> &[Mission] {
+        self.missions.as_deref().unwrap_or_default()
+    }
+
+    /// Relayed readings and rosters omit what the server forgot; keep our copy then.
+    fn keep_intel(&mut self, previous: &Member) {
+        if self.presence.is_none() {
+            self.presence.clone_from(&previous.presence);
+        }
+        if self.missions.is_none() {
+            self.missions.clone_from(&previous.missions);
+        }
     }
 
     pub fn hud(&self) -> Option<Arc<HudTelemetry>> {
@@ -556,6 +571,9 @@ fn receive(
                     .members
                     .iter()
                     .find(|row| row.member_id == member.member_id);
+                if let Some(row) = previous {
+                    member.keep_intel(row);
+                }
                 if let Some(row) = previous.filter(|row| row.updated_at == member.updated_at) {
                     member.hud.clone_from(&row.hud);
                     member.sections.clone_from(&row.sections);
@@ -592,6 +610,7 @@ fn receive(
                     .as_deref()
                     .and_then(|sections| HudTelemetry::from_snapshot(&game::join(sections)))
                     .map(Arc::new);
+                member.keep_intel(row);
                 *row = member;
             }
         }
@@ -620,7 +639,7 @@ fn receive(
                 .iter_mut()
                 .find(|row| row.member_id == member_id)
             {
-                row.missions = missions;
+                row.missions = Some(missions);
             }
         }
         ServerMessage::Event(entry) => view.record(entry),

@@ -17,7 +17,10 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([540., 460.])
-            .with_min_inner_size([380., 340.]),
+            .with_min_inner_size([380., 340.])
+            // eframe picks one GL config for every window from this one; without alpha the
+            // Linux overlay can't be see-through. The main window paints opaque anyway.
+            .with_transparent(cfg!(target_os = "linux")),
         ..Default::default()
     };
     eframe::run_native(

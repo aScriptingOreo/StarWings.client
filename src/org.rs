@@ -351,7 +351,7 @@ fn intel_section(ui: &mut Ui, live: &WingView) {
 fn wing_contracts<'a>(ui: &mut Ui, members: impl Iterator<Item = &'a crate::live::Member>) {
     let people: Vec<_> = members
         .filter(|member| member.connected())
-        .map(|member| (member.display_name.as_str(), member.missions.as_slice()))
+        .map(|member| (member.display_name.as_str(), member.missions()))
         .collect();
     hud::contracts(ui, &people);
 }
