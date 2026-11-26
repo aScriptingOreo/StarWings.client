@@ -307,18 +307,49 @@ pub fn find_log() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("STARWING_GAME_LOG") {
         return Some(path.into());
     }
-    let mut roots = Vec::new();
-    for drive in b'A'..=b'Z' {
-        let drive = format!("{}:\\", drive as char);
-        for base in [
-            "Roberts Space Industries\\StarCitizen",
-            "Program Files\\Roberts Space Industries\\StarCitizen",
-            "StarCitizen",
-        ] {
-            roots.push(Path::new(&drive).join(base));
-        }
-    }
-    // ponytail: Windows layouts only; Linux players set STARWING_GAME_LOG to their Wine prefix.
+    let roots = if cfg!(windows) {
+        let drives = (b'A'..=b'Z').map(|drive| PathBuf::from(format!("{}:\\", drive as char)));
+        install_roots(drives)
+    } else {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let prefix = std::env::var_os("WINEPREFIX").map(PathBuf::from);
+        install_roots(wine_drives(&home, prefix))
+    };
+    newest_log(&roots)
+}
+
+/// Where the launcher installs, under each drive root.
+fn install_roots(drives: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    drives
+        .flat_map(|drive| {
+            [
+                "Roberts Space Industries/StarCitizen",
+                "Program Files/Roberts Space Industries/StarCitizen",
+                "StarCitizen",
+            ]
+            .map(|base| drive.join(base))
+        })
+        .collect()
+}
+
+/// The `drive_c` of every likely Wine prefix: `$WINEPREFIX`, `~/.wine`, and each folder in
+/// `~/Games` (Lutris and the LUG helper default to `~/Games/star-citizen`).
+// ponytail: common layouts only; anything else sets STARWING_GAME_LOG.
+fn wine_drives(home: &Path, prefix: Option<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    let games = std::fs::read_dir(home.join("Games"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    prefix
+        .into_iter()
+        .chain([home.join(".wine")])
+        .chain(games)
+        .map(|prefix| prefix.join("drive_c"))
+}
+
+/// The most recently written `Game.log` among the channels (LIVE, PTU…) under `roots`.
+fn newest_log(roots: &[PathBuf]) -> Option<PathBuf> {
     roots
         .iter()
         .filter_map(|root| std::fs::read_dir(root).ok())
@@ -550,6 +581,25 @@ mod tests {
         tail.poll().unwrap();
         assert_eq!(tail.parser.intel, LogIntel::default());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finds_the_newest_log_in_a_wine_prefix() {
+        let home = std::env::temp_dir().join(format!("starwing-home-{}", std::process::id()));
+        let install = home
+            .join("Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen");
+        for channel in ["PTU", "LIVE"] {
+            std::fs::create_dir_all(install.join(channel)).unwrap();
+            std::fs::write(install.join(channel).join("Game.log"), channel).unwrap();
+            // Distinct modification times, LIVE written last.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let roots = install_roots(wine_drives(&home, None));
+        assert_eq!(
+            newest_log(&roots),
+            Some(install.join("LIVE").join("Game.log"))
+        );
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// `cargo test real_log -- --ignored --nocapture` prints what your own Game.log yields.
