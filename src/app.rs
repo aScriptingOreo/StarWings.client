@@ -861,7 +861,10 @@ impl StarWing {
         if !wayland {
             builder = builder
                 .with_decorations(false)
-                .with_active(!lock)
+                // Constant on purpose: egui rebuilds a window when `active` changes, and the
+                // rebuilt overlay panics on Linux ("the user callback was never called").
+                // Repositioning only needs click-through off, which is a live command.
+                .with_active(false)
                 .with_always_on_top()
                 .with_mouse_passthrough(lock)
                 .with_taskbar(false);
