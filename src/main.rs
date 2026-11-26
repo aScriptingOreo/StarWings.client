@@ -3,6 +3,7 @@
 mod app;
 mod auth;
 mod game;
+mod gamelog;
 mod hud;
 mod live;
 mod org;

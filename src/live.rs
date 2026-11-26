@@ -1,11 +1,11 @@
 use crate::{
     auth::Api,
-    game::{GameState, HudTelemetry, MAX_SNAPSHOT, Reading},
+    game::{self, GameState, HudTelemetry, MAX_SNAPSHOT, Reading, Sections},
+    gamelog::{LogEvent, LogIntel, Mission, Presence},
 };
 use futures_util::{SinkExt, StreamExt};
-use prost::bytes::Bytes;
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     net::TcpStream,
     sync::watch,
@@ -22,11 +22,19 @@ use tokio_tungstenite::{
 const VERSION: u8 = 1;
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(35);
-const PING: &str = "starwing:ping";
+/// Older servers answer this text ping; current ones also get protocol pings, which
+/// Cloudflare answers for free without waking the Durable Object.
 const PONG: &str = "starwing:pong";
-const MAX_HEADER: usize = 1024;
+/// The server's relay header carries a member's presence and contracts.
+const MAX_HEADER: usize = 8 * 1024;
+/// How often a reading may go out. Incoming messages are what Cloudflare bills.
+const SEND_EVERY: Duration = Duration::from_secs(1);
+/// Matches the server's per-reading cap; the rest wait for the next tick.
+const MAX_EVENTS_PER_READING: usize = 5;
+/// Wing events kept for display, newest last.
+const MAX_FEED: usize = 50;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Connection {
     #[default]
     Connecting,
@@ -47,8 +55,15 @@ pub struct Member {
     connected: bool,
     telemetry: Option<Reading>,
     updated_at: Option<u64>,
+    #[serde(default)]
+    pub presence: Option<Presence>,
+    #[serde(default)]
+    pub missions: Vec<Mission>,
     #[serde(skip)]
     hud: Option<Arc<HudTelemetry>>,
+    /// The last full snapshot, by section, that partial ones merge into.
+    #[serde(skip)]
+    sections: Option<Arc<Sections>>,
 }
 
 impl Member {
@@ -68,12 +83,40 @@ impl Member {
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedEntry {
+    pub member_id: String,
+    pub event: LogEvent,
+    #[serde(skip, default = "Instant::now")]
+    pub received: Instant,
+}
+
 #[derive(Clone, Default)]
 pub struct WingView {
     pub connection: Connection,
     /// True when the server granted the whole-org view (admins and ops).
     pub org_view: bool,
     pub members: Vec<Member>,
+    /// Game.log events from everyone visible, newest last.
+    pub feed: VecDeque<FeedEntry>,
+}
+
+impl WingView {
+    fn record(&mut self, entry: FeedEntry) {
+        // Crew aboard one ship all log its destruction.
+        if self
+            .feed
+            .iter()
+            .any(|seen| seen.event.key == entry.event.key)
+        {
+            return;
+        }
+        if self.feed.len() == MAX_FEED {
+            self.feed.pop_front();
+        }
+        self.feed.push_back(entry);
+    }
 }
 
 impl WingView {
@@ -83,6 +126,14 @@ impl WingView {
         view.members.retain(|member| {
             Some(member.member_id.as_str()) != own_id
                 && (!self.org_view || (wing_id.is_some() && member.wing_id.as_deref() == wing_id))
+        });
+        let kept: Vec<_> = view
+            .members
+            .iter()
+            .map(|member| member.member_id.clone())
+            .collect();
+        view.feed.retain(|entry| {
+            kept.contains(&entry.member_id) || Some(entry.member_id.as_str()) == own_id
         });
         view
     }
@@ -98,17 +149,51 @@ struct Incoming {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ServerMessage {
-    Roster { members: Vec<Member> },
-    Reading { member: Member },
+    Roster {
+        members: Vec<Member>,
+    },
+    Reading {
+        member: Member,
+        /// `Some(false)`: the snapshot only holds sections that changed.
+        #[serde(default)]
+        full: Option<bool>,
+    },
     Retry,
+    #[serde(rename_all = "camelCase")]
+    Presence {
+        member_id: String,
+        presence: Option<Presence>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Missions {
+        member_id: String,
+        missions: Vec<Mission>,
+    },
+    Event(FeedEntry),
+    Events {
+        events: Vec<FeedEntry>,
+    },
+    /// How many other sockets see this one's updates.
+    Audience {
+        watchers: u32,
+    },
 }
 
+/// Everything a client says in one tick, so it costs one billed message.
 #[derive(Serialize)]
 struct Outgoing<'a> {
     v: u8,
     #[serde(rename = "type")]
     kind: &'static str,
     telemetry: Option<&'a Reading>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    full: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presence: Option<&'a Presence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missions: Option<&'a [Mission]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    events: Vec<&'a LogEvent>,
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -116,13 +201,24 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 #[derive(Default)]
 struct Report {
     last: Update,
+    /// Resend everything: the server dropped an update, or someone new is watching.
     retry: bool,
+    /// The server speaks sections, deltas and audience.
+    intel: bool,
+    /// `None` until the server says; `Some(0)` means nobody else is listening.
+    watchers: Option<u32>,
+    presence: Option<Presence>,
+    missions: Option<Vec<Mission>>,
+    /// Keys of Game.log events already relayed (or dropped while alone).
+    events: VecDeque<String>,
+    /// What wingmates last saw, rounded to display precision.
+    hud: Option<HudTelemetry>,
 }
 
 #[derive(Default, PartialEq)]
 struct Update {
     reading: Option<Reading>,
-    snapshot: Option<Bytes>,
+    snapshot: Sections,
 }
 
 pub async fn run(
@@ -130,23 +226,14 @@ pub async fn run(
     org_id: String,
     token: String,
     game: watch::Receiver<GameState>,
+    intel: watch::Receiver<LogIntel>,
     output: watch::Sender<WingView>,
 ) {
     let mut backoff = Duration::from_secs(1);
     loop {
         let started = Instant::now();
         let state = match connect(&api, &org_id, &token).await {
-            Ok((socket, session_deadline, snapshots, org_view)) => {
-                drive(
-                    socket,
-                    session_deadline,
-                    snapshots,
-                    org_view,
-                    &game,
-                    &output,
-                )
-                .await
-            }
+            Ok(link) => drive(link, &game, &intel, &output).await,
             Err(state) => state,
         };
         output.send_replace(WingView {
@@ -164,11 +251,15 @@ pub async fn run(
     }
 }
 
-async fn connect(
-    api: &Api,
-    org_id: &str,
-    token: &str,
-) -> Result<(Socket, Option<Instant>, bool, bool), Connection> {
+struct Link {
+    socket: Socket,
+    session_deadline: Option<Instant>,
+    snapshots: bool,
+    org_view: bool,
+    intel: bool,
+}
+
+async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connection> {
     let mut request = api
         .live_url(org_id)
         .as_str()
@@ -186,6 +277,9 @@ async fn connect(
     request
         .headers_mut()
         .insert("StarWing-Snapshots", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Intel", "1".parse().expect("static header"));
     // The server only grants the org view to admins and ops.
     request
         .headers_mut()
@@ -213,12 +307,13 @@ async fn connect(
                     .get(name)
                     .is_some_and(|found| found == value)
             };
-            Ok((
+            Ok(Link {
                 socket,
-                deadline,
-                header("StarWing-Snapshots", "1"),
-                header("StarWing-View", "org"),
-            ))
+                session_deadline: deadline,
+                snapshots: header("StarWing-Snapshots", "1"),
+                org_view: header("StarWing-View", "org"),
+                intel: header("StarWing-Intel", "1"),
+            })
         }
         Ok(Err(tungstenite::Error::Http(response))) => Err(match response.status().as_u16() {
             401 => Connection::SessionExpired,
@@ -230,24 +325,32 @@ async fn connect(
 }
 
 async fn drive(
-    mut socket: Socket,
-    session_deadline: Option<Instant>,
-    snapshots: bool,
-    org_view: bool,
+    link: Link,
     game: &watch::Receiver<GameState>,
+    intel: &watch::Receiver<LogIntel>,
     output: &watch::Sender<WingView>,
 ) -> Connection {
+    let Link {
+        mut socket,
+        session_deadline,
+        snapshots,
+        org_view,
+        intel: speaks_intel,
+    } = link;
     let mut view = WingView {
         connection: Connection::Connected,
         org_view,
-        members: Vec::new(),
+        ..Default::default()
     };
-    let mut tick = interval(Duration::from_millis(500));
+    let mut tick = interval(SEND_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut keepalive = interval(KEEPALIVE);
     keepalive.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut last_packet = Instant::now();
-    let mut report = Report::default();
+    let mut report = Report {
+        intel: speaks_intel,
+        ..Default::default()
+    };
     output.send_replace(view.clone());
 
     loop {
@@ -275,15 +378,16 @@ async fn drive(
                     let game = game.borrow();
                     Update {
                         reading: game.snapshot(now),
-                        snapshot: snapshots.then(|| game.raw_snapshot(now)).flatten(),
+                        snapshot: if snapshots { game.raw_sections(now) } else { Sections::new() },
                     }
                 };
-                if let Err(state) = publish(&mut socket, &mut report, update).await {
+                let log = intel.borrow().clone();
+                if let Err(state) = publish(&mut socket, &mut report, update, &log).await {
                     return state;
                 }
             }
             _ = keepalive.tick() => {
-                if let Err(state) = send(&mut socket, Message::Text(PING.into())).await {
+                if let Err(state) = send(&mut socket, Message::Ping(Default::default())).await {
                     return state;
                 }
             }
@@ -295,29 +399,112 @@ async fn publish(
     socket: &mut Socket,
     report: &mut Report,
     update: Update,
+    log: &LogIntel,
 ) -> Result<(), Connection> {
-    if !report.retry && report.last == update {
+    if report.watchers == Some(0) {
+        // Alone: nobody to tell. Events that happen meanwhile are stale by the time anyone joins.
+        for event in &log.events {
+            remember(report, &event.key);
+        }
         return Ok(());
     }
+    let (retry, intel) = (report.retry, report.intel);
+    let presence = (intel && (retry || report.presence.as_ref() != Some(&log.presence)))
+        .then_some(&log.presence);
+    let missions = (intel && (retry || report.missions.as_deref() != Some(&log.missions[..])))
+        .then_some(log.missions.as_slice());
+    let events: Vec<&LogEvent> = log
+        .events
+        .iter()
+        .filter(|event| intel && !report.events.contains(&event.key))
+        .take(MAX_EVENTS_PER_READING)
+        .collect();
+    let hud = (!update.snapshot.is_empty())
+        .then(|| HudTelemetry::from_snapshot(&game::join(&update.snapshot)))
+        .flatten()
+        .map(HudTelemetry::coarse);
+    let removed = report
+        .last
+        .snapshot
+        .keys()
+        .any(|tag| !update.snapshot.contains_key(tag));
+    let visible = retry || removed || update.reading != report.last.reading || hud != report.hud;
+    if !visible && presence.is_none() && missions.is_none() && events.is_empty() {
+        return Ok(());
+    }
+    let (full, snapshot) = if visible {
+        changes(report, &update)
+    } else {
+        (false, Sections::new())
+    };
     let packet = serde_json::to_string(&Outgoing {
         v: VERSION,
         kind: "reading",
         telemetry: update.reading.as_ref(),
+        full: intel.then_some(full),
+        presence,
+        missions,
+        events: events.clone(),
     })
     .expect("serialize game telemetry");
-    let message = if let Some(snapshot) = &update.snapshot {
+    let message = if snapshot.is_empty() {
+        Message::Text(packet.into())
+    } else {
+        let snapshot = game::join(&snapshot);
         let mut frame = Vec::with_capacity(2 + packet.len() + snapshot.len());
         frame.extend_from_slice(&(packet.len() as u16).to_le_bytes());
         frame.extend_from_slice(packet.as_bytes());
-        frame.extend_from_slice(snapshot);
+        frame.extend_from_slice(&snapshot);
         Message::Binary(frame.into())
-    } else {
-        Message::Text(packet.into())
     };
     send(socket, message).await?;
-    report.last = update;
+    if let Some(presence) = presence {
+        report.presence = Some(presence.clone());
+    }
+    if let Some(missions) = missions {
+        report.missions = Some(missions.to_vec());
+    }
+    let keys: Vec<String> = events.iter().map(|event| event.key.clone()).collect();
+    for key in keys {
+        remember(report, &key);
+    }
+    if visible {
+        report.last = update;
+        report.hud = hud;
+    }
     report.retry = false;
     Ok(())
+}
+
+/// Whether to send a full snapshot, and the sections to send.
+fn changes(report: &Report, update: &Update) -> (bool, Sections) {
+    // A section that disappeared can't be expressed as a delta, so send everything.
+    let full = !report.intel
+        || report.retry
+        || report
+            .last
+            .snapshot
+            .keys()
+            .any(|tag| !update.snapshot.contains_key(tag));
+    if full {
+        return (true, update.snapshot.clone());
+    }
+    let changed = update
+        .snapshot
+        .iter()
+        .filter(|(tag, bytes)| report.last.snapshot.get(tag) != Some(bytes))
+        .map(|(tag, bytes)| (*tag, bytes.clone()))
+        .collect();
+    (false, changed)
+}
+
+fn remember(report: &mut Report, key: &str) {
+    if !report.events.iter().any(|seen| seen == key) {
+        if report.events.len() == MAX_FEED {
+            report.events.pop_front();
+        }
+        report.events.push_back(key.into());
+    }
 }
 
 async fn send(socket: &mut Socket, message: Message) -> Result<(), Connection> {
@@ -371,28 +558,78 @@ fn receive(
                     .find(|row| row.member_id == member.member_id);
                 if let Some(row) = previous.filter(|row| row.updated_at == member.updated_at) {
                     member.hud.clone_from(&row.hud);
+                    member.sections.clone_from(&row.sections);
                 }
-                if report.last.snapshot.is_some() && previous.is_none_or(|row| !row.connected) {
+                if previous.is_none_or(|row| !row.connected) {
+                    // Someone new is watching: give them the whole picture, not deltas.
                     report.retry = true;
                 }
             }
             view.members = members;
         }
-        ServerMessage::Reading { mut member } => {
+        ServerMessage::Reading { mut member, full } => {
             if let Some(row) = view
                 .members
                 .iter_mut()
                 .find(|row| row.member_id == member.member_id)
             {
-                member.hud = snapshot
+                let received = snapshot.as_deref().and_then(game::split);
+                member.sections = match (received, full, &row.sections) {
+                    (Some(mut delta), Some(false), Some(previous)) => {
+                        for (tag, bytes) in previous.iter() {
+                            delta.entry(*tag).or_insert_with(|| bytes.clone());
+                        }
+                        Some(Arc::new(delta))
+                    }
+                    // Only the summary changed.
+                    (None, Some(false), previous) => previous.clone(),
+                    // A delta with nothing to merge into waits for the next full snapshot.
+                    (Some(_), Some(false), None) => None,
+                    (received, _, _) => received.map(Arc::new),
+                };
+                member.hud = member
+                    .sections
                     .as_deref()
-                    .and_then(HudTelemetry::from_snapshot)
+                    .and_then(|sections| HudTelemetry::from_snapshot(&game::join(sections)))
                     .map(Arc::new);
                 *row = member;
             }
         }
         ServerMessage::Retry => {
             report.retry = true;
+            return Ok(false);
+        }
+        ServerMessage::Presence {
+            member_id,
+            presence,
+        } => {
+            if let Some(row) = view
+                .members
+                .iter_mut()
+                .find(|row| row.member_id == member_id)
+            {
+                row.presence = presence;
+            }
+        }
+        ServerMessage::Missions {
+            member_id,
+            missions,
+        } => {
+            if let Some(row) = view
+                .members
+                .iter_mut()
+                .find(|row| row.member_id == member_id)
+            {
+                row.missions = missions;
+            }
+        }
+        ServerMessage::Event(entry) => view.record(entry),
+        ServerMessage::Events { events } => events.into_iter().for_each(|entry| view.record(entry)),
+        ServerMessage::Audience { watchers } => {
+            if watchers > 0 && report.watchers != Some(watchers) {
+                report.retry = true;
+            }
+            report.watchers = Some(watchers);
             return Ok(false);
         }
     }
@@ -402,6 +639,7 @@ fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prost::bytes::Bytes;
     use serde_json::{Value, json};
     use tokio::{net::TcpListener, sync::mpsc};
     use tokio_tungstenite::{
@@ -422,6 +660,7 @@ mod tests {
                 connection: Connection::Connected,
                 org_view,
                 members: vec![member("self", "blue"), member("wingmate", "blue")],
+                ..Default::default()
             };
             if org_view {
                 view.members.push(member("different-wing", "gold"));
@@ -431,6 +670,145 @@ mod tests {
             assert_eq!(overlay.members[0].member_id, "wingmate");
             assert_eq!(view.members[0].member_id, "self");
         }
+    }
+
+    #[test]
+    fn only_changed_sections_go_out_and_removals_force_a_full_snapshot() {
+        let sections = |pairs: &[(u32, &'static [u8])]| -> Sections {
+            pairs
+                .iter()
+                .map(|(tag, bytes)| (*tag, Bytes::from_static(bytes)))
+                .collect()
+        };
+        let mut report = Report {
+            intel: true,
+            ..Default::default()
+        };
+        report.last.snapshot = sections(&[(2, b"actor"), (3, b"ship")]);
+        let update = |snapshot| Update {
+            reading: None,
+            snapshot,
+        };
+        let moved = update(sections(&[(2, b"actor"), (3, b"ship moved")]));
+        assert_eq!(
+            changes(&report, &moved),
+            (false, sections(&[(3, b"ship moved")]))
+        );
+        let left_ship = update(sections(&[(2, b"actor")]));
+        assert_eq!(
+            changes(&report, &left_ship),
+            (true, sections(&[(2, b"actor")]))
+        );
+        report.retry = true;
+        assert!(changes(&report, &moved).0);
+        report.retry = false;
+        report.intel = false;
+        assert!(
+            changes(&report, &moved).0,
+            "older servers only relay full snapshots"
+        );
+    }
+
+    #[test]
+    fn deltas_merge_into_the_last_full_snapshot_and_audience_triggers_resync() {
+        use crate::game::wire::{ActorFrame, ActorVitals, Gauge, TelemetryStreamResponse};
+        use prost::Message as _;
+        let health = |current| TelemetryStreamResponse {
+            actor: Some(ActorFrame {
+                vitals: Some(ActorVitals {
+                    health: Some(Gauge { current, max: 100. }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let frame = |full: bool, snapshot: Vec<u8>| {
+            let header = json!({ "v": 1, "type": "reading", "full": full, "member":
+                { "memberId": "pilot", "displayName": "Pilot", "connected": true, "telemetry": null, "updatedAt": 1 }
+            })
+            .to_string();
+            let mut bytes = (header.len() as u16).to_le_bytes().to_vec();
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.extend_from_slice(&snapshot);
+            Some(Ok(Message::Binary(bytes.into())))
+        };
+        let text = |value: Value| Some(Ok(Message::Text(value.to_string().into())));
+        let mut view = WingView::default();
+        let mut report = Report::default();
+        receive(
+            text(json!({ "v": 1, "type": "roster", "members": [
+                { "memberId": "pilot", "displayName": "Pilot", "connected": true, "telemetry": null }
+            ] })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert!(report.retry, "a newly connected wingmate gets everything");
+        report.retry = false;
+
+        let hp = |view: &WingView| match view.members[0].hud().as_deref() {
+            Some(HudTelemetry::Actor(actor)) => actor.health,
+            _ => None,
+        };
+        receive(
+            frame(false, health(40.).encode_to_vec()),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(hp(&view), None, "a delta needs a full snapshot first");
+        receive(
+            frame(true, health(80.).encode_to_vec()),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(hp(&view), Some(80.));
+        receive(
+            frame(false, health(30.).encode_to_vec()),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(hp(&view), Some(30.));
+
+        receive(text(json!({ "v": 1, "type": "presence", "memberId": "pilot", "presence": {
+            "handle": "PilotOne", "geid": null, "shard": "pub_euw1b_1", "jurisdiction": "UEE", "armistice": true,
+            "monitored": null, "location": null, "qtDestination": null, "crewChannel": null
+        } })), &mut view, &mut report).unwrap();
+        assert_eq!(
+            view.members[0]
+                .presence
+                .as_ref()
+                .and_then(|p| p.shard.as_deref()),
+            Some("pub_euw1b_1")
+        );
+        let event = json!({ "at": "t", "key": "ship:1:2", "kind": "ship_lost", "text": "Lost", "who": "Raider" });
+        receive(
+            text(json!({ "v": 1, "type": "event", "memberId": "pilot", "event": event })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        receive(text(json!({ "v": 1, "type": "events", "events": [{ "memberId": "gunner", "event": event }] })), &mut view, &mut report).unwrap();
+        assert_eq!(view.feed.len(), 1, "crewmates logging one wreck count once");
+
+        receive(
+            text(json!({ "v": 1, "type": "audience", "watchers": 0 })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(report.watchers, Some(0));
+        assert!(!report.retry);
+        receive(
+            text(json!({ "v": 1, "type": "audience", "watchers": 1 })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert!(report.retry);
     }
 
     #[tokio::test]
@@ -488,8 +866,7 @@ mod tests {
             let mut count = 0;
             while count < 2 {
                 let packet = socket.next().await.unwrap().unwrap();
-                if matches!(&packet, Message::Text(text) if text.as_str() == PING) {
-                    socket.send(Message::Text(PONG.into())).await.unwrap();
+                if matches!(&packet, Message::Ping(_) | Message::Pong(_)) {
                     continue;
                 }
                 let json = if snapshots && count < 2 {
@@ -533,6 +910,7 @@ mod tests {
             "org".into(),
             "fixture-token".into(),
             readings,
+            watch::channel(LogIntel::default()).1,
             output,
         ));
         view.wait_for(|view| {

@@ -57,6 +57,29 @@ impl GameFrame {
     }
 }
 
+/// Raw protobuf bytes per top-level field tag of a `TelemetryStreamResponse`.
+pub type Sections = BTreeMap<u32, Bytes>;
+
+/// Splits a relayed snapshot back into its sections; `None` if it isn't valid protobuf.
+pub fn split(raw: &[u8]) -> Option<Sections> {
+    let frame = GameFrame::decode(raw).ok()?;
+    Some(
+        frame
+            .sections
+            .into_iter()
+            .map(|(tag, bytes)| (tag, bytes.into()))
+            .collect(),
+    )
+}
+
+pub fn join(sections: &Sections) -> Bytes {
+    sections
+        .values()
+        .flat_map(|bytes| bytes.iter().copied())
+        .collect::<Vec<_>>()
+        .into()
+}
+
 struct GameCodec;
 
 impl Codec for GameCodec {
@@ -234,6 +257,61 @@ impl HudTelemetry {
                 })
             })
         })
+    }
+
+    /// Rounded to what a wingmate's card can show, so jitter nobody can see costs no message.
+    pub fn coarse(mut self) -> Self {
+        let round = |value: &mut Option<f32>, step: f32| {
+            if let Some(value) = value {
+                *value = (*value / step).round() * step;
+            }
+        };
+        match &mut self {
+            Self::Actor(actor) => {
+                for value in [
+                    &mut actor.health,
+                    &mut actor.oxygen,
+                    &mut actor.hunger,
+                    &mut actor.thirst,
+                    &mut actor.heart_rate,
+                    &mut actor.outside_temperature,
+                ] {
+                    round(value, 1.);
+                }
+                round(&mut actor.temperature, 0.1);
+                for value in [
+                    &mut actor.radiation,
+                    &mut actor.gravity,
+                    &mut actor.pressure,
+                ] {
+                    round(value, 0.01);
+                }
+            }
+            Self::Ship(ship) => {
+                for value in [
+                    &mut ship.crew_health,
+                    &mut ship.vertical_speed,
+                    &mut ship.speed,
+                    &mut ship.hydrogen,
+                    &mut ship.quantum,
+                    &mut ship.hull,
+                    &mut ship.shields,
+                    &mut ship.boost,
+                    &mut ship.heading,
+                ] {
+                    round(value, 1.);
+                }
+                round(&mut ship.altitude, 10.);
+                round(&mut ship.radar_altitude, 10.);
+                round(&mut ship.g_load, 0.1);
+                round(&mut ship.g_limit, 0.1);
+                round(&mut ship.air_density, 0.01);
+                for face in &mut ship.shield_faces {
+                    *face = face.round();
+                }
+            }
+        }
+        self
     }
 
     pub fn from_reading(reading: &Reading) -> Self {
@@ -574,29 +652,33 @@ impl GameState {
         }
     }
 
-    pub fn raw_snapshot(&self, now: Instant) -> Option<Bytes> {
-        let bytes: Vec<_> = self
+    /// The snapshot split by top-level field, so a sender can relay only what changed.
+    pub fn raw_sections(&self, now: Instant) -> Sections {
+        let mut sections: Sections = self
             .sections
-            .values()
-            .filter(|(_, at)| now - *at < STALE)
-            .flat_map(|(bytes, _)| bytes.iter().copied())
+            .iter()
+            .filter(|(_, (_, at))| now - *at < STALE)
+            .map(|(tag, (bytes, _))| (*tag, bytes.clone()))
             .collect();
-        if bytes.is_empty() {
-            return None;
+        if sections.is_empty() {
+            return sections;
         }
-        let mut bytes = bytes;
         if let Some((kind, _)) = self.life {
             // Wingmates decode the relayed snapshot, so the sticky state travels as a synthetic event.
-            wire::TelemetryStreamResponse {
+            let event = wire::TelemetryStreamResponse {
                 events: Some(EventsFrame {
                     events: vec![GameEvent { r#type: kind }],
                 }),
                 ..Default::default()
-            }
-            .encode(&mut bytes)
-            .ok()?;
+            };
+            sections.insert(EVENTS_SECTION, event.encode_to_vec().into());
         }
-        Some(Bytes::from(bytes))
+        sections
+    }
+
+    pub fn raw_snapshot(&self, now: Instant) -> Option<Bytes> {
+        let sections = self.raw_sections(now);
+        (!sections.is_empty()).then(|| join(&sections))
     }
 
     pub fn has_telemetry(&self, now: Instant) -> bool {
@@ -716,6 +798,44 @@ async fn game_stream(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn coarse_hides_jitter_a_wingmate_cannot_see() {
+        let ship = |speed, altitude, heading| {
+            HudTelemetry::Ship(ShipHud {
+                speed: Some(speed),
+                altitude: Some(altitude),
+                heading: Some(heading),
+                ..Default::default()
+            })
+            .coarse()
+        };
+        assert_eq!(ship(214.2, 1841., 47.3), ship(213.9, 1838., 46.8));
+        assert_ne!(ship(214., 1840., 47.), ship(216., 1840., 47.));
+        assert_ne!(ship(214., 1840., 47.), ship(214., 1860., 47.));
+    }
+
+    /// `cargo test raw_vehicle -- --ignored --nocapture` with the game running prints what it
+    /// sends for hull and shields, before any clamping.
+    #[tokio::test]
+    #[ignore]
+    async fn raw_vehicle() {
+        let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
+        let mut stream = game_stream(&endpoint)
+            .await
+            .expect("game telemetry on :2942");
+        for _ in 0..20 {
+            let Ok(Some(frame)) = stream.message().await else {
+                break;
+            };
+            if let Some(state) = frame.parsed.vehicle.and_then(|vehicle| vehicle.state) {
+                println!(
+                    "{} health={:?} shields={:?}",
+                    state.class_name, state.health, state.shields
+                );
+            }
+        }
+    }
     use tokio_stream::wrappers::TcpListenerStream;
     use wire::{
         ActorState, ActorVitals, Countermeasure, FlightInstruments, Shields, VehicleFlight,

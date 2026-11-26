@@ -1,6 +1,6 @@
 use crate::{
     auth::{Api, ApiError, OrgAction, OrgDetails, Profile, Role},
-    game, hud,
+    game, gamelog, hud,
     live::{self, Connection, WingView},
     org, telemetry_setup,
 };
@@ -15,6 +15,7 @@ use url::Url;
 
 /// Where "Reset overlay" puts the window: near the top-left of the main screen.
 const OVERLAY_HOME: [f32; 2] = [40., 40.];
+const OVERLAY_SCALE: std::ops::RangeInclusive<f32> = 0.6..=1.6;
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -26,6 +27,10 @@ struct Settings {
     telemetry_setup_seen: bool,
     /// How much the overlay bends toward the screen edge, like the game's visor HUD.
     visor_curve: f32,
+    /// Overlay size relative to the main window.
+    overlay_scale: f32,
+    /// Full cards in the overlay instead of one line per pilot.
+    overlay_detailed: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +41,8 @@ impl Default for Settings {
             hud_background_transparency: 1.,
             telemetry_setup_seen: false,
             visor_curve: 0.12,
+            overlay_scale: 1.,
+            overlay_detailed: false,
         }
     }
 }
@@ -117,6 +124,8 @@ pub struct StarWing {
     reset_overlay: bool,
     overlay_height: f32,
     overlay_width: f32,
+    /// What the width was fitted to: (people shown, detailed). Width only shrinks when it changes.
+    overlay_fit: (usize, bool),
     api: Option<Api>,
     session: Option<Session>,
     pairing: Option<(String, Url)>,
@@ -125,6 +134,7 @@ pub struct StarWing {
     events: mpsc::Receiver<AccountEvent>,
     notify: AccountEvents,
     game: watch::Receiver<game::GameState>,
+    intel: watch::Receiver<gamelog::LogIntel>,
     telemetry_setup: Option<telemetry_setup::Prompt>,
     live: Option<Live>,
     tab: Tab,
@@ -148,6 +158,8 @@ impl StarWing {
         let (notify, events) = mpsc::channel();
         let (game_output, game) = watch::channel(game::GameState::default());
         runtime.spawn(game::collect(game_output));
+        let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
+        runtime.spawn(gamelog::collect(intel_output));
         let telemetry_setup = (!settings.telemetry_setup_seen && !telemetry_setup::configured())
             .then(telemetry_setup::Prompt::default);
         let mut app = Self {
@@ -159,6 +171,7 @@ impl StarWing {
             reset_overlay: false,
             overlay_height: 300.,
             overlay_width: 420.,
+            overlay_fit: (0, false),
             api: None,
             session: None,
             pairing: None,
@@ -170,6 +183,7 @@ impl StarWing {
                 context: creation.egui_ctx.clone(),
             },
             game,
+            intel,
             telemetry_setup,
             live: None,
             tab: Tab::Me,
@@ -410,6 +424,7 @@ impl StarWing {
             org.org_id.clone(),
             session.token.clone(),
             self.game.clone(),
+            self.intel.clone(),
             output,
         ));
         self.live = Some(Live { task, view });
@@ -600,11 +615,24 @@ impl StarWing {
                 None => hud::status(ui, "WING", "AWAITING ASSIGNMENT", hud::AMBER),
             }
         });
+        let intel = self.intel.borrow().clone();
         hud::card(ui, "YOU", local, "NO GAME DATA", hud::PANEL, |ui| {
             if local.is_none() {
                 hud::status(ui, "GAME FEED", "AWAITING 127.0.0.1:2942", hud::GREY);
             }
+            hud::intel(ui, Some(&intel.presence), None, false);
+            hud::contracts(ui, &[("YOU", &intel.missions)]);
         });
+        if let Some(view) = view {
+            let entries: Vec<_> = view
+                .feed
+                .iter()
+                .rev()
+                .take(10)
+                .map(|entry| (hud::name_of(view, &entry.member_id), &entry.event))
+                .collect();
+            hud::feed(ui, &entries, hud::PANEL, true);
+        }
         let accent = match view.map(|view| &view.connection) {
             Some(Connection::Connected) => hud::GREEN,
             Some(Connection::Offline | Connection::Replaced) => hud::RED,
@@ -714,6 +742,15 @@ impl StarWing {
                     .text("Overlay transparency")
                     .custom_formatter(|value, _| format!("{:.0}%", value * 100.)),
             );
+            ui.add(
+                egui::Slider::new(&mut self.settings.overlay_scale, OVERLAY_SCALE)
+                    .text("Overlay size")
+                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.)),
+            );
+            ui.checkbox(
+                &mut self.settings.overlay_detailed,
+                "Detailed overlay (full cards instead of one line per pilot)",
+            );
             if !self.wayland {
                 ui.add(
                     egui::Slider::new(&mut self.settings.visor_curve, 0.0..=0.4)
@@ -746,6 +783,16 @@ impl StarWing {
         );
         let lock = !self.adjust_overlay;
         let transparency = self.settings.hud_background_transparency;
+        let detailed = self.settings.overlay_detailed;
+        let scale = self
+            .settings
+            .overlay_scale
+            .clamp(*OVERLAY_SCALE.start(), *OVERLAY_SCALE.end());
+        let presence = self.intel.borrow().presence.clone();
+        let shown = usize::from(local.is_some())
+            + view.map_or(0, |view| {
+                view.members.iter().filter(|m| m.connected()).count()
+            });
         let wayland = self.wayland;
         // The Wayland companion is a normal window, so it stays flat.
         let visor = if wayland {
@@ -777,6 +824,11 @@ impl StarWing {
             self.settings.overlay_position = Some(OVERLAY_HOME);
             ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(Pos2::new(x, y)));
         }
+        // Zoom only the overlay's pass: egui's zoom is per context, and the overlay shares
+        // the main window's. Writing the option directly (not set_zoom_factor) skips the
+        // repaint request that toggling it every frame would cause.
+        let zoom = ctx.options(|options| options.zoom_factor);
+        ctx.options_mut(|options| options.zoom_factor = scale);
         ctx.show_viewport_immediate(id, builder, |ctx, _| {
             if ctx.input(|input| input.viewport().close_requested()) {
                 self.show_overlay = false;
@@ -790,16 +842,18 @@ impl StarWing {
             let size = egui::CentralPanel::default()
                 .frame(Frame::new().inner_margin(3))
                 .show(ctx, |ui| {
-                    hud::paint(
-                        ui,
-                        wing.as_deref(),
+                    let overlay = hud::Overlay {
+                        wing: wing.as_deref(),
                         view,
                         local,
-                        !wayland && !lock,
+                        presence: Some(&presence),
+                        movable: !wayland && !lock,
                         // Windows fades the whole window instead (see set_overlay_opacity).
-                        if cfg!(windows) { 0. } else { transparency },
-                        !wayland,
-                    )
+                        background_transparency: if cfg!(windows) { 0. } else { transparency },
+                        fit: !wayland,
+                        detailed,
+                    };
+                    hud::paint(ui, &overlay)
                 })
                 .inner;
             // Fit the borderless overlay to its cards so nothing is clipped or scrolled.
@@ -807,7 +861,15 @@ impl StarWing {
             if !wayland {
                 self.overlay_height = (size.y + 6.).clamp(60., 1000.).ceil();
                 // Right edge of the widest row, plus the card's right padding and frame.
-                self.overlay_width = (size.x + 12.).clamp(300., 1600.).ceil();
+                // Grow-only while the same people are shown, so changing numbers don't
+                // make the window twitch; refit when someone joins/leaves or the mode flips.
+                let needed = (size.x + 12.).clamp(300., 1600.).ceil();
+                if self.overlay_fit == (shown, detailed) {
+                    self.overlay_width = self.overlay_width.max(needed);
+                } else {
+                    self.overlay_fit = (shown, detailed);
+                    self.overlay_width = needed;
+                }
                 // ponytail: picks the side from the monitor egui reports; on multi-monitor
                 // setups that may be the wrong monitor. Offer a left/right toggle if it is.
                 let left_edge = ctx.input(|input| {
@@ -823,6 +885,7 @@ impl StarWing {
             #[cfg(windows)]
             set_overlay_opacity(&title, 1. - transparency * 0.85);
         });
+        ctx.options_mut(|options| options.zoom_factor = zoom);
     }
 }
 

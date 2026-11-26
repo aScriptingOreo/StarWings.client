@@ -1,5 +1,6 @@
 use crate::{
     game::{ActorHud, HudTelemetry, ShipHud},
+    gamelog::{LogEvent, Mission, Presence, pretty},
     live::{Connection, WingView},
 };
 use eframe::egui::{
@@ -183,21 +184,31 @@ impl Mode {
     }
 }
 
-/// Paints the overlay and returns the height its content needs.
-pub fn paint(
-    ui: &mut Ui,
-    wing: Option<&str>,
-    view: Option<&WingView>,
-    local: Option<&HudTelemetry>,
-    movable: bool,
-    background_transparency: f32,
-    fit: bool,
-) -> egui::Vec2 {
-    let alpha = (255. * (1. - background_transparency.clamp(0., 1.))).round() as u8;
+/// What the overlay shows.
+pub struct Overlay<'a> {
+    pub wing: Option<&'a str>,
+    pub view: Option<&'a WingView>,
+    pub local: Option<&'a HudTelemetry>,
+    /// Your own Game.log presence.
+    pub presence: Option<&'a Presence>,
+    pub movable: bool,
+    pub background_transparency: f32,
+    pub fit: bool,
+    /// Full cards instead of one line per person.
+    pub detailed: bool,
+}
+
+/// How long a wing event stays on the overlay ticker.
+const TICKER_SECONDS: u64 = 60;
+
+/// Paints the overlay and returns the size its content needs.
+pub fn paint(ui: &mut Ui, overlay: &Overlay) -> egui::Vec2 {
+    let view = overlay.view;
+    let alpha = (255. * (1. - overlay.background_transparency.clamp(0., 1.))).round() as u8;
     // Not pure black: the Windows overlay keys pure black out as see-through.
     let background = Color32::from_rgba_unmultiplied(6, 6, 6, alpha);
     let top = ui.cursor().top();
-    header(ui, wing, view, movable, |_| {});
+    header(ui, overlay.wing, view, overlay.movable, |_| {});
     // The overlay is for flying: only wingmates who are online.
     let members: Vec<_> = view
         .filter(|view| view.connection == Connection::Connected)
@@ -206,20 +217,50 @@ pub fn paint(
         .filter(|member| member.connected())
         .collect();
     let huds: Vec<_> = members.iter().map(|member| member.hud()).collect();
-    let mut people: Vec<Person> = local
+    let mut people: Vec<Person> = overlay
+        .local
         .map(|local| ("YOU", Some(local), ""))
         .into_iter()
         .collect();
-    people.extend(members.iter().zip(&huds).map(|(member, hud)| {
-        let status = if member.connected() {
-            "LINKED"
-        } else {
-            "OFFLINE"
-        };
-        (member.display_name.as_str(), hud.as_deref(), status)
-    }));
-    NO_WRAP.set(fit.then_some(0.));
-    crewed_cards(ui, &people, background, |_, _| {});
+    let mut presences: Vec<Option<&Presence>> = overlay
+        .local
+        .map(|_| overlay.presence)
+        .into_iter()
+        .collect();
+    people.extend(
+        members
+            .iter()
+            .zip(&huds)
+            .map(|(member, hud)| (member.display_name.as_str(), hud.as_deref(), "LINKED")),
+    );
+    presences.extend(members.iter().map(|member| member.presence.as_ref()));
+    let my_shard = overlay
+        .presence
+        .and_then(|presence| presence.shard.as_deref());
+    NO_WRAP.set(overlay.fit.then_some(0.));
+    if overlay.detailed {
+        crewed_cards(ui, &people, background, |ui, index| {
+            intel(
+                ui,
+                presences[index],
+                my_shard,
+                index > 0 || overlay.local.is_none(),
+            );
+        });
+    } else {
+        rows(ui, &people, &presences, my_shard, background);
+    }
+    if let Some(view) = view {
+        let recent: Vec<_> = view
+            .feed
+            .iter()
+            .filter(|entry| entry.received.elapsed().as_secs() < TICKER_SECONDS)
+            .rev()
+            .take(3)
+            .map(|entry| (name_of(view, &entry.member_id), &entry.event))
+            .collect();
+        feed(ui, &recent, background, false);
+    }
     let widest = NO_WRAP.take().unwrap_or(0.);
     match view {
         Some(view) if view.connection != Connection::Connected => {
@@ -231,6 +272,230 @@ pub fn paint(
         _ => {}
     }
     vec2(widest, ui.cursor().top() - top)
+}
+
+/// Display name for a feed entry. The overlay's view leaves you out, so a stranger is you.
+pub fn name_of<'a>(view: &'a WingView, member_id: &str) -> &'a str {
+    view.members
+        .iter()
+        .find(|member| member.member_id == member_id)
+        .map_or("YOU", |member| member.display_name.as_str())
+}
+
+/// One line per person, crew right under their pilot.
+fn rows(
+    ui: &mut Ui,
+    people: &[Person],
+    presences: &[Option<&Presence>],
+    my_shard: Option<&str>,
+    background: Color32,
+) {
+    let huds: Vec<_> = people.iter().map(|person| person.1).collect();
+    for group in ship_groups(&huds) {
+        for (position, &index) in group.iter().enumerate() {
+            let (name, telemetry, status) = people[index];
+            let foreign = index > 0 || people[0].0 != "YOU";
+            let shard = my_shard.filter(|_| foreign);
+            row(
+                ui,
+                name,
+                telemetry,
+                status,
+                presences[index],
+                shard,
+                background,
+                position > 0,
+            );
+        }
+    }
+}
+
+/// A compact pilot line: badge, name, state, the vitals that matter and where they are.
+#[allow(clippy::too_many_arguments)]
+pub fn row(
+    ui: &mut Ui,
+    name: &str,
+    telemetry: Option<&HudTelemetry>,
+    status: &str,
+    presence: Option<&Presence>,
+    my_shard: Option<&str>,
+    background: Color32,
+    crew: bool,
+) {
+    let mode = Mode::of(telemetry);
+    let (state, accent) = state(telemetry, status, mode);
+    panel(ui, accent, background, |ui| {
+        flow(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            if crew {
+                ui.label(text("↳", 14., ORANGE));
+            }
+            badge(ui, mode, 0.55);
+            ui.label(text(name, 15., WHITE));
+            tag(ui, &state, accent, 11.);
+            match telemetry {
+                Some(HudTelemetry::Actor(actor)) => {
+                    meter(ui, "HP", actor.health);
+                    meter(ui, "O2", actor.oxygen);
+                }
+                Some(HudTelemetry::Ship(ship)) if crew => meter(ui, "HP", ship.crew_health),
+                Some(HudTelemetry::Ship(ship)) => {
+                    meter(ui, "HULL", ship.hull);
+                    meter(ui, "SHD", ship.shields);
+                    meter(ui, "QT", ship.quantum);
+                }
+                None => {}
+            }
+            if let Some(presence) = presence {
+                chips(ui, presence, my_shard, false);
+            }
+        });
+    });
+}
+
+/// State label and accent color for a card or row.
+fn state(telemetry: Option<&HudTelemetry>, status: &str, mode: Mode) -> (String, Color32) {
+    let life = match telemetry {
+        Some(HudTelemetry::Actor(actor)) => actor.life,
+        Some(HudTelemetry::Ship(ship)) => ship.life,
+        None => None,
+    };
+    if let Some(life) = life {
+        return (life.to_uppercase(), RED);
+    }
+    let state = match telemetry {
+        Some(HudTelemetry::Actor(actor)) => actor.activity.to_uppercase(),
+        Some(HudTelemetry::Ship(ship)) => ship.role.unwrap_or("Seated").to_uppercase(),
+        None => status.into(),
+    };
+    (state, mode.color())
+}
+
+/// `pub_use1b_13165946_110` → `USE1B-110`, enough to tell shards apart.
+pub fn short_shard(shard: &str) -> String {
+    let parts: Vec<_> = shard.split('_').collect();
+    match parts.as_slice() {
+        [_, region, _, number] => format!("{}-{number}", region.to_uppercase()),
+        _ => shard.to_uppercase(),
+    }
+}
+
+/// Where someone is, colored by how safe it is.
+fn place(presence: &Presence) -> Option<(String, Color32)> {
+    let name = presence
+        .location
+        .as_deref()
+        .map(pretty)
+        .or_else(|| presence.jurisdiction.clone())?;
+    let lawless =
+        presence.monitored == Some(false) || presence.jurisdiction.as_deref() == Some("Ungoverned");
+    let color = if presence.armistice == Some(true) {
+        GREEN
+    } else if lawless {
+        AMBER
+    } else {
+        WHITE
+    };
+    Some((name.to_uppercase(), color))
+}
+
+/// Location, shard mismatch and quantum target. `full` adds jurisdiction and shard id.
+fn chips(ui: &mut Ui, presence: &Presence, my_shard: Option<&str>, full: bool) {
+    if let Some((name, color)) = place(presence) {
+        readout_colored(ui, "AT", name, color);
+    }
+    if full {
+        if presence.location.is_some()
+            && let Some(jurisdiction) = &presence.jurisdiction
+        {
+            readout_colored(ui, "JUR", jurisdiction.to_uppercase(), WHITE);
+        }
+        if presence.armistice == Some(true) {
+            tag(ui, "ARMISTICE", GREEN, 11.);
+        }
+        if let Some(shard) = &presence.shard {
+            readout_colored(ui, "SHARD", short_shard(shard), WHITE);
+        }
+    }
+    if let (Some(theirs), Some(mine)) = (presence.shard.as_deref(), my_shard)
+        && theirs != mine
+    {
+        tag(ui, "OTHER SHARD", RED, 11.);
+    }
+    if let Some(destination) = &presence.qt_destination {
+        readout_colored(ui, "QT", pretty(destination).to_uppercase(), CYAN);
+    }
+}
+
+/// Intel line under a card. `compare` shows the shard warning (not on your own card).
+pub fn intel(ui: &mut Ui, presence: Option<&Presence>, my_shard: Option<&str>, compare: bool) {
+    if let Some(presence) = presence {
+        readouts(ui, |ui| {
+            chips(ui, presence, my_shard.filter(|_| compare), true)
+        });
+    }
+}
+
+/// Label and color per Game.log event kind.
+fn event_style(kind: &str) -> (&'static str, Color32) {
+    match kind {
+        "down" => ("DOWN", RED),
+        "ship_lost" => ("LOST", RED),
+        "disconnect" => ("DC", RED),
+        "rescue" => ("RESCUE", AMBER),
+        "crime" => ("CRIME", AMBER),
+        "ship_kill" => ("KILL", GREEN),
+        "qt_arrived" => ("QT", CYAN),
+        _ => ("CONTRACT", ORANGE),
+    }
+}
+
+/// Wing events, newest first. `times` prefixes the log's UTC time (hh:mm).
+pub fn feed(ui: &mut Ui, entries: &[(&str, &LogEvent)], background: Color32, times: bool) {
+    if entries.is_empty() {
+        return;
+    }
+    let severe = entries
+        .iter()
+        .any(|(_, event)| event_style(&event.kind).1 == RED);
+    panel(ui, if severe { RED } else { AMBER }, background, |ui| {
+        for (name, event) in entries {
+            let (label, color) = event_style(&event.kind);
+            flow(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                if times && let Some(time) = event.at.get(11..16) {
+                    ui.label(text(time, 12., GREY));
+                }
+                tag(ui, label, color, 11.);
+                ui.label(text(&name.to_uppercase(), 13., WHITE));
+                ui.label(text(&event.text, 13., AMBER));
+            });
+        }
+    });
+}
+
+/// Contracts and who's on them: (name, their missions) per person.
+pub fn contracts(ui: &mut Ui, people: &[(&str, &[Mission])]) {
+    let mut grouped: Vec<(&Mission, Vec<&str>)> = Vec::new();
+    for (name, missions) in people {
+        for mission in *missions {
+            match grouped.iter_mut().find(|(seen, _)| seen.id == mission.id) {
+                Some((_, names)) => names.push(name),
+                None => grouped.push((mission, vec![name])),
+            }
+        }
+    }
+    for (mission, names) in grouped {
+        flow(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            tag(ui, "CONTRACT", ORANGE, 11.);
+            ui.label(text(&mission.title.to_uppercase(), 13., WHITE));
+            ui.label(text(&names.join(", ").to_uppercase(), 12., GREEN));
+            if let Some(objective) = &mission.objective {
+                ui.label(text(objective, 12., GREY));
+            }
+        });
+    }
 }
 
 /// (name, telemetry, status when there's no telemetry).
@@ -397,26 +662,14 @@ pub fn card(
     extra: impl FnOnce(&mut Ui),
 ) {
     let mode = Mode::of(telemetry);
-    let (state, detail) = match telemetry {
-        Some(HudTelemetry::Actor(actor)) => (actor.activity.to_uppercase(), None),
-        Some(HudTelemetry::Ship(ship)) => (
-            ship.role.unwrap_or("Seated").to_uppercase(),
-            ship.model.as_deref(),
-        ),
-        None => (status.into(), None),
+    let detail = match telemetry {
+        Some(HudTelemetry::Ship(ship)) => ship.model.as_deref(),
+        _ => None,
     };
-    let life = match telemetry {
-        Some(HudTelemetry::Actor(actor)) => actor.life,
-        Some(HudTelemetry::Ship(ship)) => ship.life,
-        None => None,
-    };
-    let (state, accent) = match life {
-        Some(life) => (life.to_uppercase(), RED),
-        None => (state, mode.color()),
-    };
+    let (state, accent) = state(telemetry, status, mode);
     panel(ui, accent, background, |ui| {
         ui.horizontal_top(|ui| {
-            badge(ui, mode);
+            badge(ui, mode, 1.);
             ui.vertical(|ui| {
                 flow(ui, |ui| {
                     ui.label(text(name, 17., WHITE));
@@ -816,9 +1069,20 @@ pub fn text(text: &str, size: f32, color: Color32) -> egui::RichText {
 /// One label so `horizontal_wrapped` can wrap each readout as a unit.
 /// Label and value share a baseline (mixed font sizes don't, if laid out as one job).
 pub fn readout(ui: &mut Ui, label: &str, value: String, caution: bool) {
+    readout_colored(ui, label, value, if caution { RED } else { WHITE });
+}
+
+/// A percentage readout colored like the gauges; nothing when there's no value.
+fn meter(ui: &mut Ui, label: &str, value: Option<f32>) {
+    if let Some(value) = value {
+        readout_colored(ui, label, format!("{value:.0}"), level(value));
+    }
+}
+
+pub fn readout_colored(ui: &mut Ui, label: &str, value: String, color: Color32) {
     let painter = ui.painter();
     let label = painter.layout_no_wrap(label.into(), font(11.), ORANGE);
-    let value = painter.layout_no_wrap(value, font(14.), if caution { RED } else { WHITE });
+    let value = painter.layout_no_wrap(value, font(14.), color);
     let baseline = |galley: &egui::Galley| {
         galley
             .rows
@@ -833,7 +1097,7 @@ pub fn readout(ui: &mut Ui, label: &str, value: String, caution: bool) {
     let value_left = rect.left() + label.size().x + gap;
     let painter = ui.painter();
     painter.galley(pos2(rect.left(), label_top), label, ORANGE);
-    painter.galley(pos2(value_left, rect.top()), value, WHITE);
+    painter.galley(pos2(value_left, rect.top()), value, color);
 }
 
 /// Slanted tab button; returns true when clicked.
@@ -921,16 +1185,16 @@ pub fn leave_button(ui: &mut Ui, hover: &str) -> bool {
     response.clicked()
 }
 
-/// Hex badge with a glyph for what the pilot is doing.
-fn badge(ui: &mut Ui, mode: Mode) {
-    let (rect, _) = ui.allocate_exact_size(vec2(38., 40.), Sense::hover());
+/// Hex badge with a glyph for what the pilot is doing; `size` 1 is the card's.
+fn badge(ui: &mut Ui, mode: Mode, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(38., 40.) * size, Sense::hover());
     let painter = ui.painter();
     let color = mode.color();
-    let c = pos2(rect.center().x, rect.top() + 19.);
+    let c = pos2(rect.center().x, rect.top() + 19. * size);
     let hex: Vec<Pos2> = (0..6)
         .map(|i| {
             let angle = i as f32 * TAU / 6.;
-            c + 17. * vec2(angle.cos(), angle.sin())
+            c + 17. * size * vec2(angle.cos(), angle.sin())
         })
         .collect();
     painter.add(Shape::convex_polygon(
@@ -938,16 +1202,19 @@ fn badge(ui: &mut Ui, mode: Mode) {
         color.gamma_multiply(0.12),
         Stroke::new(1.5, color),
     ));
-    let stroke = Stroke::new(1.8, color);
+    let stroke = Stroke::new(1.8 * size.max(0.7), color);
     let line = |points: &[(f32, f32)]| {
         painter.add(Shape::line(
-            points.iter().map(|(x, y)| c + vec2(*x, *y)).collect(),
+            points
+                .iter()
+                .map(|(x, y)| c + vec2(*x, *y) * size)
+                .collect(),
             stroke,
         ));
     };
     let person = |scale: f32| {
         let p = |x: f32, y: f32| (x * scale, y * scale);
-        painter.circle_stroke(c + vec2(0., -7. * scale), 2.6 * scale, stroke);
+        painter.circle_stroke(c + vec2(0., -7. * scale) * size, 2.6 * scale * size, stroke);
         line(&[p(0., -4.), p(0., 3.)]);
         line(&[p(-5., 0.), p(0., -2.5), p(5., 0.)]);
         line(&[p(-4., 10.), p(0., 3.), p(4., 10.)]);
@@ -958,13 +1225,13 @@ fn badge(ui: &mut Ui, mode: Mode) {
             person(0.75);
             for i in 0..10 {
                 let angle = i as f32 * TAU / 10.;
-                painter.circle_filled(c + 11. * vec2(angle.cos(), angle.sin()), 1., color);
+                painter.circle_filled(c + 11. * size * vec2(angle.cos(), angle.sin()), size, color);
             }
         }
         Mode::Ship => {
             let ship: Vec<Pos2> = [(0., -10.), (9., 8.), (0., 4.), (-9., 8.)]
                 .iter()
-                .map(|(x, y)| c + vec2(*x, *y))
+                .map(|(x, y)| c + vec2(*x, *y) * size)
                 .collect();
             for half in [[ship[0], ship[1], ship[2]], [ship[0], ship[2], ship[3]]] {
                 painter.add(Shape::convex_polygon(
@@ -996,7 +1263,17 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(Frame::NONE)
                     .show(ctx, |ui| {
-                        paint(ui, None, None, Some(&actor), false, transparency, true);
+                        let overlay = Overlay {
+                            wing: None,
+                            view: None,
+                            local: Some(&actor),
+                            presence: None,
+                            movable: false,
+                            background_transparency: transparency,
+                            fit: true,
+                            detailed: true,
+                        };
+                        paint(ui, &overlay);
                     });
             })
             .shapes
@@ -1016,6 +1293,31 @@ mod tests {
         }
         assert_eq!(panels, 1);
         assert_eq!(opaque, clear);
+    }
+
+    #[test]
+    fn places_color_by_safety_and_shards_shorten() {
+        let presence = |location: Option<&str>, armistice, jurisdiction: &str| Presence {
+            location: location.map(Into::into),
+            armistice,
+            jurisdiction: Some(jurisdiction.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            place(&presence(
+                Some("Nyx_Levski"),
+                Some(true),
+                "People's Alliance"
+            )),
+            Some(("NYX LEVSKI".into(), GREEN))
+        );
+        assert_eq!(
+            place(&presence(None, Some(false), "Ungoverned")),
+            Some(("UNGOVERNED".into(), AMBER))
+        );
+        assert_eq!(place(&Presence::default()), None);
+        assert_eq!(short_shard("pub_use1b_13165946_110"), "USE1B-110");
+        assert_eq!(short_shard("odd"), "ODD");
     }
 
     #[test]
