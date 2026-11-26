@@ -1,17 +1,13 @@
 use crate::{
     game::{ActorHud, HudTelemetry, ShipHud},
-    gamelog::{LogEvent, Mission, Presence, pretty},
+    gamelog::{LogEvent, Mission, Presence, place_name},
     live::{Connection, WingView},
 };
 use eframe::egui::{
     self, Align2, Color32, FontFamily, FontId, Frame, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2,
     vec2,
 };
-use std::{
-    cell::Cell,
-    f32::consts::{FRAC_PI_2, TAU},
-    sync::Arc,
-};
+use std::{cell::Cell, f32::consts::TAU, sync::Arc};
 
 thread_local! {
     /// Set while painting the overlay: rows stay on one line and the right edge of the
@@ -187,6 +183,8 @@ impl Mode {
 /// What the overlay shows.
 pub struct Overlay<'a> {
     pub wing: Option<&'a str>,
+    /// The wing's own accent, if it has one.
+    pub wing_color: Option<Color32>,
     pub view: Option<&'a WingView>,
     pub local: Option<&'a HudTelemetry>,
     /// Your own Game.log presence.
@@ -208,47 +206,32 @@ pub fn paint(ui: &mut Ui, overlay: &Overlay) -> egui::Vec2 {
     // Not pure black: the Windows overlay keys pure black out as see-through.
     let background = Color32::from_rgba_unmultiplied(6, 6, 6, alpha);
     let top = ui.cursor().top();
-    header(ui, overlay.wing, view, overlay.movable, |_| {});
-    // The overlay is for flying: only wingmates who are online.
+    let wing_color = overlay.wing_color.unwrap_or(ORANGE);
+    header(ui, overlay.wing, wing_color, view, overlay.movable, |_| {});
+    // The overlay is for flying: only wingmates in game, sending telemetry.
     let members: Vec<_> = view
         .filter(|view| view.connection == Connection::Connected)
         .map_or(&[][..], |view| view.members.as_slice())
         .iter()
-        .filter(|member| member.connected())
+        .filter_map(|member| Some((member, member.hud()?)))
         .collect();
-    let huds: Vec<_> = members.iter().map(|member| member.hud()).collect();
     let mut people: Vec<Person> = overlay
         .local
-        .map(|local| ("YOU", Some(local), ""))
+        .map(|local| ("YOU", Some(local), "", overlay.presence))
         .into_iter()
         .collect();
-    let mut presences: Vec<Option<&Presence>> = overlay
-        .local
-        .map(|_| overlay.presence)
-        .into_iter()
-        .collect();
-    people.extend(
-        members
-            .iter()
-            .zip(&huds)
-            .map(|(member, hud)| (member.display_name.as_str(), hud.as_deref(), "LINKED")),
-    );
-    presences.extend(members.iter().map(|member| member.presence.as_ref()));
+    people.extend(members.iter().map(|(member, hud)| {
+        let name = member.display_name.as_str();
+        (name, Some(&**hud), "", member.presence.as_ref())
+    }));
     let my_shard = overlay
         .presence
         .and_then(|presence| presence.shard.as_deref());
     NO_WRAP.set(overlay.fit.then_some(0.));
     if overlay.detailed {
-        crewed_cards(ui, &people, background, |ui, index| {
-            intel(
-                ui,
-                presences[index],
-                my_shard,
-                index > 0 || overlay.local.is_none(),
-            );
-        });
+        crewed_cards(ui, &people, background, |_, _| {});
     } else {
-        rows(ui, &people, &presences, my_shard, background);
+        rows(ui, &people, my_shard, background);
     }
     if let Some(view) = view {
         let recent: Vec<_> = view
@@ -282,42 +265,23 @@ pub fn name_of<'a>(view: &'a WingView, member_id: &str) -> &'a str {
         .map_or("YOU", |member| member.display_name.as_str())
 }
 
-/// One line per person, crew right under their pilot.
-fn rows(
-    ui: &mut Ui,
-    people: &[Person],
-    presences: &[Option<&Presence>],
-    my_shard: Option<&str>,
-    background: Color32,
-) {
+/// One compact panel per person, crew right under their pilot.
+fn rows(ui: &mut Ui, people: &[Person], my_shard: Option<&str>, background: Color32) {
     let huds: Vec<_> = people.iter().map(|person| person.1).collect();
     for group in ship_groups(&huds) {
         for (position, &index) in group.iter().enumerate() {
-            let (name, telemetry, status) = people[index];
-            let foreign = index > 0 || people[0].0 != "YOU";
-            let shard = my_shard.filter(|_| foreign);
-            row(
-                ui,
-                name,
-                telemetry,
-                status,
-                presences[index],
-                shard,
-                background,
-                position > 0,
-            );
+            // Your own row never warns about your own shard.
+            let shard = my_shard.filter(|_| people[index].0 != "YOU");
+            row(ui, people[index], shard, background, position > 0);
         }
     }
 }
 
-/// A compact pilot line: badge, name, state, the vitals that matter and where they are.
-#[allow(clippy::too_many_arguments)]
+/// A compact pilot panel: badge over a health strip; name, state and place on top, the
+/// other vitals under it.
 pub fn row(
     ui: &mut Ui,
-    name: &str,
-    telemetry: Option<&HudTelemetry>,
-    status: &str,
-    presence: Option<&Presence>,
+    (name, telemetry, status, presence): Person,
     my_shard: Option<&str>,
     background: Color32,
     crew: bool,
@@ -325,32 +289,50 @@ pub fn row(
     let mode = Mode::of(telemetry);
     let (state, accent) = state(telemetry, status, mode);
     panel(ui, accent, background, |ui| {
-        flow(ui, |ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             if crew {
                 ui.label(text("↳", 14., ORANGE));
             }
-            badge(ui, mode, 0.55);
-            ui.label(text(name, 15., WHITE));
-            tag(ui, &state, accent, 11.);
-            match telemetry {
-                Some(HudTelemetry::Actor(actor)) => {
-                    meter(ui, "HP", actor.health);
-                    meter(ui, "O2", actor.oxygen);
-                }
-                Some(HudTelemetry::Ship(ship)) if crew => meter(ui, "HP", ship.crew_health),
-                Some(HudTelemetry::Ship(ship)) => {
-                    meter(ui, "HULL", ship.hull);
-                    meter(ui, "SHD", ship.shields);
-                    meter(ui, "QT", ship.quantum);
-                }
-                None => {}
-            }
-            if let Some(presence) = presence {
-                chips(ui, presence, my_shard, false);
-            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                badge(ui, mode, 0.8);
+                strip(ui, health(telemetry), 30.);
+            });
+            ui.vertical(|ui| {
+                name_line(ui, presence, my_shard, |ui| {
+                    ui.label(text(name, 15., WHITE));
+                    tag(ui, &state, accent, 11.);
+                });
+                gauges(ui, |ui| {
+                    match telemetry {
+                        Some(HudTelemetry::Actor(actor)) => {
+                            bar(ui, "O2", actor.oxygen);
+                            bar(ui, "FOOD", actor.hunger);
+                            bar(ui, "WATER", actor.thirst);
+                        }
+                        Some(HudTelemetry::Ship(_)) if crew => {}
+                        Some(HudTelemetry::Ship(ship)) => {
+                            bar(ui, "HULL", ship.hull);
+                            bar(ui, "SHD", ship.shields);
+                            bar(ui, "QT", ship.quantum);
+                        }
+                        None => {}
+                    }
+                    quantum_target(ui, presence);
+                });
+            });
         });
     });
+}
+
+/// The person's own health: the strip under their badge.
+fn health(telemetry: Option<&HudTelemetry>) -> Option<f32> {
+    match telemetry {
+        Some(HudTelemetry::Actor(actor)) => actor.health,
+        Some(HudTelemetry::Ship(ship)) => ship.crew_health,
+        None => None,
+    }
 }
 
 /// State label and accent color for a card or row.
@@ -371,6 +353,18 @@ fn state(telemetry: Option<&HudTelemetry>, status: &str, mode: Mode) -> (String,
     (state, mode.color())
 }
 
+/// A wing color as the server stores it (`#RRGGBB`).
+pub fn parse_color(hex: &str) -> Option<Color32> {
+    let digits = hex.strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    let channel = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    Some(Color32::from_rgb(channel(0)?, channel(2)?, channel(4)?))
+}
+
+/// Colors offered for wings, in the HUD's palette family.
+pub const WING_COLORS: [&str; 8] = [
+    "#FF9900", "#FFC400", "#39FF14", "#00E6FF", "#2878FF", "#B45CFF", "#FF3030", "#E8E8E8",
+];
+
 /// `pub_use1b_13165946_110` → `USE1B-110`, enough to tell shards apart.
 pub fn short_shard(shard: &str) -> String {
     let parts: Vec<_> = shard.split('_').collect();
@@ -380,59 +374,78 @@ pub fn short_shard(shard: &str) -> String {
     }
 }
 
-/// Where someone is, colored by how safe it is.
-fn place(presence: &Presence) -> Option<(String, Color32)> {
-    let name = presence
-        .location
-        .as_deref()
-        .map(pretty)
-        .or_else(|| presence.jurisdiction.clone())?;
-    let lawless =
-        presence.monitored == Some(false) || presence.jurisdiction.as_deref() == Some("Ungoverned");
-    let color = if presence.armistice == Some(true) {
-        GREEN
-    } else if lawless {
-        AMBER
-    } else {
-        WHITE
-    };
-    Some((name.to_uppercase(), color))
+const ARMISTICE: &str = "ARMS";
+const OTHER_SHARD: &str = "OTHER SHARD";
+
+/// Width `tag` takes for `text`.
+fn tag_width(ui: &Ui, text: &str, size: f32) -> f32 {
+    let galley = ui.painter().layout_no_wrap(text.into(), font(size), WHITE);
+    let height = galley.size().y + 2.;
+    galley.size().x + height * 0.35 * 2. + 8.
 }
 
-/// Location, shard mismatch and quantum target. `full` adds jurisdiction and shard id.
-fn chips(ui: &mut Ui, presence: &Presence, my_shard: Option<&str>, full: bool) {
-    if let Some((name, color)) = place(presence) {
-        readout_colored(ui, "AT", name, color);
+/// A heading line: `left` (name, state) then, pinned to the right edge, where they are.
+fn name_line(
+    ui: &mut Ui,
+    presence: Option<&Presence>,
+    my_shard: Option<&str>,
+    left: impl FnOnce(&mut Ui),
+) {
+    const GAP: f32 = 12.;
+    let place = presence
+        .and_then(|presence| presence.location.as_deref())
+        .map(|code| place_name(code).to_uppercase());
+    let armistice = presence.is_some_and(|presence| presence.armistice == Some(true));
+    let elsewhere = presence
+        .and_then(|presence| presence.shard.as_deref())
+        .zip(my_shard)
+        .is_some_and(|(theirs, mine)| theirs != mine);
+    let spacing = ui.spacing().item_spacing.x;
+    let mut right = 0.;
+    let mut add = |width: f32| right += width + if right > 0. { spacing } else { 0. };
+    if elsewhere {
+        add(tag_width(ui, OTHER_SHARD, 11.));
     }
-    if full {
-        if presence.location.is_some()
-            && let Some(jurisdiction) = &presence.jurisdiction
-        {
-            readout_colored(ui, "JUR", jurisdiction.to_uppercase(), WHITE);
-        }
-        if presence.armistice == Some(true) {
-            tag(ui, "ARMISTICE", GREEN, 11.);
-        }
-        if let Some(shard) = &presence.shard {
-            readout_colored(ui, "SHARD", short_shard(shard), WHITE);
-        }
+    if let Some(place) = &place {
+        add(ui
+            .painter()
+            .layout_no_wrap(place.clone(), font(13.), WHITE)
+            .size()
+            .x);
     }
-    if let (Some(theirs), Some(mine)) = (presence.shard.as_deref(), my_shard)
-        && theirs != mine
-    {
-        tag(ui, "OTHER SHARD", RED, 11.);
+    if armistice {
+        add(tag_width(ui, ARMISTICE, 11.));
     }
-    if let Some(destination) = &presence.qt_destination {
-        readout_colored(ui, "QT", pretty(destination).to_uppercase(), CYAN);
+    let left_end = ui
+        .horizontal(|ui| {
+            left(ui);
+            let end = ui.cursor().left();
+            if right > 0. {
+                ui.add_space((ui.available_width() - right).max(GAP) - spacing);
+                if elsewhere {
+                    tag(ui, OTHER_SHARD, RED, 11.);
+                }
+                if let Some(place) = &place {
+                    ui.label(text(place, 13., WHITE));
+                }
+                if armistice {
+                    tag(ui, ARMISTICE, GREEN, 11.);
+                }
+            }
+            end
+        })
+        .inner;
+    // The overlay fits to what this needs, not to where the right edge happened to be.
+    if let Some(widest) = NO_WRAP.get() {
+        let gap = if right > 0. { GAP } else { 0. };
+        NO_WRAP.set(Some(widest.max(left_end + gap + right)));
     }
 }
 
-/// Intel line under a card. `compare` shows the shard warning (not on your own card).
-pub fn intel(ui: &mut Ui, presence: Option<&Presence>, my_shard: Option<&str>, compare: bool) {
-    if let Some(presence) = presence {
-        readouts(ui, |ui| {
-            chips(ui, presence, my_shard.filter(|_| compare), true)
-        });
+/// Where someone is quantum travelling to.
+fn quantum_target(ui: &mut Ui, presence: Option<&Presence>) {
+    if let Some(destination) = presence.and_then(|presence| presence.qt_destination.as_deref()) {
+        readout_colored(ui, "QT", place_name(destination).to_uppercase(), CYAN);
     }
 }
 
@@ -498,8 +511,13 @@ pub fn contracts(ui: &mut Ui, people: &[(&str, &[Mission])]) {
     }
 }
 
-/// (name, telemetry, status when there's no telemetry).
-pub type Person<'a> = (&'a str, Option<&'a HudTelemetry>, &'a str);
+/// (name, telemetry, status when there's no telemetry, Game.log presence).
+pub type Person<'a> = (
+    &'a str,
+    Option<&'a HudTelemetry>,
+    &'a str,
+    Option<&'a Presence>,
+);
 
 /// One card per person, except crew aboard the same ship share the pilot's card.
 /// `extra(ui, index)` adds rows under each person (index into `people`).
@@ -532,8 +550,8 @@ pub fn crewed_cards(
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        let (name, telemetry, status) = people[group[0]];
-                        card(ui, name, telemetry, status, background, |ui| {
+                        let (name, telemetry, status, presence) = people[group[0]];
+                        card(ui, name, telemetry, status, presence, background, |ui| {
                             extra(ui, group[0]);
                             if group.len() > 1 {
                                 ui.label(text("CREW", 11., ORANGE));
@@ -554,6 +572,7 @@ pub fn crewed_cards(
 pub fn header(
     ui: &mut Ui,
     wing: Option<&str>,
+    wing_color: Color32,
     view: Option<&WingView>,
     movable: bool,
     extra: impl FnOnce(&mut Ui),
@@ -566,7 +585,7 @@ pub fn header(
     let row = ui.horizontal(|ui| {
         tag(ui, "STARWING", ORANGE, 15.);
         if let Some(wing) = wing {
-            ui.label(text(&wing.to_uppercase(), 15., ORANGE));
+            ui.label(text(&wing.to_uppercase(), 15., wing_color));
         }
         extra(ui);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.), Sense::hover());
@@ -658,6 +677,7 @@ pub fn card(
     name: &str,
     telemetry: Option<&HudTelemetry>,
     status: &str,
+    presence: Option<&Presence>,
     background: Color32,
     extra: impl FnOnce(&mut Ui),
 ) {
@@ -669,9 +689,15 @@ pub fn card(
     let (state, accent) = state(telemetry, status, mode);
     panel(ui, accent, background, |ui| {
         ui.horizontal_top(|ui| {
-            badge(ui, mode, 1.);
             ui.vertical(|ui| {
-                flow(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                badge(ui, mode, 1.);
+                if telemetry.is_some() {
+                    strip(ui, health(telemetry), 38.);
+                }
+            });
+            ui.vertical(|ui| {
+                name_line(ui, presence, None, |ui| {
                     ui.label(text(name, 17., WHITE));
                     tag(ui, &state, accent, 12.);
                     if let Some(detail) = detail {
@@ -683,6 +709,7 @@ pub fn card(
                     Some(HudTelemetry::Ship(ship)) => ship_rows(ui, ship),
                     None => {}
                 }
+                readouts(ui, |ui| quantum_target(ui, presence));
                 extra(ui);
             });
         });
@@ -691,10 +718,9 @@ pub fn card(
 
 fn actor_rows(ui: &mut Ui, actor: &ActorHud) {
     gauges(ui, |ui| {
-        ring(ui, "HEALTH", actor.health);
-        ring(ui, "O2", actor.oxygen);
-        ring(ui, "FOOD", actor.hunger);
-        ring(ui, "WATER", actor.thirst);
+        bar(ui, "O2", actor.oxygen);
+        bar(ui, "FOOD", actor.hunger);
+        bar(ui, "WATER", actor.thirst);
     });
     readouts(ui, |ui| {
         if let Some(value) = actor.heart_rate {
@@ -730,15 +756,17 @@ fn actor_rows(ui: &mut Ui, actor: &ActorHud) {
 fn ship_rows(ui: &mut Ui, ship: &ShipHud) {
     gauges(ui, |ui| {
         shield_display(ui, ship);
-        ring(ui, "HEALTH", ship.crew_health);
-        ring(ui, "H2", ship.hydrogen);
-        // The game often sends no quantum fuel; keep the slot so missing data reads as "--".
-        if ship.kind.is_none() {
-            ring_slot(ui, "QT", ship.quantum);
-        } else {
-            ring(ui, "QT", ship.quantum);
-        }
-        ring(ui, "BOOST", ship.boost);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.;
+            bar_slot(ui, "H2", ship.hydrogen);
+            // The game often sends no quantum fuel; keep the slot so missing data reads as "--".
+            if ship.kind.is_none() {
+                bar_slot(ui, "QT", ship.quantum);
+            } else {
+                bar(ui, "QT", ship.quantum);
+            }
+            bar(ui, "BOOST", ship.boost);
+        });
     });
     if !ship.annunciators.is_empty() {
         flow(ui, |ui| {
@@ -849,20 +877,12 @@ fn ship_tags(ui: &mut Ui, ship: &ShipHud) {
 const SHIELD_BLUE: Color32 = Color32::from_rgb(40, 120, 255);
 const DARK_RED: Color32 = Color32::from_rgb(150, 0, 0);
 
-/// Full shields green, damaged shading from blue to red, gone dark red.
+/// Shields follow `level`, except gone reads dark red.
 fn shield_color(percent: f32) -> Color32 {
-    if percent >= 99.5 {
-        GREEN
-    } else if percent < 0.5 {
+    if percent < 0.5 {
         DARK_RED
     } else {
-        let t = percent / 100.;
-        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
-        Color32::from_rgb(
-            mix(RED.r(), SHIELD_BLUE.r()),
-            mix(RED.g(), SHIELD_BLUE.g()),
-            mix(RED.b(), SHIELD_BLUE.b()),
-        )
+        level(percent)
     }
 }
 
@@ -1001,64 +1021,116 @@ fn readouts(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn level(value: f32) -> Color32 {
-    if value <= 20. {
-        RED
-    } else if value <= 50. {
-        AMBER
+/// Every percentage on the HUD: full is green; anything less starts blue and shades
+/// through amber (at half) to red.
+fn level(percent: f32) -> Color32 {
+    if percent >= 99.5 {
+        return GREEN;
+    }
+    let mix = |from: Color32, to: Color32, t: f32| {
+        let t = t.clamp(0., 1.);
+        let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        Color32::from_rgb(
+            channel(from.r(), to.r()),
+            channel(from.g(), to.g()),
+            channel(from.b(), to.b()),
+        )
+    };
+    if percent >= 50. {
+        mix(AMBER, SHIELD_BLUE, (percent - 50.) / 49.5)
     } else {
-        GREEN
+        mix(RED, AMBER, percent / 50.)
     }
 }
 
-/// Segmented circular gauge, filled clockwise from the top.
-fn ring(ui: &mut Ui, label: &str, value: Option<f32>) {
+/// Segmented bar gauge; nothing when there's no value.
+fn bar(ui: &mut Ui, label: &str, value: Option<f32>) {
     if value.is_some() {
-        ring_slot(ui, label, value);
+        bar_slot(ui, label, value);
     }
 }
 
-/// A ring that is drawn even without data: unlit with "--" when `value` is None.
-fn ring_slot(ui: &mut Ui, label: &str, value: Option<f32>) {
-    const SEGMENTS: usize = 20;
-    const RADIUS: f32 = 17.;
-    let (rect, _) = ui.allocate_exact_size(vec2(44., 54.), Sense::hover());
-    let painter = ui.painter();
-    let center = pos2(rect.center().x, rect.top() + RADIUS + 3.);
+/// NERV-style slanted segments, one per 25%. The last lit one fills partway.
+fn segments(painter: &egui::Painter, rect: Rect, value: Option<f32>) {
+    const COUNT: usize = 4;
+    const GAP: f32 = 2.;
+    let slant = rect.height() * 0.5;
+    let width = (rect.width() - slant - GAP * (COUNT - 1) as f32) / COUNT as f32;
     let color = value.map_or(GREY, level);
-    let lit = value.map_or(0, |value| (value / 100. * SEGMENTS as f32).round() as usize);
-    let gap = 0.05;
-    for segment in 0..SEGMENTS {
-        let start = segment as f32 / SEGMENTS as f32 * TAU - FRAC_PI_2 + gap;
-        let end = (segment + 1) as f32 / SEGMENTS as f32 * TAU - FRAC_PI_2 - gap;
-        let points = (0..=3)
-            .map(|step| {
-                let angle = start + (end - start) * step as f32 / 3.;
-                center + RADIUS * vec2(angle.cos(), angle.sin())
-            })
-            .collect();
-        let stroke = Stroke::new(4., if segment < lit { color } else { OFF });
-        painter.add(Shape::line(points, stroke));
+    let quad = |left: f32, span: f32| {
+        vec![
+            pos2(left + slant, rect.top()),
+            pos2(left + slant + span, rect.top()),
+            pos2(left + span, rect.bottom()),
+            pos2(left, rect.bottom()),
+        ]
+    };
+    for index in 0..COUNT {
+        let left = rect.left() + index as f32 * (width + GAP);
+        painter.add(Shape::convex_polygon(quad(left, width), OFF, Stroke::NONE));
+        let filled = value.map_or(0., |value| {
+            ((value - 25. * index as f32) / 25.).clamp(0., 1.)
+        });
+        if filled > 0. {
+            let span = (width * filled).max(1.);
+            painter.add(Shape::convex_polygon(quad(left, span), color, Stroke::NONE));
+        }
     }
-    painter.circle_stroke(
-        center,
-        RADIUS - 5.,
-        Stroke::new(0.6, ORANGE.gamma_multiply(0.4)),
-    );
+}
+
+/// A labelled bar, drawn even without data: unlit with "--" when `value` is None.
+fn bar_slot(ui: &mut Ui, label: &str, value: Option<f32>) {
+    const SEGMENTS: f32 = 46.;
+    let painter = ui.painter();
+    let label = painter.layout_no_wrap(label.into(), font(11.), ORANGE);
     let (number, ink) = match value {
-        Some(value) => (
-            format!("{value:.0}"),
-            if value <= 20. { RED } else { WHITE },
-        ),
+        Some(value) => (format!("{value:.0}"), level(value)),
         None => ("--".into(), GREY),
     };
-    painter.text(center, Align2::CENTER_CENTER, number, font(14.), ink);
-    painter.text(
-        pos2(center.x, rect.bottom()),
-        Align2::CENTER_BOTTOM,
+    let number = painter.layout_no_wrap(number, font(13.), ink);
+    // Fixed label and number columns so stacked bars line up.
+    let (label_width, number_width) = (label.size().x.max(30.), 24.);
+    let size = vec2(label_width + 4. + SEGMENTS + 4. + number_width, 15.);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    let middle = rect.center().y;
+    painter.galley(
+        pos2(rect.left(), middle - label.size().y / 2.),
         label,
-        font(11.),
         ORANGE,
+    );
+    let bars = Rect::from_min_size(
+        pos2(rect.left() + label_width + 4., middle - 4.5),
+        vec2(SEGMENTS, 9.),
+    );
+    segments(painter, bars, value);
+    let number_left = bars.right() + 4.;
+    painter.galley(
+        pos2(number_left, middle - number.size().y / 2.),
+        number,
+        ink,
+    );
+}
+
+/// Unlabelled bar sized to sit under a badge, with the value beneath it.
+fn strip(ui: &mut Ui, value: Option<f32>, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+    let painter = ui.painter();
+    segments(
+        painter,
+        Rect::from_min_size(rect.min, vec2(width, 7.)),
+        value,
+    );
+    let (number, ink) = match value {
+        Some(value) => (format!("{value:.0}"), level(value)),
+        None => ("--".into(), GREY),
+    };
+    painter.text(
+        pos2(rect.center().x, rect.bottom()),
+        Align2::CENTER_BOTTOM,
+        number,
+        font(11.),
+        ink,
     );
 }
 
@@ -1070,13 +1142,6 @@ pub fn text(text: &str, size: f32, color: Color32) -> egui::RichText {
 /// Label and value share a baseline (mixed font sizes don't, if laid out as one job).
 pub fn readout(ui: &mut Ui, label: &str, value: String, caution: bool) {
     readout_colored(ui, label, value, if caution { RED } else { WHITE });
-}
-
-/// A percentage readout colored like the gauges; nothing when there's no value.
-fn meter(ui: &mut Ui, label: &str, value: Option<f32>) {
-    if let Some(value) = value {
-        readout_colored(ui, label, format!("{value:.0}"), level(value));
-    }
 }
 
 pub fn readout_colored(ui: &mut Ui, label: &str, value: String, color: Color32) {
@@ -1265,6 +1330,7 @@ mod tests {
                     .show(ctx, |ui| {
                         let overlay = Overlay {
                             wing: None,
+                            wing_color: None,
                             view: None,
                             local: Some(&actor),
                             presence: None,
@@ -1296,26 +1362,16 @@ mod tests {
     }
 
     #[test]
-    fn places_color_by_safety_and_shards_shorten() {
-        let presence = |location: Option<&str>, armistice, jurisdiction: &str| Presence {
-            location: location.map(Into::into),
-            armistice,
-            jurisdiction: Some(jurisdiction.into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            place(&presence(
-                Some("Nyx_Levski"),
-                Some(true),
-                "People's Alliance"
-            )),
-            Some(("NYX LEVSKI".into(), GREEN))
-        );
-        assert_eq!(
-            place(&presence(None, Some(false), "Ungoverned")),
-            Some(("UNGOVERNED".into(), AMBER))
-        );
-        assert_eq!(place(&Presence::default()), None);
+    fn wing_colors_parse_from_hex() {
+        assert_eq!(parse_color("#FF3030"), Some(RED));
+        assert_eq!(parse_color("#ff9900"), Some(ORANGE));
+        assert_eq!(parse_color("FF3030"), None);
+        assert_eq!(parse_color("#FF30"), None);
+        assert!(WING_COLORS.iter().all(|hex| parse_color(hex).is_some()));
+    }
+
+    #[test]
+    fn shards_shorten() {
         assert_eq!(short_shard("pub_use1b_13165946_110"), "USE1B-110");
         assert_eq!(short_shard("odd"), "ODD");
     }
@@ -1347,11 +1403,14 @@ mod tests {
     }
 
     #[test]
-    fn shield_colors_run_green_blue_red_dark_red() {
-        assert_eq!(shield_color(100.), GREEN);
+    fn levels_run_green_blue_amber_red_and_shields_go_dark_red() {
+        assert_eq!(level(100.), GREEN);
+        let damaged = level(98.);
+        assert!(damaged.b() > damaged.r(), "just under full reads blue");
+        assert_eq!(level(50.), AMBER);
+        assert_eq!(level(0.), RED);
         assert_eq!(shield_color(0.), DARK_RED);
-        assert_eq!(shield_color(99.), Color32::from_rgb(42, 119, 253));
-        assert_eq!(shield_color(1.), Color32::from_rgb(253, 49, 50));
+        assert_eq!(shield_color(75.), level(75.));
     }
 
     #[test]
@@ -1369,8 +1428,5 @@ mod tests {
             Mode::of(Some(&HudTelemetry::Ship(ShipHud::default()))),
             Mode::Ship
         );
-        assert_eq!(level(20.), RED);
-        assert_eq!(level(50.), AMBER);
-        assert_eq!(level(51.), GREEN);
     }
 }

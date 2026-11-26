@@ -7,6 +7,7 @@ mod gamelog;
 mod hud;
 mod live;
 mod org;
+mod places;
 #[cfg(test)]
 mod preview;
 mod telemetry_setup;

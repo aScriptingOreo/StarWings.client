@@ -89,6 +89,9 @@ pub struct You {
 pub struct Wing {
     pub id: String,
     pub name: String,
+    /// `#RRGGBB`, or None for the default accent.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -117,6 +120,13 @@ pub struct DiscordRole {
 
 pub enum OrgAction {
     CreateWing(String),
+    /// Rename and/or recolor; `color: Some(None)` resets to the default accent.
+    EditWing {
+        wing_id: String,
+        name: Option<String>,
+        color: Option<Option<String>>,
+    },
+    DeleteWing(String),
     Assign {
         discord_id: String,
         wing_id: Option<String>,
@@ -272,6 +282,27 @@ impl Api {
                 base + "/wings",
                 Some(serde_json::json!({ "name": name })),
             ),
+            Some(OrgAction::EditWing {
+                wing_id,
+                name,
+                color,
+            }) => {
+                let mut body = serde_json::Map::new();
+                if let Some(name) = name {
+                    body.insert("name".into(), name.into());
+                }
+                if let Some(color) = color {
+                    body.insert("color".into(), color.into());
+                }
+                (
+                    Method::PUT,
+                    format!("{base}/wings/{wing_id}"),
+                    Some(body.into()),
+                )
+            }
+            Some(OrgAction::DeleteWing(wing_id)) => {
+                (Method::DELETE, format!("{base}/wings/{wing_id}"), None)
+            }
             Some(OrgAction::Assign {
                 discord_id,
                 wing_id,

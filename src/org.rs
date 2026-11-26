@@ -10,6 +10,10 @@ use eframe::egui::{self, Color32, Ui};
 #[derive(Default)]
 pub struct Drafts {
     pub new_wing: String,
+    /// Rename fields, by wing id.
+    pub wing_names: std::collections::HashMap<String, String>,
+    /// The wing whose delete button was pressed once and awaits confirmation.
+    pub deleting: Option<String>,
     pub ops_role: Option<String>,
     pub commander_role: Option<String>,
 }
@@ -46,23 +50,13 @@ pub fn show(
         }
         hud::section(ui, "YOUR WING", hud::ORANGE, |ui| match live {
             Some(live) if !live.members.is_empty() => {
-                let huds: Vec<_> = live.members.iter().map(|member| member.hud()).collect();
-                let people: Vec<hud::Person> = live
-                    .members
+                let rows: Vec<_> = live.members.iter().collect();
+                let huds: Vec<_> = rows.iter().map(|member| member.hud()).collect();
+                let names: Vec<_> = rows
                     .iter()
-                    .zip(&huds)
-                    .map(|(member, hud)| {
-                        let status = if member.connected() {
-                            "LINKED"
-                        } else {
-                            "OFFLINE"
-                        };
-                        (member.display_name.as_str(), hud.as_deref(), status)
-                    })
+                    .map(|member| member.display_name.as_str())
                     .collect();
-                hud::crewed_cards(ui, &people, hud::PANEL, |ui, index| {
-                    hud::intel(ui, live.members[index].presence.as_ref(), None, false);
-                });
+                wing_body(ui, "your-wing", &rows, &huds, &names, |_, _| {});
                 wing_contracts(ui, live.members.iter());
             }
             _ => hud::status(ui, "WING", "NO LIVE DATA", hud::GREY),
@@ -112,56 +106,211 @@ pub fn show(
             .iter()
             .filter(|member| live_member(live, member).is_some_and(|row| row.connected()))
             .count();
+        let wing = wing_id.and_then(|id| details.wings.iter().find(|wing| wing.id == id));
+        let color = wing.and_then(|wing| hud::parse_color(wing.color.as_deref()?));
         let accent = if wing_id.is_none() {
             hud::GREY
+        } else if let Some(color) = color {
+            color
         } else if online > 0 {
             hud::GREEN
         } else {
             hud::ORANGE
         };
         hud::section(ui, &title, accent, |ui| {
-            hud::status(
-                ui,
-                "PILOTS",
-                &format!("{online}/{} LINKED", members.len()),
-                accent,
-            );
-            let huds: Vec<_> = members
+            let rows: Vec<Option<&crate::live::Member>> = members
                 .iter()
-                .map(|member| live_member(live, member).and_then(|row| row.hud()))
+                .map(|member| live_member(live, member))
                 .collect();
-            let people: Vec<hud::Person> = members
+            let huds: Vec<_> = rows
                 .iter()
-                .zip(&huds)
-                .map(|(member, hud)| {
-                    let linked = live_member(live, member).is_some_and(|row| row.connected());
-                    let name = member
+                .map(|row| row.and_then(|row| row.hud()))
+                .collect();
+            let names: Vec<_> = members
+                .iter()
+                .map(|member| {
+                    member
                         .display_name
                         .as_deref()
-                        .unwrap_or("Awaiting Discord sign-in");
-                    (
-                        name,
-                        hud.as_deref(),
-                        if linked { "LINKED" } else { "OFFLINE" },
-                    )
+                        .unwrap_or("Awaiting Discord sign-in")
                 })
                 .collect();
-            hud::crewed_cards(ui, &people, hud::PANEL, |ui, index| {
-                let row = live_member(live, members[index]);
-                hud::intel(ui, row.and_then(|row| row.presence.as_ref()), None, false);
+            wing_body(ui, &title, &rows, &huds, &names, |ui, index| {
                 if let Some(picked) = controls(ui, details, members[index]) {
                     action = Some(picked);
                 }
             });
-            wing_contracts(
-                ui,
-                members
-                    .iter()
-                    .filter_map(|member| live_member(live, member)),
-            );
+            wing_contracts(ui, rows.iter().flatten().copied());
+            if let Some(wing) = wing.filter(|_| you.role.sees_org())
+                && let Some(picked) = manage_wing(ui, wing, drafts)
+            {
+                action = Some(picked);
+            }
         });
     }
     action
+}
+
+/// Rename, recolor and delete, for admins and ops. Delete takes a second click.
+fn manage_wing(ui: &mut Ui, wing: &crate::auth::Wing, drafts: &mut Drafts) -> Option<OrgAction> {
+    let mut action = None;
+    egui::CollapsingHeader::new(hud::text("MANAGE WING", 13., hud::GREY))
+        .id_salt(("manage", &wing.id))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let draft = drafts
+                    .wing_names
+                    .entry(wing.id.clone())
+                    .or_insert_with(|| wing.name.clone());
+                ui.add(egui::TextEdit::singleline(draft).desired_width(160.));
+                let name = draft.trim();
+                if ui
+                    .add_enabled(
+                        !name.is_empty() && name != wing.name,
+                        egui::Button::new("Rename"),
+                    )
+                    .clicked()
+                {
+                    action = Some(OrgAction::EditWing {
+                        wing_id: wing.id.clone(),
+                        name: Some(name.to_owned()),
+                        color: None,
+                    });
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(hud::text("COLOR", 12., hud::ORANGE));
+                let current = wing.color.as_deref();
+                for hex in hud::WING_COLORS {
+                    let fill = hud::parse_color(hex).unwrap_or(hud::ORANGE);
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(18., 18.), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 0., fill);
+                    if current.is_some_and(|current| current.eq_ignore_ascii_case(hex)) {
+                        let stroke = egui::Stroke::new(2., hud::WHITE);
+                        ui.painter().rect_stroke(
+                            rect.expand(2.),
+                            0.,
+                            stroke,
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                    if response.clicked() {
+                        action = Some(OrgAction::EditWing {
+                            wing_id: wing.id.clone(),
+                            name: None,
+                            color: Some(Some(hex.to_owned())),
+                        });
+                    }
+                }
+                if current.is_some() && ui.button("Default").clicked() {
+                    action = Some(OrgAction::EditWing {
+                        wing_id: wing.id.clone(),
+                        name: None,
+                        color: Some(None),
+                    });
+                }
+            });
+            ui.horizontal(|ui| {
+                if drafts.deleting.as_ref() == Some(&wing.id) {
+                    ui.label(hud::text("Its pilots become unassigned.", 12., hud::AMBER));
+                    if ui.button("Confirm delete").clicked() {
+                        drafts.deleting = None;
+                        action = Some(OrgAction::DeleteWing(wing.id.clone()));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        drafts.deleting = None;
+                    }
+                } else if ui.button("Delete wing").clicked() {
+                    drafts.deleting = Some(wing.id.clone());
+                }
+            });
+        });
+    action
+}
+
+/// Anything that may or may not have a live row (roster members do; live members always do).
+trait Row {
+    fn live(&self) -> Option<&crate::live::Member>;
+}
+
+impl Row for &crate::live::Member {
+    fn live(&self) -> Option<&crate::live::Member> {
+        Some(self)
+    }
+}
+
+impl Row for Option<&crate::live::Member> {
+    fn live(&self) -> Option<&crate::live::Member> {
+        *self
+    }
+}
+
+/// Pilots in game first, grouped by shard (named once when the whole wing shares one),
+/// then everyone linked-but-idle or offline folded away. `extra(ui, index)` adds rows
+/// (management controls) under a person.
+fn wing_body(
+    ui: &mut Ui,
+    id: &str,
+    rows: &[impl Row],
+    huds: &[Option<std::sync::Arc<crate::game::HudTelemetry>>],
+    names: &[&str],
+    mut extra: impl FnMut(&mut Ui, usize),
+) {
+    let presence = |index: usize| rows[index].live().and_then(|row| row.presence.as_ref());
+    let shard = |index: usize| presence(index).and_then(|presence| presence.shard.as_deref());
+    let person = |index: usize| -> hud::Person {
+        let linked = rows[index].live().is_some_and(|row| row.connected());
+        let status = if linked { "LINKED" } else { "OFFLINE" };
+        (
+            names[index],
+            huds[index].as_deref(),
+            status,
+            presence(index),
+        )
+    };
+    let (active, idle): (Vec<usize>, Vec<usize>) =
+        (0..rows.len()).partition(|&index| huds[index].is_some());
+    let mut shards: Vec<Option<&str>> = Vec::new();
+    for &index in &active {
+        if !shards.contains(&shard(index)) {
+            shards.push(shard(index));
+        }
+    }
+    let mut cards = |ui: &mut Ui, indices: &[usize]| {
+        let people: Vec<_> = indices.iter().map(|&index| person(index)).collect();
+        hud::crewed_cards(ui, &people, hud::PANEL, |ui, at| extra(ui, indices[at]));
+    };
+    match shards.as_slice() {
+        [] => hud::status(ui, "IN GAME", "NOBODY", hud::GREY),
+        [only] => {
+            if let Some(shard) = only {
+                hud::status(ui, "SHARD", &hud::short_shard(shard), hud::GREEN);
+            }
+            cards(ui, &active);
+        }
+        _ => {
+            for group in &shards {
+                let members: Vec<usize> = active
+                    .iter()
+                    .copied()
+                    .filter(|&index| shard(index) == *group)
+                    .collect();
+                let label = group.map_or("UNKNOWN".into(), hud::short_shard);
+                hud::status(ui, "SHARD", &label, hud::AMBER);
+                cards(ui, &members);
+            }
+        }
+    }
+    if !idle.is_empty() {
+        egui::CollapsingHeader::new(hud::text(
+            &format!("LINKED / OFFLINE ({})", idle.len()),
+            13.,
+            hud::GREY,
+        ))
+        .id_salt(("idle", id))
+        .show(ui, |ui| cards(ui, &idle));
+    }
 }
 
 /// Recent Game.log events from everyone visible, and who has been shooting at us.

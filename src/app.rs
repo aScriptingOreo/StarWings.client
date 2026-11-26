@@ -616,13 +616,20 @@ impl StarWing {
             }
         });
         let intel = self.intel.borrow().clone();
-        hud::card(ui, "YOU", local, "NO GAME DATA", hud::PANEL, |ui| {
-            if local.is_none() {
-                hud::status(ui, "GAME FEED", "AWAITING 127.0.0.1:2942", hud::GREY);
-            }
-            hud::intel(ui, Some(&intel.presence), None, false);
-            hud::contracts(ui, &[("YOU", &intel.missions)]);
-        });
+        hud::card(
+            ui,
+            "YOU",
+            local,
+            "NO GAME DATA",
+            Some(&intel.presence),
+            hud::PANEL,
+            |ui| {
+                if local.is_none() {
+                    hud::status(ui, "GAME FEED", "AWAITING 127.0.0.1:2942", hud::GREY);
+                }
+                hud::contracts(ui, &[("YOU", &intel.missions)]);
+            },
+        );
         if let Some(view) = view {
             let entries: Vec<_> = view
                 .feed
@@ -777,6 +784,14 @@ impl StarWing {
         local: Option<&game::HudTelemetry>,
     ) {
         let wing = self.active_org().and_then(|org| org.wing_name.clone());
+        let wing_id = self.active_org().and_then(|org| org.wing_id.clone());
+        let wing_color = self.org.as_ref().and_then(|details| {
+            let wing = details
+                .wings
+                .iter()
+                .find(|wing| Some(&wing.id) == wing_id.as_ref())?;
+            hud::parse_color(wing.color.as_deref()?)
+        });
         let title = wing.as_ref().map_or_else(
             || "StarWing HUD".into(),
             |wing| format!("StarWing / {wing}"),
@@ -844,6 +859,7 @@ impl StarWing {
                 .show(ctx, |ui| {
                     let overlay = hud::Overlay {
                         wing: wing.as_deref(),
+                        wing_color,
                         view,
                         local,
                         presence: Some(&presence),
@@ -931,21 +947,28 @@ impl eframe::App for StarWing {
             .show(ctx, |ui| {
                 let tabs = self.session.is_some() && org_name.is_some();
                 let mut picked = None;
-                hud::header(ui, org_name.as_deref(), view.as_ref(), false, |ui| {
-                    if !tabs {
-                        return;
-                    }
-                    ui.add_space(6.);
-                    for (tab, label) in [
-                        (Tab::Me, "ME"),
-                        (Tab::Org, "ORG VIEW"),
-                        (Tab::Settings, "SETTINGS"),
-                    ] {
-                        if hud::tab(ui, label, self.tab == tab) && self.tab != tab {
-                            picked = Some(tab);
+                hud::header(
+                    ui,
+                    org_name.as_deref(),
+                    hud::ORANGE,
+                    view.as_ref(),
+                    false,
+                    |ui| {
+                        if !tabs {
+                            return;
                         }
-                    }
-                });
+                        ui.add_space(6.);
+                        for (tab, label) in [
+                            (Tab::Me, "ME"),
+                            (Tab::Org, "ORG VIEW"),
+                            (Tab::Settings, "SETTINGS"),
+                        ] {
+                            if hud::tab(ui, label, self.tab == tab) && self.tab != tab {
+                                picked = Some(tab);
+                            }
+                        }
+                    },
+                );
                 if let Some(tab) = picked {
                     self.tab = tab;
                     if tab != Tab::Me {

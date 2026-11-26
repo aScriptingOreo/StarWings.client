@@ -91,6 +91,11 @@ fn timestamp(line: &str) -> &str {
         .map_or("", |(at, _)| at)
 }
 
+/// Display name for a location code from the log.
+pub fn place_name(code: &str) -> String {
+    crate::places::name(code)
+}
+
 /// `ANVL_Hornet_F7A_Mk2` → `ANVL Hornet F7A Mk2`; numeric instance ids are dropped.
 pub fn pretty(code: &str) -> String {
     code.split('_')
@@ -140,7 +145,7 @@ impl Parser {
                 field(between(line, "selected point ", " as their destination"));
         } else if line.contains("<Quantum Drive Arrived - Arrived at Final Destination>") {
             if let Some(destination) = self.intel.presence.qt_destination.take() {
-                let text = format!("Arrived at {}", pretty(&destination));
+                let text = format!("Arrived at {}", place_name(&destination));
                 self.intel.presence.location = Some(destination);
                 self.event(
                     line,
@@ -549,7 +554,7 @@ mod tests {
         assert_eq!(
             events,
             [
-                ("qt_arrived", "Arrived at levski all-001", None),
+                ("qt_arrived", "Arrived at Levski", None),
                 (
                     "ship_lost",
                     "RSI Constellation Mk5 Centaurus destroyed by Raider",
