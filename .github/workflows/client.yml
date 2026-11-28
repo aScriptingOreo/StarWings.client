@@ -1,10 +1,8 @@
 name: StarWing client
 
 on:
-  pull_request:
   push:
-    branches: ['**']
-    # A `v1.2.3` tag builds signed bundles and publishes them as a release the app updates from.
+    # Only a `v1.2.3` tag builds: signed bundles, published as a release the app updates from.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -21,7 +19,7 @@ jobs:
   desktop:
     strategy:
       matrix:
-        # Pushes and PRs build both; a manual run can pick one.
+        # Tags build both; a manual run can pick one.
         include: >-
           ${{ fromJSON(
             inputs.platform == 'linux-x64' && '[{"runner":"ubuntu-22.04","platform":"linux-x64"}]' ||
@@ -136,8 +134,8 @@ jobs:
 
   # Last step, only when everything above succeeded: delete earlier builds' artifacts, so storage
   # never piles up. A tag run deletes all of them, its own too (the release holds those files).
-  # A branch run keeps its own for testing (`retention-days` expires them) and leaves tag runs'
-  # alone: one may be running alongside (main and the tag pushed together), its release job
+  # A manual branch run keeps its own for testing (`retention-days` expires them) and leaves tag
+  # runs' alone: one may be running alongside, its release job
   # still to download them.
   cleanup:
     needs: [desktop, release]
