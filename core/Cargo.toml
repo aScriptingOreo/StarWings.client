@@ -1,0 +1,32 @@
+[package]
+name = "starwing-core"
+description = "StarWing's data side: game feed, Game.log, account API and the wing link."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+prost = "0.14"
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+url.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-prost-build = "0.14"

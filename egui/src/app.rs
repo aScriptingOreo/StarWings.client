@@ -16,6 +16,7 @@ use url::Url;
 /// Where "Reset overlay" puts the window: near the top-left of the main screen.
 const OVERLAY_HOME: [f32; 2] = [40., 40.];
 const OVERLAY_SCALE: std::ops::RangeInclusive<f32> = 0.6..=1.6;
+const UI_ZOOM: std::ops::RangeInclusive<f32> = 0.5..=2.0;
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +34,10 @@ struct Settings {
     overlay_detailed: bool,
     /// Game.log path; empty means find it.
     game_log: String,
+    /// Main window zoom, for high-DPI screens. The overlay has its own size.
+    ui_zoom: f32,
+    /// The Org View's intel column is expanded.
+    intel_open: bool,
 }
 
 impl Settings {
@@ -53,6 +58,8 @@ impl Default for Settings {
             overlay_scale: 1.,
             overlay_detailed: false,
             game_log: String::new(),
+            ui_zoom: 1.,
+            intel_open: true,
         }
     }
 }
@@ -166,13 +173,20 @@ impl StarWing {
                 .unwrap_or("https://starwing.dev")
                 .into();
         }
+        settings.ui_zoom = settings.ui_zoom.clamp(*UI_ZOOM.start(), *UI_ZOOM.end());
         hud::install_theme(&creation.egui_ctx);
+        // The App zoom setting owns the zoom; Ctrl +/- would be undone next frame.
+        creation
+            .egui_ctx
+            .options_mut(|options| options.zoom_with_keyboard = false);
         let (notify, events) = mpsc::channel();
         let (game_output, game) = watch::channel(game::GameState::default());
         runtime.spawn(game::collect(game_output));
         let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
-        runtime.spawn(gamelog::collect(intel_output, chosen_log));
+        // The egui window doesn't show the shard ping; its reader just gets a quiet channel.
+        let (_, no_ping) = watch::channel(None);
+        runtime.spawn(gamelog::collect(intel_output, chosen_log, no_ping));
         let telemetry_setup = (!settings.telemetry_setup_seen && !telemetry_setup::configured())
             .then(telemetry_setup::Prompt::default);
         let mut app = Self {
@@ -665,7 +679,76 @@ impl StarWing {
         }
     }
 
+    /// Intel lives in its own right column so new events don't shove the wings around.
+    fn intel_column(&mut self, ctx: &egui::Context, view: Option<&WingView>, edge: egui::Margin) {
+        let frame = Frame::new()
+            .fill(hud::BACKGROUND)
+            .inner_margin(egui::Margin {
+                top: 4,
+                left: 4,
+                ..edge
+            });
+        if !self.settings.intel_open {
+            let count = view.map_or(0, |view| view.feed.len());
+            egui::SidePanel::right("intel-rail")
+                .frame(frame)
+                .exact_width(28.)
+                .resizable(false)
+                .show_separator_line(false)
+                .show(ctx, |ui| {
+                    if hud::rail(ui, "INTEL", count, hud::RED) {
+                        self.settings.intel_open = true;
+                    }
+                });
+            return;
+        }
+        egui::SidePanel::right("intel")
+            .frame(frame)
+            .default_width(320.)
+            .width_range(220.0..=640.)
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                hud::panel(ui, hud::RED, hud::PANEL, |ui| {
+                    ui.horizontal(|ui| {
+                        hud::tag(ui, "INTEL", hud::RED, 13.);
+                        let width = (ui.available_width() - 30.).max(0.);
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, 16.), egui::Sense::hover());
+                        let stroke = egui::Stroke::new(1., hud::RED.gamma_multiply(0.4));
+                        ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+                        if hud::chevron(ui, true) {
+                            self.settings.intel_open = false;
+                        }
+                    });
+                    ui.add_space(3.);
+                    ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| org::intel(ui, view));
+                });
+            });
+    }
+
+    fn own_member_id(&self) -> Option<String> {
+        let org = self.active_org()?;
+        org.member_id.clone().or_else(|| {
+            // Older servers return member IDs in the management roster.
+            let details = self.org.as_ref()?;
+            details
+                .members
+                .iter()
+                .find(|member| member.discord_id == details.you.discord_id)
+                .map(|member| member.member_id.clone())
+        })
+    }
+
     fn org_tab(&mut self, ui: &mut Ui, view: Option<&WingView>) {
+        let own_id = self.own_member_id();
+        let local = self.game.borrow().hud(tokio::time::Instant::now());
+        let view = view.map(|view| {
+            view.clone()
+                .with_own(own_id.as_deref(), local, &self.intel.borrow())
+        });
+        let view = view.as_ref();
         let loading = self.org_loading();
         if ui
             .add_enabled(!loading, egui::Button::new("Refresh"))
@@ -750,6 +833,11 @@ impl StarWing {
             }
         }
         self.game_log_controls(ui);
+        ui.add(
+            egui::Slider::new(&mut self.settings.ui_zoom, UI_ZOOM)
+                .text("App zoom")
+                .custom_formatter(|value, _| format!("{:.0}%", value * 100.)),
+        );
         ui.checkbox(
             &mut self.show_overlay,
             if self.wayland {
@@ -972,9 +1060,33 @@ fn set_overlay_opacity(title: &str, opacity: f32) {
     }
 }
 
+/// How far Windows pushes a maximized undecorated window past each screen edge
+/// (its invisible resize frame), in points.
+fn maximized_overhang(ctx: &egui::Context) -> f32 {
+    if !ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+        return 0.;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
+        };
+        // SAFETY: GetSystemMetrics only reads system settings.
+        let pixels =
+            unsafe { GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) };
+        pixels as f32 / ctx.pixels_per_point()
+    }
+    #[cfg(not(windows))]
+    0.
+}
+
 impl eframe::App for StarWing {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.process_events();
+        // Apply on release: zooming mid-drag moves the slider out from under the pointer.
+        if ctx.dragged_id().is_none() && ctx.zoom_factor() != self.settings.ui_zoom {
+            ctx.set_zoom_factor(self.settings.ui_zoom);
+        }
         let view = self.view();
         self.watch_access(view.as_ref());
         let (local, receiving) = {
@@ -983,10 +1095,19 @@ impl eframe::App for StarWing {
             (game.hud(now), game.has_telemetry(now))
         };
         let org_name = self.active_org().map(|org| org.name.clone());
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(hud::BACKGROUND).inner_margin(10))
+        hud::resize_edges(ctx);
+        let margin = 10. + maximized_overhang(ctx);
+        let edge = egui::Margin::same(margin.round() as i8);
+        let tabs = self.session.is_some() && org_name.is_some();
+        // The header is its own panel so the intel column starts below it.
+        egui::TopBottomPanel::top("title")
+            .frame(
+                Frame::new()
+                    .fill(hud::BACKGROUND)
+                    .inner_margin(egui::Margin { bottom: 4, ..edge }),
+            )
+            .show_separator_line(false)
             .show(ctx, |ui| {
-                let tabs = self.session.is_some() && org_name.is_some();
                 let mut picked = None;
                 hud::header(
                     ui,
@@ -994,6 +1115,7 @@ impl eframe::App for StarWing {
                     hud::ORANGE,
                     view.as_ref(),
                     false,
+                    true,
                     |ui| {
                         if !tabs {
                             return;
@@ -1016,7 +1138,17 @@ impl eframe::App for StarWing {
                         self.load_org(None);
                     }
                 }
-                ui.add_space(6.);
+            });
+        if tabs && self.tab == Tab::Org {
+            self.intel_column(ctx, view.as_ref(), edge);
+        }
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(hud::BACKGROUND)
+                    .inner_margin(egui::Margin { top: 4, ..edge }),
+            )
+            .show(ctx, |ui| {
                 if let Some(message) = &self.message {
                     hud::notice(ui, message, hud::AMBER, hud::PANEL);
                 }
@@ -1051,18 +1183,11 @@ impl eframe::App for StarWing {
         }
         if self.show_overlay {
             // The overlay only shows your own wing, even for org viewers.
-            let org = self.active_org();
-            let wing_id = org.and_then(|org| org.wing_id.as_deref());
-            let own_id = org.and_then(|org| org.member_id.as_deref()).or_else(|| {
-                // Older servers return member IDs in the management roster.
-                let details = self.org.as_ref()?;
-                details
-                    .members
-                    .iter()
-                    .find(|member| member.discord_id == details.you.discord_id)
-                    .map(|member| member.member_id.as_str())
-            });
-            let current_view = self.view().map(|view| view.wingmates(wing_id, own_id));
+            let wing_id = self.active_org().and_then(|org| org.wing_id.clone());
+            let own_id = self.own_member_id();
+            let current_view = self
+                .view()
+                .map(|view| view.wingmates(wing_id.as_deref(), own_id.as_deref()));
             if local.is_some() || current_view.is_some() {
                 self.overlay(ctx, current_view.as_ref(), local.as_ref());
             }

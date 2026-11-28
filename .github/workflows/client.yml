@@ -32,31 +32,35 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev libwayland-dev libxkbcommon-dev pkg-config
+          # Tauri (WebKitGTK, tray) plus the egui window's OpenGL, Wayland and XKB.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev             libgl1-mesa-dev libwayland-dev libxkbcommon-dev pkg-config
       - name: Select Rust toolchain
-        run: rustup toolchain install 1.94.0 --profile minimal
-      - run: cargo +1.94.0 test --locked
-      - run: cargo +1.94.0 build --release --locked
-      - name: Package Windows EXE
+        run: rustup toolchain install 1.94.0 --profile minimal && rustup default 1.94.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: cargo test --workspace --locked
+      - name: Build the Tauri app
+        shell: bash
+        run: npx tauri build ${{ runner.os == 'Windows' && '--bundles nsis' || '--bundles appimage' }}
+      - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist
+          # The plain EXE runs as-is on Windows 10/11, which ship the WebView2 runtime.
           Copy-Item target/release/starwing.exe dist/StarWing.exe
-          $bytes = (Get-Item dist/StarWing.exe).Length
-          "Windows x64 download size: $bytes bytes" >> $env:GITHUB_STEP_SUMMARY
-          Get-FileHash dist/StarWing.exe
-      - name: Package Linux AppImage
+          Copy-Item target/release/bundle/nsis/*.exe dist/
+          Get-ChildItem dist | ForEach-Object { "$($_.Name): $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY }
+          Get-FileHash dist/*
+      - name: Package Linux
         if: runner.os == 'Linux'
         run: |
-          mkdir -p dist AppDir/usr/bin
-          cp target/release/starwing AppDir/usr/bin/
-          cp packaging/linux/starwing.desktop packaging/linux/starwing.svg AppDir/
-          ln -s usr/bin/starwing AppDir/AppRun
-          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool
-          # The runner has no FUSE; run the tool from its extracted copy.
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir dist/StarWing-x86_64.AppImage
+          mkdir -p dist
+          cp target/release/bundle/appimage/*.AppImage dist/StarWing-x86_64.AppImage
           echo "Linux x64 AppImage size: $(stat -c %s dist/StarWing-x86_64.AppImage) bytes" >> "$GITHUB_STEP_SUMMARY"
           sha256sum dist/StarWing-x86_64.AppImage
       - uses: actions/upload-artifact@v7

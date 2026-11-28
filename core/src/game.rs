@@ -120,7 +120,8 @@ pub struct Reading {
     pub oxygen_pct: Option<f32>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "type")]
 // One per wing member, held in an Arc; boxing the ship variant buys nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum HudTelemetry {
@@ -128,7 +129,8 @@ pub enum HudTelemetry {
     Ship(ShipHud),
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActorHud {
     pub activity: &'static str,
     /// In a seat but the game sent no vehicle data.
@@ -148,7 +150,7 @@ pub struct ActorHud {
     pub pressure: Option<f32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Deployment {
     Retracted,
     Moving,
@@ -164,7 +166,8 @@ fn deployment(raw: Option<i32>) -> Option<Deployment> {
     }
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ShipHud {
     pub model: Option<String>,
     /// One per ship instance; crew aboard the same ship share it.

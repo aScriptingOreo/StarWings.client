@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::OnceLock};
 fn table() -> &'static HashMap<&'static str, &'static str> {
     static TABLE: OnceLock<HashMap<&str, &str>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        include_str!("../assets/locations.tsv")
+        include_str!("../../assets/locations.tsv")
             .lines()
             .filter_map(|line| line.split_once('\t'))
             .collect()

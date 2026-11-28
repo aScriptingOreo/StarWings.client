@@ -34,7 +34,8 @@ const MAX_EVENTS_PER_READING: usize = 5;
 /// Wing events kept for display, newest last.
 const MAX_FEED: usize = 50;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Connection {
     #[default]
     Connecting,
@@ -135,6 +136,26 @@ impl WingView {
 }
 
 impl WingView {
+    /// The server never echoes your own reading, and you send none while alone,
+    /// so fill your own row from local data.
+    pub fn with_own(
+        mut self,
+        own_id: Option<&str>,
+        hud: Option<HudTelemetry>,
+        log: &LogIntel,
+    ) -> Self {
+        let linked = self.connection == Connection::Connected;
+        if let Some(own) =
+            own_id.and_then(|id| self.members.iter_mut().find(|row| row.member_id == id))
+        {
+            own.connected |= linked;
+            own.hud = hud.map(Arc::new);
+            own.presence = Some(log.presence.clone());
+            own.missions = Some(log.missions.clone());
+        }
+        self
+    }
+
     /// The other members of one wing; an org view carries every wing.
     pub fn wingmates(&self, wing_id: Option<&str>, own_id: Option<&str>) -> Self {
         let mut view = self.clone();
@@ -220,6 +241,9 @@ struct Report {
     retry: bool,
     /// The server speaks sections, deltas and audience.
     intel: bool,
+    /// The server accepts `presence.pingMs` (`StarWing-Intel: 2`); older ones close the
+    /// socket over unknown keys.
+    ping: bool,
     /// `None` until the server says; `Some(0)` means nobody else is listening.
     watchers: Option<u32>,
     presence: Option<Presence>,
@@ -272,6 +296,7 @@ struct Link {
     snapshots: bool,
     org_view: bool,
     intel: bool,
+    ping: bool,
 }
 
 async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connection> {
@@ -327,7 +352,8 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 session_deadline: deadline,
                 snapshots: header("StarWing-Snapshots", "1"),
                 org_view: header("StarWing-View", "org"),
-                intel: header("StarWing-Intel", "1"),
+                intel: header("StarWing-Intel", "1") || header("StarWing-Intel", "2"),
+                ping: header("StarWing-Intel", "2"),
             })
         }
         Ok(Err(tungstenite::Error::Http(response))) => Err(match response.status().as_u16() {
@@ -351,6 +377,7 @@ async fn drive(
         snapshots,
         org_view,
         intel: speaks_intel,
+        ping,
     } = link;
     let mut view = WingView {
         connection: Connection::Connected,
@@ -364,6 +391,7 @@ async fn drive(
     let mut last_packet = Instant::now();
     let mut report = Report {
         intel: speaks_intel,
+        ping,
         ..Default::default()
     };
     output.send_replace(view.clone());
@@ -424,8 +452,9 @@ async fn publish(
         return Ok(());
     }
     let (retry, intel) = (report.retry, report.intel);
-    let presence = (intel && (retry || report.presence.as_ref() != Some(&log.presence)))
-        .then_some(&log.presence);
+    let shared = shared_presence(&log.presence, report.ping);
+    let presence =
+        (intel && (retry || report.presence.as_ref() != Some(&shared))).then_some(&shared);
     let missions = (intel && (retry || report.missions.as_deref() != Some(&log.missions[..])))
         .then_some(log.missions.as_slice());
     let events: Vec<&LogEvent> = log
@@ -489,6 +518,14 @@ async fn publish(
     }
     report.retry = false;
     Ok(())
+}
+
+/// Your presence as this server may see it: older servers close the socket over `pingMs`.
+fn shared_presence(presence: &Presence, ping: bool) -> Presence {
+    Presence {
+        ping_ms: presence.ping_ms.filter(|_| ping),
+        ..presence.clone()
+    }
 }
 
 /// Whether to send a full snapshot, and the sections to send.
@@ -692,6 +729,25 @@ mod tests {
     }
 
     #[test]
+    fn own_row_shows_local_telemetry() {
+        let member = |id| {
+            serde_json::from_value(json!({
+                "memberId": id, "displayName": "Pilot", "connected": false
+            }))
+            .unwrap()
+        };
+        let view = WingView {
+            connection: Connection::Connected,
+            members: vec![member("self"), member("wingmate")],
+            ..Default::default()
+        };
+        let local = HudTelemetry::Actor(Default::default());
+        let view = view.with_own(Some("self"), Some(local), &LogIntel::default());
+        assert!(view.members[0].hud().is_some());
+        assert!(view.members[1].hud().is_none());
+    }
+
+    #[test]
     fn only_changed_sections_go_out_and_removals_force_a_full_snapshot() {
         let sections = |pairs: &[(u32, &'static [u8])]| -> Sections {
             pairs
@@ -725,6 +781,29 @@ mod tests {
         assert!(
             changes(&report, &moved).0,
             "older servers only relay full snapshots"
+        );
+    }
+
+    #[test]
+    fn the_shard_ping_only_goes_to_servers_that_accept_it() {
+        let presence = Presence {
+            shard: Some("pub_use1b_1".into()),
+            ping_ms: Some(165),
+            ..Default::default()
+        };
+        let sent = |ping| serde_json::to_value(shared_presence(&presence, ping)).unwrap();
+        assert_eq!(sent(true)["pingMs"], 165);
+        assert!(
+            sent(false).get("pingMs").is_none(),
+            "intel v1 servers reject the key"
+        );
+        assert_eq!(sent(false)["shard"], "pub_use1b_1");
+        let unmeasured = Presence::default();
+        assert!(
+            serde_json::to_value(shared_presence(&unmeasured, true))
+                .unwrap()
+                .get("pingMs")
+                .is_none()
         );
     }
 
@@ -794,15 +873,11 @@ mod tests {
 
         receive(text(json!({ "v": 1, "type": "presence", "memberId": "pilot", "presence": {
             "handle": "PilotOne", "geid": null, "shard": "pub_euw1b_1", "jurisdiction": "UEE", "armistice": true,
-            "monitored": null, "location": null, "qtDestination": null, "crewChannel": null
+            "monitored": null, "location": null, "qtDestination": null, "crewChannel": null, "pingMs": 120
         } })), &mut view, &mut report).unwrap();
-        assert_eq!(
-            view.members[0]
-                .presence
-                .as_ref()
-                .and_then(|p| p.shard.as_deref()),
-            Some("pub_euw1b_1")
-        );
+        let presence = view.members[0].presence.as_ref().unwrap();
+        assert_eq!(presence.shard.as_deref(), Some("pub_euw1b_1"));
+        assert_eq!(presence.ping_ms, Some(120));
         let event = json!({ "at": "t", "key": "ship:1:2", "kind": "ship_lost", "text": "Lost", "who": "Raider" });
         receive(
             text(json!({ "v": 1, "type": "event", "memberId": "pilot", "event": event })),

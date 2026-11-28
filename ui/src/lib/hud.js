@@ -1,0 +1,108 @@
+// HUD rules shared by every component: colors, modes, grouping.
+
+export const ORANGE = '#ff9900';
+export const AMBER = '#ffc400';
+export const GREEN = '#39ff14';
+export const CYAN = '#00e6ff';
+export const RED = '#ff3030';
+export const WHITE = '#e8e8e8';
+export const GREY = '#6e6e6e';
+const SHIELD_BLUE = [40, 120, 255];
+const DARK_RED = '#960000';
+
+const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+const mix = (from, to, t) => {
+  t = Math.min(1, Math.max(0, t));
+  const [a, b] = [Array.isArray(from) ? from : rgb(from), Array.isArray(to) ? to : rgb(to)];
+  return `rgb(${a.map((channel, i) => Math.round(channel + (b[i] - channel) * t)).join(',')})`;
+};
+
+/** Every percentage on the HUD: full is green; less starts blue and shades through amber to red. */
+export function level(percent) {
+  if (percent >= 99.5) return GREEN;
+  return percent >= 50 ? mix(AMBER, SHIELD_BLUE, (percent - 50) / 49.5) : mix(RED, AMBER, percent / 50);
+}
+
+/** Shields follow `level`, except gone reads dark red. */
+export const shieldColor = (percent) => (percent < 0.5 ? DARK_RED : level(percent));
+
+export const WING_COLORS = ['#FF9900', '#FFC400', '#39FF14', '#00E6FF', '#2878FF', '#B45CFF', '#FF3030', '#E8E8E8'];
+
+export const ROLE_COLORS = { admin: RED, ops: GREEN, commander: AMBER, member: GREY };
+export const ROLE_LABELS = { admin: 'ADMIN', ops: 'OPS', commander: 'WING COMMANDER', member: 'MEMBER' };
+export const seesOrg = (role) => role === 'admin' || role === 'ops';
+
+/** on-foot | eva | ship | offline */
+export function mode(hud) {
+  if (!hud) return 'offline';
+  if (hud.type === 'Ship' || hud.seated) return 'ship';
+  return hud.activity === 'EVA' ? 'eva' : 'foot';
+}
+
+export const MODE_COLORS = { foot: AMBER, eva: CYAN, ship: GREEN, offline: GREY };
+
+/** State label and accent color for a card or row. */
+export function state(hud, status) {
+  if (hud?.life) return [hud.life.toUpperCase(), RED];
+  const label = !hud ? status : hud.type === 'Ship' ? (hud.role ?? 'Seated') : hud.activity;
+  return [label.toUpperCase(), MODE_COLORS[mode(hud)]];
+}
+
+/** The person's own health: the strip under their badge. */
+export const health = (hud) => (hud?.type === 'Ship' ? hud.crewHealth : hud?.health) ?? null;
+
+/** `pub_use1b_13165946_110` → `USE1B-110`, enough to tell shards apart. */
+export function shortShard(shard) {
+  const parts = shard.split('_');
+  return parts.length === 4 ? `${parts[1].toUpperCase()}-${parts[3]}` : shard.toUpperCase();
+}
+
+/** Label and color per Game.log event kind. */
+export function eventStyle(kind) {
+  return (
+    {
+      down: ['DOWN', RED],
+      ship_lost: ['LOST', RED],
+      disconnect: ['DC', RED],
+      rescue: ['RESCUE', AMBER],
+      crime: ['CRIME', AMBER],
+      ship_kill: ['KILL', GREEN],
+      qt_arrived: ['QT', CYAN],
+    }[kind] ?? ['CONTRACT', ORANGE]
+  );
+}
+
+/** Groups people aboard the same ship; the pilot leads each group. */
+export function shipGroups(people) {
+  const shipId = (person) => (person.hud?.type === 'Ship' ? person.hud.shipId : null);
+  const groups = [];
+  for (const person of people) {
+    const id = shipId(person);
+    const group = id && groups.find((group) => shipId(group[0]) === id);
+    if (group) group.push(person);
+    else groups.push([person]);
+  }
+  for (const group of groups) {
+    const pilot = group.findIndex((person) => person.hud?.type === 'Ship' && person.hud.role === 'Pilot');
+    if (pilot > 0) group.unshift(...group.splice(pilot, 1));
+  }
+  return groups;
+}
+
+/** Contracts and who's on them, from [{ name, missions }]. */
+export function groupContracts(people) {
+  const grouped = [];
+  for (const { name, missions } of people) {
+    for (const mission of missions ?? []) {
+      const seen = grouped.find((entry) => entry.mission.id === mission.id);
+      if (seen) seen.names.push(name);
+      else grouped.push({ mission, names: [name] });
+    }
+  }
+  return grouped;
+}
+
+/** Shard ping: under 100 ms plays smooth, past 200 ms hits register late. */
+export const pingColor = (ms) => (ms < 100 ? GREEN : ms < 200 ? AMBER : RED);
+
+export const fixed = (value, digits = 0) => (value == null ? '--' : value.toFixed(digits));

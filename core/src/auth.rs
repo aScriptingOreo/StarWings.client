@@ -1,5 +1,5 @@
 use reqwest::{Client, Method, StatusCode};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fmt, time::Duration};
 use tokio::time::{Instant, sleep};
 use url::{Host, Url};
@@ -10,7 +10,7 @@ pub struct Api {
     client: Client,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub display_name: String,
@@ -19,14 +19,14 @@ pub struct Profile {
     pub discord_organizations: Vec<DiscordOrganization>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscordOrganization {
     pub guild_id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Organization {
     pub org_id: String,
@@ -39,7 +39,7 @@ pub struct Organization {
 }
 
 /// Admin owns the org, Ops sees every wing, Wing Commanders manage their own wing.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Admin,
@@ -65,7 +65,7 @@ impl Role {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgDetails {
     pub you: You,
@@ -77,7 +77,7 @@ pub struct OrgDetails {
     pub bot_install_url: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct You {
     pub discord_id: String,
@@ -85,7 +85,7 @@ pub struct You {
     pub wing_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Wing {
     pub id: String,
     pub name: String,
@@ -94,7 +94,7 @@ pub struct Wing {
     pub color: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RosterMember {
     pub member_id: String,
@@ -104,7 +104,7 @@ pub struct RosterMember {
     pub role: Role,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedGuild {
     pub name: String,
@@ -112,21 +112,34 @@ pub struct LinkedGuild {
     pub commander_role_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DiscordRole {
     pub id: String,
     pub name: String,
 }
 
+/// Sent by the front end as `{ "type": "assign", ... }`.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum OrgAction {
-    CreateWing(String),
+    CreateWing {
+        name: String,
+    },
     /// Rename and/or recolor; `color: Some(None)` resets to the default accent.
     EditWing {
         wing_id: String,
+        #[serde(default)]
         name: Option<String>,
+        #[serde(default, deserialize_with = "present")]
         color: Option<Option<String>>,
     },
-    DeleteWing(String),
+    DeleteWing {
+        wing_id: String,
+    },
     Assign {
         discord_id: String,
         wing_id: Option<String>,
@@ -135,6 +148,13 @@ pub enum OrgAction {
         ops: Option<String>,
         commander: Option<String>,
     },
+}
+
+/// `color: null` means "reset", unlike a missing `color`.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -277,7 +297,7 @@ impl Api {
         let base = format!("/api/desktop/organizations/{org_id}");
         let (method, path, body) = match action {
             None => (Method::GET, base, None),
-            Some(OrgAction::CreateWing(name)) => (
+            Some(OrgAction::CreateWing { name }) => (
                 Method::POST,
                 base + "/wings",
                 Some(serde_json::json!({ "name": name })),
@@ -300,7 +320,7 @@ impl Api {
                     Some(body.into()),
                 )
             }
-            Some(OrgAction::DeleteWing(wing_id)) => {
+            Some(OrgAction::DeleteWing { wing_id }) => {
                 (Method::DELETE, format!("{base}/wings/{wing_id}"), None)
             }
             Some(OrgAction::Assign {
@@ -429,6 +449,39 @@ mod tests {
         assert_eq!(parse("commander"), Role::Commander);
         assert_eq!(parse("quartermaster"), Role::Member);
         assert!(Role::Admin.sees_org() && !Role::Commander.sees_org());
+    }
+
+    #[test]
+    fn front_end_actions_parse_and_null_color_means_reset() {
+        let parse = |value| serde_json::from_value::<OrgAction>(value).unwrap();
+        let edit = |value| match parse(value) {
+            OrgAction::EditWing { name, color, .. } => (name, color),
+            other => panic!("not an edit: {other:?}"),
+        };
+        use serde_json::json;
+        assert_eq!(
+            edit(json!({ "type": "editWing", "wingId": "w", "color": null })),
+            (None, Some(None))
+        );
+        assert_eq!(
+            edit(json!({ "type": "editWing", "wingId": "w", "name": "Owls" })),
+            (Some("Owls".into()), None)
+        );
+        assert!(matches!(
+            parse(json!({ "type": "assign", "discordId": "d", "wingId": null })),
+            OrgAction::Assign { wing_id: None, .. }
+        ));
+        assert!(matches!(
+            parse(json!({ "type": "setRoles", "ops": "r1", "commander": null })),
+            OrgAction::SetRoles {
+                commander: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(json!({ "type": "deleteWing", "wingId": "w" })),
+            OrgAction::DeleteWing { .. }
+        ));
     }
 
     #[test]

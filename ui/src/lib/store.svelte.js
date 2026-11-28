@@ -1,0 +1,59 @@
+// The Rust side owns all state and pushes a snapshot (`View` in app/src/state.rs)
+// whenever it changes. Opened in a plain browser (`npm run vite`), it shows mock data.
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+export const inTauri = '__TAURI_INTERNALS__' in window;
+
+export const app = $state({ view: null });
+
+if (inTauri) {
+  listen('state', (event) => {
+    app.view = event.payload;
+  });
+  invoke('get_state').then((view) => {
+    app.view ??= view;
+  });
+} else {
+  import('./mock.js').then(({ mock }) => {
+    app.view = mock();
+  });
+}
+
+/** Runs a Rust command; in the browser preview it only logs. */
+export function call(command, args = {}) {
+  if (!inTauri) {
+    console.info('[preview]', command, args);
+    return Promise.resolve();
+  }
+  return invoke(command, args).catch((error) => console.error(command, error));
+}
+
+export function setSettings(patch) {
+  const settings = { ...app.view.settings, ...patch };
+  if (!inTauri) app.view.settings = settings;
+  return call('set_settings', { settings });
+}
+
+export function openUrl(url) {
+  if (inTauri) call('open_url', { url });
+  else window.open(url, '_blank');
+}
+
+/**
+ * UI-only state (current tab, column widths) that should survive a page reload, such as
+ * Vite's full reload in `npm run dev`. Gone when the app quits.
+ */
+export function recall(key, fallback) {
+  const saved = sessionStorage.getItem(key);
+  return saved == null ? fallback : JSON.parse(saved);
+}
+
+export function keep(key, value) {
+  sessionStorage.setItem(key, JSON.stringify(value));
+}
+
+/** Display name for a feed entry: a member, or you when the roster doesn't list them. */
+export function nameOf(wing, memberId) {
+  return wing?.members.find((member) => member.memberId === memberId)?.displayName ?? 'YOU';
+}

@@ -11,17 +11,36 @@ StarWing is a desktop overlay for sharing Star Citizen telemetry with your wing.
 
 Use borderless or windowed Star Citizen for the click-through overlay on Windows or a composited X11 desktop. Enable **Reposition overlay**, drag the overlay by its heading, then clear the setting. Wayland uses a companion window.
 
+Under each pilot's health, the shard ping shows the round trip to the cloud region their shard runs in (from the server address in Game.log, measured every 30 seconds). The game doesn't report ping or server FPS itself.
+
 The **You** panel shows your local telemetry, and each wingmate gets a matching card. A hex badge shows whether the player is on foot, in EVA, or seated in a ship. On foot or in EVA the card shows vitals as ring gauges. In a seat it switches to hull, shields, fuel, and boost rings, plus flight instruments, active weapon readiness, and countermeasures when available. Rings turn amber at 50% and red at 20%. The overlay resizes to fit its cards. Set **Background transparency** to 100% to remove the black panel fills, or use **Show overlay** to hide the HUD.
 
-To check HUD changes without the game, run `cargo test preview_server -- --ignored` with `PREVIEW` set to `ship`, `foot`, or `eva`. This serves fake telemetry on `127.0.0.1:2942`. Then start the app.
+## Layout
+
+| Path | What |
+|------|------|
+| `core/` | The data side: game feed, Game.log reader, account API, wing link. |
+| `app/` | The Tauri app. `src/state.rs` owns the state and sends the windows a JSON snapshot whenever it changes; `src/main.rs` has the commands, tray and windows. |
+| `ui/` | The Svelte front end for both windows (`index.html#overlay` is the overlay). |
+| `egui/` | The previous egui window, kept buildable until the Tauri app has been used for a while. |
+
+## Working on the UI
+
+Use Rust 1.94 and Node 24, then `npm ci` once.
+
+- `npm run dev` starts the app with the Vite dev server. Saving a `.svelte` or `.js` file updates the open windows in place; only Rust changes rebuild and restart the app.
+- `npm run vite` and opening `http://localhost:1420/` (or `/?tab=org`, `/#overlay`) shows the UI in a browser with mock data from `ui/src/lib/mock.js`. No game, sign-in or Rust build needed.
+- To feed fake game telemetry to the real app, run `cargo test -p starwing-core preview_server -- --ignored` with `PREVIEW` set to `ship`, `foot`, or `eva`, then start the app. Sign out first: a signed-in app sends that fake telemetry to your real wing.
 
 ## Building
 
-Use Rust 1.94. On Windows, install the MSVC C++ build tools. On Linux, install OpenGL, Wayland, and XKB development libraries. On Debian or Ubuntu, the build uses `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`, and `pkg-config`.
+On Windows, install the MSVC C++ build tools. On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, plus `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev` and `pkg-config` for the egui crate.
 
 ```sh
-cargo test --locked
-cargo build --release --locked
+npm ci
+npm run check                     # Svelte type and template checks
+cargo test --workspace --locked
+npm run build                     # target/release/starwing(.exe) plus an installer or AppImage
 ```
 
-The tests use a local fake telemetry service. GitHub Actions builds the Windows executable and Linux archive as workflow artifacts. Set the optional build-time `STARWING_SERVER` to change the default service URL.
+The tests use a local fake telemetry service. GitHub Actions builds the Windows EXE and installer and the Linux AppImage as workflow artifacts. Set the optional build-time `STARWING_SERVER` to change the default service URL.

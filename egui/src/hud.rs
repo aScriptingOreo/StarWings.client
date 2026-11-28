@@ -86,7 +86,7 @@ pub fn install_theme(ctx: &egui::Context) {
     fonts.font_data.insert(
         "cond".into(),
         Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/BarlowCondensed-SemiBold.ttf"
+            "../../assets/fonts/BarlowCondensed-SemiBold.ttf"
         ))),
     );
     if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
@@ -207,7 +207,15 @@ pub fn paint(ui: &mut Ui, overlay: &Overlay) -> egui::Vec2 {
     let background = Color32::from_rgba_unmultiplied(6, 6, 6, alpha);
     let top = ui.cursor().top();
     let wing_color = overlay.wing_color.unwrap_or(ORANGE);
-    header(ui, overlay.wing, wing_color, view, overlay.movable, |_| {});
+    header(
+        ui,
+        overlay.wing,
+        wing_color,
+        view,
+        overlay.movable,
+        false,
+        |_| {},
+    );
     // The overlay is for flying: only wingmates in game, sending telemetry.
     let members: Vec<_> = view
         .filter(|view| view.connection == Connection::Connected)
@@ -575,6 +583,7 @@ pub fn header(
     wing_color: Color32,
     view: Option<&WingView>,
     movable: bool,
+    window_controls: bool,
     extra: impl FnOnce(&mut Ui),
 ) {
     let sense = if movable {
@@ -588,7 +597,25 @@ pub fn header(
             ui.label(text(&wing.to_uppercase(), 15., wing_color));
         }
         extra(ui);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.), Sense::hover());
+        // Each button is preceded by item spacing.
+        let buttons = if window_controls {
+            3. * (30. + ui.spacing().item_spacing.x)
+        } else {
+            0.
+        };
+        let width = (ui.available_width() - buttons).max(0.);
+        let (rect, title_bar) = ui.allocate_exact_size(vec2(width, 18.), Sense::click_and_drag());
+        if window_controls {
+            // The header is the title bar: drag to move, double-click to maximize.
+            if title_bar.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if title_bar.double_clicked() {
+                let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+        }
         let painter = ui.painter();
         let linked = view.map(|view| view.members.iter().filter(|m| m.connected()).count());
         let right = linked.map_or(rect.right(), |linked| {
@@ -609,12 +636,167 @@ pub fn header(
             let stroke = Stroke::new(1., ORANGE.gamma_multiply(0.5));
             painter.hline(rect.left()..=right, rect.center().y, stroke);
         }
+        if window_controls {
+            window_buttons(ui);
+        }
     });
     let id = ui.id().with("drag");
     if ui.interact(row.response.rect, id, sense).drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
     ui.add_space(2.);
+}
+
+#[derive(Clone, Copy)]
+enum WindowButton {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// Minimize, maximize/restore and close, drawn as glyphs to match the HUD.
+fn window_buttons(ui: &mut Ui) {
+    use egui::ViewportCommand as Command;
+    let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+    for button in [
+        WindowButton::Minimize,
+        WindowButton::Maximize,
+        WindowButton::Close,
+    ] {
+        let (rect, response) = ui.allocate_exact_size(vec2(30., 22.), Sense::click());
+        let danger = matches!(button, WindowButton::Close);
+        let hovered = response.hovered();
+        let painter = ui.painter();
+        if hovered {
+            let fill = if danger {
+                RED
+            } else {
+                ORANGE.gamma_multiply(0.25)
+            };
+            painter.rect_filled(rect, 0., fill);
+        }
+        let color = if hovered && danger { WHITE } else { ORANGE };
+        let stroke = Stroke::new(1.5, color);
+        let c = rect.center();
+        match button {
+            WindowButton::Minimize => {
+                painter.hline(c.x - 5.0..=c.x + 5., c.y + 4., stroke);
+            }
+            WindowButton::Maximize if maximized => {
+                // Restore: two offset frames.
+                let back = Rect::from_center_size(c + vec2(2., -2.), vec2(8., 8.));
+                painter.rect_stroke(back, 0., stroke, egui::StrokeKind::Middle);
+                let front = Rect::from_center_size(c + vec2(-1., 1.), vec2(8., 8.));
+                let fill = if hovered { PANEL } else { BACKGROUND };
+                painter.rect_filled(front, 0., fill);
+                painter.rect_stroke(front, 0., stroke, egui::StrokeKind::Middle);
+            }
+            WindowButton::Maximize => {
+                let frame = Rect::from_center_size(c, vec2(10., 10.));
+                painter.rect_stroke(frame, 0., stroke, egui::StrokeKind::Middle);
+            }
+            WindowButton::Close => {
+                let d = 5.;
+                painter.line_segment([c + vec2(-d, -d), c + vec2(d, d)], stroke);
+                painter.line_segment([c + vec2(-d, d), c + vec2(d, -d)], stroke);
+            }
+        }
+        if response.clicked() {
+            ui.ctx().send_viewport_cmd(match button {
+                WindowButton::Minimize => Command::Minimized(true),
+                WindowButton::Maximize => Command::Maximized(!maximized),
+                WindowButton::Close => Command::Close,
+            });
+        }
+    }
+}
+
+/// A small chevron button; `right` points it right (collapse a right column).
+pub fn chevron(ui: &mut Ui, right: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(22., 22.), Sense::click());
+    let painter = ui.painter();
+    if response.hovered() {
+        painter.rect_filled(rect, 0., ORANGE.gamma_multiply(0.25));
+    }
+    let c = rect.center();
+    let d = if right { 3. } else { -3. };
+    let stroke = Stroke::new(1.5, ORANGE);
+    painter.line_segment([c + vec2(-d, -6.), c + vec2(d, 0.)], stroke);
+    painter.line_segment([c + vec2(d, 0.), c + vec2(-d, 6.)], stroke);
+    response.clicked()
+}
+
+/// A collapsed column: a full-height strip with the title spelled downwards.
+/// Returns true when clicked (expand).
+pub fn rail(ui: &mut Ui, title: &str, count: usize, accent: Color32) -> bool {
+    let response = ui.allocate_rect(ui.max_rect(), Sense::click());
+    let rect = response.rect;
+    let painter = ui.painter();
+    let fill = if response.hovered() {
+        PANEL
+    } else {
+        BACKGROUND
+    };
+    painter.rect_filled(rect, 0., fill);
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, vec2(3., rect.height())),
+        0.,
+        accent,
+    );
+    let x = rect.center().x + 1.5;
+    let stroke = Stroke::new(1.5, ORANGE);
+    let top = pos2(x, rect.top() + 14.);
+    painter.line_segment([top + vec2(3., -6.), top + vec2(-3., 0.)], stroke);
+    painter.line_segment([top + vec2(-3., 0.), top + vec2(3., 6.)], stroke);
+    let mut y = rect.top() + 36.;
+    for letter in title.chars() {
+        painter.text(pos2(x, y), Align2::CENTER_CENTER, letter, font(13.), accent);
+        y += 14.;
+    }
+    if count > 0 {
+        painter.text(
+            pos2(x, y + 8.),
+            Align2::CENTER_CENTER,
+            count,
+            font(12.),
+            WHITE,
+        );
+    }
+    response
+        .on_hover_text(format!("Show {}", title.to_lowercase()))
+        .clicked()
+}
+
+/// Undecorated windows have no OS resize border: offer one along the edges.
+pub fn resize_edges(ctx: &egui::Context) {
+    use egui::{CursorIcon as Icon, ResizeDirection as Edge};
+    const GRIP: f32 = 5.;
+    if ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let Some(pos) = ctx.input(|input| input.pointer.hover_pos()) else {
+        return;
+    };
+    let rect = ctx.content_rect();
+    let west = pos.x - rect.left() < GRIP;
+    let east = rect.right() - pos.x < GRIP;
+    let north = pos.y - rect.top() < GRIP;
+    let south = rect.bottom() - pos.y < GRIP;
+    let (edge, icon) = match (west, east, north, south) {
+        (true, _, true, _) => (Edge::NorthWest, Icon::ResizeNorthWest),
+        (_, true, true, _) => (Edge::NorthEast, Icon::ResizeNorthEast),
+        (true, _, _, true) => (Edge::SouthWest, Icon::ResizeSouthWest),
+        (_, true, _, true) => (Edge::SouthEast, Icon::ResizeSouthEast),
+        (true, ..) => (Edge::West, Icon::ResizeWest),
+        (_, true, ..) => (Edge::East, Icon::ResizeEast),
+        (_, _, true, _) => (Edge::North, Icon::ResizeNorth),
+        (.., true) => (Edge::South, Icon::ResizeSouth),
+        _ => return,
+    };
+    ctx.set_cursor_icon(icon);
+    if ctx.input(|input| input.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(edge));
+    }
 }
 
 /// Titled panel for the main window.
@@ -648,7 +830,7 @@ pub fn notice(ui: &mut Ui, text: &str, color: Color32, background: Color32) {
     });
 }
 
-fn panel(ui: &mut Ui, accent: Color32, background: Color32, add: impl FnOnce(&mut Ui)) {
+pub fn panel(ui: &mut Ui, accent: Color32, background: Color32, add: impl FnOnce(&mut Ui)) {
     let response = Frame::new()
         .fill(background)
         .stroke(Stroke::new(1., ORANGE.gamma_multiply(0.35)))

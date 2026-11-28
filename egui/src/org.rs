@@ -61,9 +61,6 @@ pub fn show(
             }
             _ => hud::status(ui, "WING", "NO LIVE DATA", hud::GREY),
         });
-        if let Some(live) = live {
-            intel_section(ui, live);
-        }
         return None;
     };
     let you = &details.you;
@@ -77,14 +74,13 @@ pub fn show(
                     .add_enabled(!name.is_empty(), egui::Button::new("Create wing"))
                     .clicked()
                 {
-                    action = Some(OrgAction::CreateWing(name.to_owned()));
+                    action = Some(OrgAction::CreateWing {
+                        name: name.to_owned(),
+                    });
                     drafts.new_wing.clear();
                 }
             });
         });
-    }
-    if let Some(live) = live {
-        intel_section(ui, live);
     }
     let shown = details
         .wings
@@ -216,7 +212,9 @@ fn manage_wing(ui: &mut Ui, wing: &crate::auth::Wing, drafts: &mut Drafts) -> Op
                     ui.label(hud::text("Its pilots become unassigned.", 12., hud::AMBER));
                     if ui.button("Confirm delete").clicked() {
                         drafts.deleting = None;
-                        action = Some(OrgAction::DeleteWing(wing.id.clone()));
+                        action = Some(OrgAction::DeleteWing {
+                            wing_id: wing.id.clone(),
+                        });
                     }
                     if ui.button("Cancel").clicked() {
                         drafts.deleting = None;
@@ -314,37 +312,36 @@ fn wing_body(
 }
 
 /// Recent Game.log events from everyone visible, and who has been shooting at us.
-fn intel_section(ui: &mut Ui, live: &WingView) {
-    if live.feed.is_empty() {
+pub fn intel(ui: &mut Ui, live: Option<&WingView>) {
+    let Some(live) = live.filter(|live| !live.feed.is_empty()) else {
+        hud::status(ui, "EVENTS", "NONE YET", hud::GREY);
         return;
+    };
+    let entries: Vec<_> = live
+        .feed
+        .iter()
+        .rev()
+        .take(15)
+        .map(|entry| (hud::name_of(live, &entry.member_id), &entry.event))
+        .collect();
+    hud::feed(ui, &entries, hud::PANEL, true);
+    let mut hostiles: Vec<&str> = Vec::new();
+    for entry in &live.feed {
+        if entry.event.kind == "ship_lost"
+            && let Some(who) = entry.event.who.as_deref()
+            && !hostiles.contains(&who)
+        {
+            hostiles.push(who);
+        }
     }
-    hud::section(ui, "INTEL", hud::RED, |ui| {
-        let entries: Vec<_> = live
-            .feed
-            .iter()
-            .rev()
-            .take(15)
-            .map(|entry| (hud::name_of(live, &entry.member_id), &entry.event))
-            .collect();
-        hud::feed(ui, &entries, hud::PANEL, true);
-        let mut hostiles: Vec<&str> = Vec::new();
-        for entry in &live.feed {
-            if entry.event.kind == "ship_lost"
-                && let Some(who) = entry.event.who.as_deref()
-                && !hostiles.contains(&who)
-            {
-                hostiles.push(who);
+    if !hostiles.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(hud::text("HOSTILES", 12., hud::ORANGE));
+            for who in hostiles {
+                hud::tag(ui, &who.to_uppercase(), hud::RED, 11.);
             }
-        }
-        if !hostiles.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(hud::text("HOSTILES", 12., hud::ORANGE));
-                for who in hostiles {
-                    hud::tag(ui, &who.to_uppercase(), hud::RED, 11.);
-                }
-            });
-        }
-    });
+        });
+    }
 }
 
 /// Contracts the wing's linked pilots are running, grouped by contract.

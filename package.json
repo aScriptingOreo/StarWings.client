@@ -1,0 +1,22 @@
+{
+  "name": "starwing-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "vite": "vite",
+    "vite:build": "vite build",
+    "check": "svelte-check --workspace ui"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@tauri-apps/cli": "^2.12.6",
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.7.8",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5"
+  }
+}

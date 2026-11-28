@@ -6,6 +6,7 @@ use std::{
     collections::VecDeque,
     fs::File,
     io::{Read, Seek, SeekFrom},
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -33,6 +34,10 @@ pub struct Presence {
     pub location: Option<String>,
     pub qt_destination: Option<String>,
     pub crew_channel: Option<String>,
+    /// Round trip to the shard's cloud region (`netprobe`), not from the log. Only sent to
+    /// servers that accept it (`StarWing-Intel: 2`); older ones reject unknown keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ping_ms: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -64,6 +69,9 @@ pub struct LogIntel {
     pub missions: Vec<Mission>,
     /// Newest last. Only lines written after StarWing started reading the file.
     pub events: VecDeque<LogEvent>,
+    /// The shard server (the game's "replicant") this client is connected to. Stays local:
+    /// only the ping measured toward its region is shared.
+    pub server: Option<Ipv4Addr>,
 }
 
 #[derive(Default)]
@@ -96,6 +104,15 @@ fn timestamp(line: &str) -> &str {
 /// Display name for a location code from the log.
 pub fn place_name(code: &str) -> String {
     crate::places::name(code)
+}
+
+/// The shard server a channel line names: `hostType="Replicant" remoteAddr=136.70.187.74:64315`.
+fn replicant(line: &str) -> Option<Ipv4Addr> {
+    if !line.contains("hostType=\"Replicant\"") {
+        return None;
+    }
+    let address = between(line, "remoteAddr=", " ")?;
+    address.rsplit_once(':')?.0.parse().ok()
 }
 
 /// `ANVL_Hornet_F7A_Mk2` → `ANVL Hornet F7A Mk2`; numeric instance ids are dropped.
@@ -163,7 +180,17 @@ impl Parser {
             }
         } else if line.contains("<Vehicle Destroyed>") {
             self.vehicle_destroyed(line);
+        } else if line.contains("<Channel Connection Complete>") {
+            // The frontend's channel is `<local>`; joining a shard names the server.
+            if let Some(server) = replicant(line) {
+                self.intel.server = Some(server);
+            }
+        } else if line.contains("<SystemQuit>") {
+            self.intel.server = None;
         } else if line.contains("<Channel Disconnected>") {
+            if replicant(line).is_some_and(|server| self.intel.server == Some(server)) {
+                self.intel.server = None;
+            }
             let reason = between(line, "reason=\"", "\"").unwrap_or("unknown");
             // The frontend→universe hop tears down a local channel too.
             if reason != "Nub destroyed" {
@@ -316,13 +343,74 @@ pub fn find_log() -> Option<PathBuf> {
     }
     let roots = if cfg!(windows) {
         let drives = (b'A'..=b'Z').map(|drive| PathBuf::from(format!("{}:\\", drive as char)));
-        install_roots(drives)
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        let launcher = appdata.map_or_else(Vec::new, |appdata| {
+            launcher_roots(&appdata.join("rsilauncher"), |folder| PathBuf::from(folder))
+        });
+        launcher.into_iter().chain(install_roots(drives)).collect()
     } else {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
         let prefix = std::env::var_os("WINEPREFIX").map(PathBuf::from);
-        install_roots(wine_drives(&home, prefix))
+        let drives: Vec<PathBuf> = wine_drives(&home, prefix).collect();
+        let mut roots = Vec::new();
+        for drive_c in &drives {
+            // The launcher logs Windows paths; `D:\x` is `<prefix>/dosdevices/d:/x`.
+            let dosdevices = drive_c.with_file_name("dosdevices");
+            let to_path = |folder: &str| {
+                let (drive, rest) = folder.split_at(2);
+                let rest = rest.trim_start_matches('\\').replace('\\', "/");
+                dosdevices.join(drive.to_ascii_lowercase()).join(rest)
+            };
+            let users = std::fs::read_dir(drive_c.join("users"));
+            for user in users.into_iter().flatten().flatten() {
+                let launcher = user.path().join("AppData/Roaming/rsilauncher");
+                roots.extend(launcher_roots(&launcher, to_path));
+            }
+        }
+        roots.extend(install_roots(drives.into_iter()));
+        roots
     };
     newest_log(&roots)
+}
+
+/// Install folders the RSI Launcher has used, from its own log. It names
+/// `…\StarCitizen\LIVE\…` whenever it starts or updates a channel, wherever that is
+/// (Steam libraries, custom drives).
+fn launcher_roots(launcher: &Path, to_path: impl Fn(&str) -> PathBuf) -> Vec<PathBuf> {
+    let Ok(bytes) = std::fs::read(launcher.join("logs/log.log")) else {
+        return Vec::new();
+    };
+    install_folders(&String::from_utf8_lossy(&bytes))
+        .iter()
+        .map(|folder| to_path(folder))
+        .collect()
+}
+
+/// Every distinct `X:\…\StarCitizen` named in `text`, JSON-escaped backslashes or not.
+fn install_folders(text: &str) -> Vec<String> {
+    let text = text.replace(r"\\", r"\");
+    let mut folders: Vec<String> = Vec::new();
+    for (end, _) in text.match_indices(r"\StarCitizen\") {
+        // Keep the backslash: `D:\StarCitizen` has its drive right before the match.
+        let head = &text[..=end];
+        let Some(colon) = head.rfind(r":\") else {
+            continue;
+        };
+        // A drive letter is one ASCII byte, so this slice starts on a char boundary.
+        if colon == 0 || !head.as_bytes()[colon - 1].is_ascii_alphabetic() {
+            continue;
+        }
+        let folder = &head[colon - 1..end];
+        // That drive belonged to an earlier string.
+        if folder.contains(['"', '\n']) {
+            continue;
+        }
+        let folder = format!(r"{folder}\StarCitizen");
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
 }
 
 /// Where the launcher installs, under each drive root.
@@ -333,6 +421,8 @@ fn install_roots(drives: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
                 "Roberts Space Industries/StarCitizen",
                 "Program Files/Roberts Space Industries/StarCitizen",
                 "StarCitizen",
+                "SteamLibrary/steamapps/common/RSI/StarCitizen",
+                "Program Files (x86)/Steam/steamapps/common/RSI/StarCitizen",
             ]
             .map(|base| drive.join(base))
         })
@@ -426,9 +516,11 @@ impl Tail {
 }
 
 /// `chosen` is the path set in Settings (None: find it); it wins over everything else.
+/// `ping` is the shard round trip from `netprobe`, folded into the presence it publishes.
 pub async fn collect(
     output: watch::Sender<LogIntel>,
     mut chosen: watch::Receiver<Option<PathBuf>>,
+    mut ping: watch::Receiver<Option<u32>>,
 ) {
     let mut tail: Option<Tail> = None;
     for polls in 0u32.. {
@@ -447,13 +539,15 @@ pub async fn collect(
             }
         }
         if let Some(mut current) = tail.take() {
-            let (current, changed) = tokio::task::spawn_blocking(move || {
+            let (mut current, changed) = tokio::task::spawn_blocking(move || {
                 let changed = current.poll().unwrap_or(false);
                 (current, changed)
             })
             .await
             .expect("log reader task");
-            if changed {
+            let pinged = ping.has_changed().unwrap_or(false);
+            current.parser.intel.presence.ping_ms = *ping.borrow_and_update();
+            if changed || pinged {
                 output.send_if_modified(|intel| {
                     let differs = *intel != current.parser.intel;
                     if differs {
@@ -534,6 +628,28 @@ mod tests {
             }]
         );
         assert!(intel.events.is_empty());
+    }
+
+    #[test]
+    fn the_shard_server_comes_and_goes_with_its_replicant_channel() {
+        // Trimmed from a 4.x log: the frontend's local channel, then the shard's.
+        const SESSION: &str = r#"<2026-11-27T22:54:50.700Z> [Notice] <Channel Connection Complete> map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=<local>:12300 localAddr=<local>:16 connection={1, 0} uptime_secs=0.019664 [Team_Network][Network][Gateway]
+<2026-11-27T22:56:24.130Z> [Notice] <Channel Disconnected> cause=30010 reason="Nub destroyed" frame=5528 isRemote=0 viewState=eCVS_InGame map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=<local>:12300 localAddr=<local>:16 connection={1, 0} [Team_Network][Network][Gateway]
+<2026-11-27T22:56:24.316Z> [Notice] <Channel Connection Complete> map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=136.70.187.74:64315 localAddr=0.0.0.0:64090 connection={3, 0} uptime_secs=0.178380 [Team_Network][Network][Gateway]"#;
+        let mut parser = Parser::default();
+        parse(&mut parser, SESSION);
+        assert_eq!(parser.intel.server, Some(Ipv4Addr::new(136, 70, 187, 74)));
+        parse(
+            &mut parser,
+            r#"<2026-11-27T23:40:44.804Z> [Notice] <SystemQuit> CSystem::Quit invoked with - cause=30016, reason=User closed the application, exitCode=0 [Team_Unknown][System]"#,
+        );
+        assert_eq!(parser.intel.server, None, "quitting leaves the shard");
+        parse(&mut parser, SESSION);
+        parse(
+            &mut parser,
+            r#"<2026-11-27T23:50:00.000Z> [Notice] <Channel Disconnected> cause=30000 reason="Timeout" frame=1 isRemote=1 viewState=eCVS_InGame map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=136.70.187.74:64315 localAddr=0.0.0.0:64090 connection={3, 0} [Team_Network][Network][Gateway]"#,
+        );
+        assert_eq!(parser.intel.server, None, "losing the shard's channel too");
     }
 
     #[test]
@@ -630,6 +746,21 @@ mod tests {
             Some(install.join("LIVE").join("Game.log"))
         );
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn launcher_log_names_install_folders() {
+        let log = r#"{ "t": "[PsoCacheGen] started (pid 1): D:\\StarCitizen\\LIVE\\Bin64\\StarCitizen.exe" },
+{ "t": "Launching Star Citizen LIVE from (D:\\SteamLibrary\\steamapps\\common\\RSI\\StarCitizen\\LIVE)" },
+{ "t": "D:\\SteamLibrary\\steamapps\\common\\RSI,D:\\SteamLibrary\\steamapps\\common\\RSI\\StarCitizen\\HOTFIX" },
+{ "t": "no drive \\StarCitizen\\PTU" }"#;
+        assert_eq!(
+            install_folders(log),
+            [
+                r"D:\StarCitizen",
+                r"D:\SteamLibrary\steamapps\common\RSI\StarCitizen"
+            ]
+        );
     }
 
     /// `cargo test real_log -- --ignored --nocapture` prints what your own Game.log yields.

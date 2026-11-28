@@ -1,0 +1,21 @@
+[package]
+name = "starwing-egui"
+description = "The original egui StarWing window, kept until the Tauri app replaces it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+open.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+starwing-core.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+serde_json.workspace = true
