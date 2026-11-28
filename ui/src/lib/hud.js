@@ -157,7 +157,17 @@ export function commsSource(view) {
 export const chronoSet = (chrono) => Boolean(chrono && (chrono.running || chrono.base > 0 || chrono.mode === 'countdown'));
 
 /**
- * Chat's chrono commands: "/c 90 [org]" arms a countdown (seconds, or m:ss), "/c go|stop|reset|clear [org]".
+ * A countdown length in ms: "90" = 90 s, "1:30" = m:ss, "1:20:35" = h:mm:ss. NaN unless it is
+ * 1 s to 24 h (the server's MAX_COUNTDOWN_MS).
+ */
+export function durationMs(text) {
+  if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(text.trim())) return NaN;
+  const ms = Math.round(text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000);
+  return ms >= 1000 && ms <= 86_400_000 ? ms : NaN;
+}
+
+/**
+ * Chat's chrono commands: "/c 90 [org]" arms a countdown (seconds, m:ss or h:mm:ss), "/c go|stop|reset|clear [org]".
  * Returns { action, ms, scope } or { error }, or null when the text isn't a /c command.
  */
 export function chronoCommand(text) {
@@ -168,8 +178,7 @@ export function chronoCommand(text) {
   const [word, ...rest] = words;
   const actions = { go: 'start', start: 'start', stop: 'stop', pause: 'stop', reset: 'reset', clear: 'clear' };
   if (word in actions && !rest.length) return { action: actions[word], ms: null, scope };
-  const time = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(word ?? '');
-  const ms = time ? Math.round(((Number(time[1] ?? 0) * 60) + Number(time[2])) * 1000) : NaN;
-  if (!rest.length && ms >= 1000 && ms <= 86_400_000) return { action: 'set', ms, scope };
-  return { error: '/c 90 · /c 1:30 org · /c go · /c stop · /c reset · /c clear' };
+  const ms = durationMs(word ?? '');
+  if (!rest.length && ms) return { action: 'set', ms, scope };
+  return { error: '/c 90 · /c 1:30 org · /c 1:20:35 · /c go · /c stop · /c reset · /c clear' };
 }

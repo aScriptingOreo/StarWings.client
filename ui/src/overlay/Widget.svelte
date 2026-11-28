@@ -2,6 +2,7 @@
   import Tag from '../hud/Tag.svelte';
   import { app, setSettings } from '../lib/store.svelte.js';
   import { WIDGET_SCALE } from './widgets.js';
+  import { strips } from './visor.js';
 
   /**
    * One overlay widget, placed by its saved layout. `x`/`y` run 0–1 and also pick the anchor:
@@ -15,9 +16,22 @@
   let x = $derived(dragged?.x ?? layout.x);
   let y = $derived(dragged?.y ?? layout.y);
   let editing = $derived(mode === 'layout' && !flow);
-  // Bend toward the nearest screen edge, like the game's visor HUD.
-  let tilt = $derived(flow ? 0 : (app.view.settings.visorCurve ?? 0) * 45);
-  let left = $derived(x < 0.5);
+  // Bent onto the visor cylinder (visor.js). Each strip is its own copy of the content; modes that
+  // take input keep one copy, since inputs and their drafts can't be split across copies.
+  let w = $state(0);
+  let h = $state(0);
+  let screen = $state({ W: innerWidth, H: innerHeight });
+  let parts = $derived(
+    strips({
+      ...screen,
+      w,
+      h,
+      ax: x,
+      ay: y,
+      curve: flow ? 0 : (app.view.settings.visorCurve ?? 0),
+      single: mode === 'interactive' || mode === 'chat',
+    }),
+  );
 
   function save(patch) {
     const widgets = app.view.settings.overlayWidgets;
@@ -70,15 +84,25 @@
       </button>
     </div>
   {/if}
-  <div
-    class="body"
-    style:zoom={layout.scale}
-    style:transform={tilt ? `perspective(700px) rotateY(${left ? tilt : -tilt}deg)` : null}
-    style:transform-origin={left ? 'left center' : 'right center'}
-  >
-    {@render children()}
-  </div>
+  <!-- The first strip stays in the flow and sizes the widget; the others lie over it. -->
+  {#each parts as part, i (i)}
+    <div
+      class="strip"
+      class:copy={i > 0}
+      inert={i > 0}
+      aria-hidden={i > 0}
+      bind:clientWidth={null, (value) => i === 0 && (w = value)}
+      bind:clientHeight={null, (value) => i === 0 && (h = value)}
+      style:width={i > 0 ? `${w}px` : null}
+      style:transform={part.matrix}
+      style:clip-path={parts.length > 1 ? `inset(-4px ${Math.max(0, w - part.x1 - 0.5)}px -4px ${Math.max(0, part.x0 - 0.5)}px)` : null}
+    >
+      <div style:zoom={layout.scale}>{@render children()}</div>
+    </div>
+  {/each}
 </div>
+
+<svelte:window onresize={() => (screen = { W: innerWidth, H: innerHeight })} />
 
 <style>
   .widget {
@@ -93,6 +117,15 @@
     outline: 1px dashed var(--amber);
     outline-offset: 2px;
     background: rgba(255, 153, 0, 0.05);
+  }
+  .strip {
+    transform-origin: 0 0;
+    backface-visibility: hidden;
+  }
+  .copy {
+    position: absolute;
+    left: 0;
+    top: 0;
   }
   .off {
     opacity: 0.4;

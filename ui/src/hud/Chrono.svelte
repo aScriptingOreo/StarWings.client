@@ -3,7 +3,7 @@
   import Tag from './Tag.svelte';
   import Digits from './Digits.svelte';
   import { call, nameOf } from '../lib/store.svelte.js';
-  import { chronoMs, clockText, serverNow } from '../lib/hud.js';
+  import { chronoMs, clockText, durationMs, serverNow } from '../lib/hud.js';
 
   /**
    * A shared chronometer: the wing's, or the org-wide one (`wingId` "org"). A stopwatch or a
@@ -48,9 +48,8 @@
     call('comms', { command: { type: 'chrono', action, ms: null, scope: org ? 'org' : null, ...extra } });
   let custom = $state('');
   function countdownFrom(text) {
-    const [m, s] = text.includes(':') ? text.split(':') : [text, '0'];
-    const total = (Number(m) * 60 + Number(s)) * 1000;
-    if (total >= 1000 && total <= 86_400_000) send('countdown', { ms: total });
+    const ms = durationMs(text);
+    if (ms) send('countdown', { ms });
   }
 </script>
 
@@ -76,7 +75,7 @@
           <button title="Forget it" onclick={() => send('clear')}>Clear</button>
           <span class="label">COUNTDOWN</span>
           {#each PRESETS as [label, value]}<button onclick={() => send('countdown', { ms: value })}>{label}</button>{/each}
-          <input bind:value={custom} placeholder="m:ss" size="5"
+          <input bind:value={custom} placeholder="h:mm:ss" title="90 = 90 s · 1:30 · 1:20:35" size="5"
             onkeydown={(event) => event.key === 'Enter' && countdownFrom(custom)} />
         </div>
       {:else}
@@ -137,6 +136,6 @@
     padding: 1px 8px;
   }
   .controls input {
-    width: 60px;
+    width: 70px;
   }
 </style>

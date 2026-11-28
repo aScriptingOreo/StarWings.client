@@ -168,7 +168,7 @@ export function mock() {
       hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N' },
       hudBackgroundTransparency: 0.2,
       telemetrySetupSeen: true,
-      visorCurve: 0.12,
+      visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
       overlayDetailed: false,
       gameLog: '',
       uiZoom: 1,

@@ -73,7 +73,10 @@ jobs:
           # can replace itself (the `windows-x86_64-portable` entry in latest.json).
           Copy-Item target/release/starwing.exe dist/StarWing.exe
           npx tauri signer sign dist/StarWing.exe
-          Copy-Item target/release/bundle/nsis/*-setup.exe* dist/
+          # Fixed names, so the website can link releases/latest/download/<name>.
+          $setup = (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+          Copy-Item $setup dist/StarWing-setup.exe
+          Copy-Item "$setup.sig" dist/StarWing-setup.exe.sig
           Get-ChildItem dist | ForEach-Object { "$($_.Name): $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY }
           Get-FileHash dist/*
       - name: Package Linux
@@ -90,6 +93,8 @@ jobs:
           name: starwing-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+          # Storage is billed: `cleanup` deletes older ones, this catches runs that never get there.
+          retention-days: 7
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -97,7 +102,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -125,10 +129,31 @@ jobs:
               }
             }' > latest.json
           gh release create "$TAG" --generate-notes "$setup" StarWing.exe StarWing-x86_64.AppImage latest.json
-      - name: Keep only the two newest releases and artifacts
+      - name: Keep only the two newest releases
         run: |
           gh release list --exclude-drafts --limit 100 --json tagName --jq '.[2:][].tagName' |
             xargs -r -n1 gh release delete --cleanup-tag -y
-          gh api "repos/$GH_REPO/actions/artifacts?per_page=100" --jq \
-            '[.artifacts[] | select(.expired | not)] | group_by(.name)[] | sort_by(.created_at) | reverse | .[2:][].id' |
+
+  # Last step, only when everything above succeeded: delete earlier builds' artifacts, so storage
+  # never piles up. A tag run deletes all of them, its own too (the release holds those files).
+  # A branch run keeps its own for testing (`retention-days` expires them) and leaves tag runs'
+  # alone: one may be running alongside (main and the tag pushed together), its release job
+  # still to download them.
+  cleanup:
+    needs: [desktop, release]
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && needs.release.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FILTER: >-
+        ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || format(
+          '.workflow_run.id != {0} and (.workflow_run.head_branch | test("^v[0-9]") | not)', github.run_id) }}
+    steps:
+      - name: Delete artifacts from previous builds
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select($FILTER) | .id" |
             xargs -r -I{} gh api -X DELETE "repos/$GH_REPO/actions/artifacts/{}"

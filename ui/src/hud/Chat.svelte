@@ -42,7 +42,7 @@
   // unfinished command) takes the highlighted one, arrows move the highlight.
   let mayOrg = $derived(!wing?.local && seesOrg(app.view?.activeOrg?.role));
   let commands = $derived([
-    ['/c 90', 'arm a countdown (seconds or m:ss)'],
+    ['/c 90', 'arm a countdown (seconds, m:ss or h:mm:ss)'],
     ['/c go', 'start'],
     ['/c stop', 'pause'],
     ['/c reset', 'back to the start'],

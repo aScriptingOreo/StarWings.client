@@ -13,7 +13,16 @@ const DURATION = 550;
 export const still = () => ({ duration: 0 });
 
 // Cards folded away (closed <details>) have no box to fly from or to: they don't pair up.
-const hidden = (node) => node.getClientRects().length === 0;
+// Neither do cards on a page being swapped out (`hush`): global outros would otherwise keep
+// the old tab on screen while it fades, and cards on the new tab would fly in from it.
+let hushed = false;
+const hidden = (node) => hushed || node.getClientRects().length === 0;
+
+/** Call right before switching tabs: no card moves until that switch has rendered. */
+export function hush() {
+  hushed = true;
+  setTimeout(() => (hushed = false));
+}
 
 const leaving = new Map();
 const arriving = new Map();

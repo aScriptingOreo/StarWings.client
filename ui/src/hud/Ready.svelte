@@ -5,7 +5,7 @@
   import { serverNow } from '../lib/hud.js';
 
   /**
-   * A wing ready check, drawn as a MAGI vote: one hex per pilot, 承認 READY / 否定 NOT READY,
+   * A wing ready check, drawn as a MAGI vote: one hex per pilot in the game, 承認 READY / 否定 NOT READY,
    * pending ones blink. The verdict stays up for LINGER_MS after the check closes.
    * `controls`: answer buttons, and a call button for commanders and up (`canCall`).
    */
@@ -23,18 +23,28 @@
   });
   let open = $derived(Boolean(check) && now < check.deadline);
   let shown = $derived(Boolean(check) && now < check.deadline + LINGER_MS);
+  // Only pilots in the game vote and count for the verdict. One who voted and then left the
+  // game stays; the caller's automatic yes doesn't count when they aren't in the game.
   let pilots = $derived(
-    (wing?.members ?? []).filter((member) => !wing.orgView || member.wingId === wingId),
+    (wing?.members ?? []).filter(
+      (member) =>
+        (!wing.orgView || member.wingId === wingId) &&
+        ((member.connected && member.hud) ||
+          (check?.answers?.[member.memberId] !== undefined && check.by !== member.memberId)),
+    ),
   );
+  let voter = $derived(pilots.some((pilot) => pilot.memberId === ownId));
   let answers = $derived(pilots.map((pilot) => check?.answers?.[pilot.memberId]));
   let verdict = $derived(
-    answers.some((answer) => answer === false)
-      ? ['否決 NOT READY', 'var(--red)']
-      : answers.every((answer) => answer === true)
-        ? ['全員承認 ALL READY', 'var(--green)']
-        : open
-          ? [`${Math.ceil((check.deadline - now) / 1000)} S`, 'var(--amber)']
-          : ['時間切れ TIMEOUT', 'var(--amber)'],
+    !pilots.length
+      ? ['無人 NO PILOTS IN GAME', 'var(--grey)']
+      : answers.some((answer) => answer === false)
+        ? ['否決 NOT READY', 'var(--red)']
+        : answers.every((answer) => answer === true)
+          ? ['全員承認 ALL READY', 'var(--green)']
+          : open
+            ? [`${Math.ceil((check.deadline - now) / 1000)} S`, 'var(--amber)']
+            : ['時間切れ TIMEOUT', 'var(--amber)'],
   );
   let mine = $derived(check?.answers?.[ownId]);
 
@@ -58,7 +68,7 @@
           </div>
         {/each}
       </div>
-      {#if controls && open && wing?.comms}
+      {#if controls && open && wing?.comms && voter}
         <div class="controls">
           <button class:picked={mine === true} onclick={() => answer(true)}>Ready</button>
           <button class:picked={mine === false} onclick={() => answer(false)}>Not ready</button>

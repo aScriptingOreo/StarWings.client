@@ -12,6 +12,7 @@
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
   import { app, call, recall, keep } from './lib/store.svelte.js';
+  import { hush } from './lib/move.js';
 
   const TABS = [
     ['me', 'ME'],
@@ -38,7 +39,7 @@
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : []} bind:tab />
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : []} bind:tab={() => tab, (next) => (hush(), (tab = next))} />
     <div class="content">
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}

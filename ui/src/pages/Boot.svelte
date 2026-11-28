@@ -5,6 +5,7 @@
 
   const SHOW_MS = 1750;
   const OUT_MS = 350;
+  const HOLD_MS = 100; // on screen after NOMINAL lands
   const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#/<>=+';
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -13,6 +14,9 @@
   // Playback speed relative to SHOW_MS; boot(ms) changes it for a replay.
   let rate = 1;
   let timer;
+  // Shared timeline start: attachments re-run whenever the 4 Hz view push rebuilds
+  // `checks`, so their delays count from here, not from when they last ran.
+  let t0 = 0;
 
   // Ship power-on flavour; the last two lines are real (signed in, org picked).
   let view = $derived(app.view);
@@ -27,10 +31,9 @@
   /** Decrypt effect: random glyphs that settle left to right, starting after `delay` ms. */
   function scramble(text, delay = 0, ms = 300) {
     return (node) => {
-      let start;
+      node.dataset.text = text; // reserves the final width, so nothing jitters
       let frame = requestAnimationFrame(function tick(now) {
-        start ??= now + delay / rate;
-        const k = ((now - start) * rate) / ms;
+        const k = ((now - t0) * rate - delay) / ms;
         const settled = Math.max(0, Math.floor(k * text.length));
         node.textContent =
           k >= 1
@@ -43,15 +46,29 @@
     };
   }
 
-  function start(ms) {
+  // Black until the font is in (no fallback-font frames), then the card plays. It closes
+  // when its last animation ends, not on a wall-clock timer: WebView2 can paint the
+  // first frame late, and a timer would then cut the card off half drawn.
+  async function start(ms) {
     rate = SHOW_MS / ms;
-    phase = 'run';
+    phase = 'wait';
     clearTimeout(timer);
-    timer = setTimeout(close, ms);
+    await document.fonts.load('600 1em "Barlow Condensed"').catch(() => {});
+    if (phase !== 'wait') return; // skipped meanwhile
+    t0 = performance.now();
+    phase = 'run';
+    timer = setTimeout(close, ms * 3); // in case animationend never comes
+  }
+
+  function ended(event) {
+    if (event.target.classList.contains('nominal')) {
+      clearTimeout(timer);
+      timer = setTimeout(close, HOLD_MS / rate);
+    }
   }
 
   function close() {
-    if (phase !== 'run') return;
+    if (phase !== 'run' && phase !== 'wait') return;
     phase = 'out';
     keep('booted', true);
     clearTimeout(timer);
@@ -74,38 +91,42 @@
 
 {#if phase !== 'gone'}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="boot" class:out={phase === 'out'} onclick={close} role="presentation" {@attach scale}>
-    <div class="sweep"></div>
-    <div class="card">
-      <div class="title">
-        <span class="name" {@attach scramble('STARWING', 120, 450)}></span>
-        <span class="kanji">起動</span>
-      </div>
-      <div class="rule"></div>
-      <div class="sub" {@attach scramble('WING TELEMETRY LINK', 350, 400)}></div>
-
-      <div class="checks">
-        <div class="head">PRE-FLIGHT · POWER ON <span>MFD · COMMS · QT</span></div>
-        {#each checks as [label, result, ok], i (label)}
-          <div class="check" style:--d="{520 + i * 110}ms">
-            <i class:ok></i>
-            <span {@attach scramble(label, 520 + i * 110, 200)}></span>
-            <b></b>
-            <em class:ok {@attach scramble(result, 600 + i * 110, 250)}></em>
+  <div class="boot" class:out={phase === 'out'} onclick={close} onanimationend={ended} role="presentation">
+    {#if phase !== 'wait'}
+      <div class="stage" {@attach scale}>
+        <div class="sweep"></div>
+        <div class="card">
+          <div class="title">
+            <span class="name" {@attach scramble('STARWING', 120, 450)}></span>
+            <span class="kanji">起動</span>
           </div>
-        {/each}
-      </div>
+          <div class="rule"></div>
+          <div class="sub" {@attach scramble('WING TELEMETRY LINK', 350, 400)}></div>
 
-      <div class="load">
-        <div class="labels">
-          <span>LOADING</span>
-          <span class="nominal">NOMINAL</span>
-          <span class="pct"></span>
+          <div class="checks">
+            <div class="head">PRE-FLIGHT · POWER ON <span>MFD · COMMS · QT</span></div>
+            {#each checks as [label, result, ok], i (label)}
+              <div class="check" style:--d="{520 + i * 110}ms">
+                <i class:ok></i>
+                <span {@attach scramble(label, 520 + i * 110, 200)}></span>
+                <b></b>
+                <em class:ok {@attach scramble(result, 600 + i * 110, 250)}></em>
+              </div>
+            {/each}
+          </div>
+
+          <div class="load">
+            <div class="labels">
+              <span>LOADING</span>
+              <span class="nominal">NOMINAL</span>
+              <span class="pct"></span>
+            </div>
+            <div class="bar"><div class="fill"></div></div>
+          </div>
         </div>
-        <div class="bar"><div class="fill"></div></div>
+        <div class="caution"></div>
       </div>
-    </div>
-    <div class="caution"></div>
+    {/if}
   </div>
 {/if}
 
@@ -134,6 +155,17 @@
     inset: 0;
     pointer-events: none;
     background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.35) 0 1px, transparent 1px 3px);
+  }
+  .stage {
+    display: contents;
+  }
+  /* Invisible copy of the final text under each scrambled line: holds its width. */
+  .card :global([data-text])::after {
+    content: attr(data-text);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
   }
   .boot.out {
     animation: crt 350ms ease-in forwards;
