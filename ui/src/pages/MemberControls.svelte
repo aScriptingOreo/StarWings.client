@@ -16,7 +16,7 @@
 
 <div class="controls">
   {#if member.role !== 'member'}<Tag text={ROLE_LABELS[member.role]} color={ROLE_COLORS[member.role]} />{/if}
-  {#if you.role === 'admin'}
+  {#if you.role === 'admin' || (you.role === 'ops' && member.role !== 'admin')}
     <select value={member.wingId ?? ''} onchange={(event) => assign(event.currentTarget.value || null)}>
       <option value="">Unassigned</option>
       {#each details.wings as wing (wing.id)}<option value={wing.id}>{wing.name}</option>{/each}

@@ -281,24 +281,6 @@ impl StarWing {
         }));
     }
 
-    fn join_discord_organization(&mut self, guild_id: String) {
-        let (Some(api), Some(session)) = (&self.api, &self.session) else {
-            return;
-        };
-        if self.account_busy() {
-            return;
-        }
-        self.message = None;
-        let (api, token, notify) = (api.clone(), session.token.clone(), self.notify.clone());
-        self.account_task = Some(self.runtime.spawn(async move {
-            let event = match api.join_discord_organization(&token, &guild_id).await {
-                Ok(profile) => AccountEvent::Profile(profile),
-                Err(error) => profile_error(error),
-            };
-            notify.send(event);
-        }));
-    }
-
     fn account_busy(&self) -> bool {
         self.account_task
             .as_ref()
@@ -545,14 +527,12 @@ impl StarWing {
         let Some(session) = self.session.as_ref() else {
             return;
         };
-        let busy = self.account_busy();
         if session.profile.organizations.is_empty() {
             ui.label("You haven’t joined a StarWing organization yet.");
         } else {
             ui.label(hud::text("CHOOSE AN ORGANIZATION", 12., hud::ORANGE));
         }
         let mut selected = None;
-        let mut join = None;
         for org in &session.profile.organizations {
             let wing = org.wing_name.as_deref().unwrap_or("NO WING").to_uppercase();
             let label = format!(
@@ -565,18 +545,6 @@ impl StarWing {
                 selected = Some(org.org_id.clone());
             }
         }
-        if !session.profile.discord_organizations.is_empty() {
-            ui.add_space(4.);
-            ui.label(hud::text("AVAILABLE THROUGH DISCORD", 12., hud::ORANGE));
-        }
-        for org in &session.profile.discord_organizations {
-            if ui
-                .add_enabled(!busy, wide(&format!("Join {}", org.name), ui))
-                .clicked()
-            {
-                join = Some(org.guild_id.clone());
-            }
-        }
         ui.add_space(4.);
         if let Some(api) = &self.api
             && ui
@@ -585,9 +553,6 @@ impl StarWing {
                 .clicked()
         {
             let _ = open::that_detached(format!("{}dashboard", api.origin()));
-        }
-        if let Some(guild_id) = join {
-            self.join_discord_organization(guild_id);
         }
         if let Some(org_id) = selected {
             self.select_org(Some(org_id));
@@ -1254,7 +1219,6 @@ mod tests {
                     wing_name: Some("Test Wing".into()),
                 })
                 .collect(),
-            discord_organizations: Vec::new(),
         }
     }
 

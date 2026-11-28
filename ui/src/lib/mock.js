@@ -88,7 +88,7 @@ export function mock() {
     missions: hud ? missions : [],
     ...extra,
   });
-  return {
+  const view = {
     server: 'https://starwing.dev',
     origin: 'https://starwing.dev/',
     busy: false,
@@ -97,7 +97,6 @@ export function mock() {
     session: {
       name: 'zeOreo',
       organizations: [{ orgId: 'o1', memberId: 'me', name: 'Raven Corp.', role: 'admin', wingId: 'w1', wingName: 'Helldivers' }],
-      discordOrganizations: [],
     },
     activeOrg: { orgId: 'o1', memberId: 'me', name: 'Raven Corp.', role: 'admin', wingId: 'w1', wingName: 'Helldivers' },
     ownId: 'me',
@@ -163,4 +162,11 @@ export function mock() {
     wayland: false,
     linux: false,
   };
+  // `?member`: a plain member still waiting for a wing (no roster, no live link).
+  if (new URLSearchParams(location.search).has('member')) {
+    const waiting = { ...view.activeOrg, role: 'member', wingId: null, wingName: null };
+    Object.assign(view, { activeOrg: waiting, org: null, wing: null });
+    view.session.organizations = [waiting];
+  }
+  return view;
 }

@@ -86,7 +86,6 @@ fn main() {
             cancel_sign_in,
             sign_out,
             refresh_profile,
-            join_discord,
             select_org,
             refresh_org,
             org_action,
@@ -305,11 +304,6 @@ fn sign_out(app: AppHandle) {
 #[tauri::command]
 fn refresh_profile(app: AppHandle) {
     with_core(&app, Core::refresh_profile);
-}
-
-#[tauri::command]
-fn join_discord(app: AppHandle, guild_id: String) {
-    with_core(&app, |core| core.join_discord_organization(guild_id));
 }
 
 #[tauri::command]

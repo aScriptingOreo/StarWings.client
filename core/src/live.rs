@@ -1,5 +1,5 @@
 use crate::{
-    auth::Api,
+    auth::{Api, Wing},
     game::{self, GameState, HudTelemetry, MAX_SNAPSHOT, Reading, Sections},
     gamelog::{LogEvent, LogIntel, Mission, Presence},
 };
@@ -20,6 +20,8 @@ use tokio_tungstenite::{
 };
 
 const VERSION: u8 = 1;
+/// How long a dropped link keeps showing the last view before the wing goes offline.
+const GRACE: Duration = Duration::from_secs(3);
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(35);
 /// Older servers answer this text ping; current ones also get protocol pings, which
@@ -116,6 +118,9 @@ pub struct WingView {
     pub members: Vec<Member>,
     /// Game.log events from everyone visible, newest last.
     pub feed: VecDeque<FeedEntry>,
+    /// Names and colors of the wings this link sees, pushed when they change.
+    /// Empty from servers that don't send them.
+    pub wings: Vec<Wing>,
 }
 
 impl WingView {
@@ -213,6 +218,10 @@ enum ServerMessage {
     Audience {
         watchers: u32,
     },
+    /// Wings this link sees (only sent to clients that ask with `StarWing-Wings: 1`).
+    Wings {
+        wings: Vec<Wing>,
+    },
 }
 
 /// Everything a client says in one tick, so it costs one billed message.
@@ -269,18 +278,37 @@ pub async fn run(
     output: watch::Sender<WingView>,
 ) {
     let mut backoff = Duration::from_secs(1);
+    // Blanks the wing once a dropped link has stayed down for GRACE.
+    let mut blank: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         let started = Instant::now();
         let state = match connect(&api, &org_id, &token).await {
-            Ok(link) => drive(link, &game, &intel, &output).await,
+            Ok(link) => {
+                if let Some(timer) = blank.take() {
+                    timer.abort();
+                }
+                drive(link, &game, &intel, &output).await
+            }
             Err(state) => state,
         };
-        output.send_replace(WingView {
+        let gone = WingView {
             connection: state,
             ..Default::default()
-        });
+        };
         if state != Connection::Offline {
+            if let Some(timer) = blank.take() {
+                timer.abort();
+            }
+            output.send_replace(gone);
             return;
+        }
+        // A blip shouldn't empty everyone's HUD: keep the last view while reconnecting.
+        if blank.is_none() {
+            let output = output.clone();
+            blank = Some(tokio::spawn(async move {
+                sleep(GRACE).await;
+                output.send_replace(gone);
+            }));
         }
         if started.elapsed() > KEEPALIVE {
             backoff = Duration::from_secs(1);
@@ -320,6 +348,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Intel", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Wings", "1".parse().expect("static header"));
     // The server only grants the org view to admins and ops.
     request
         .headers_mut()
@@ -681,6 +712,7 @@ fn receive(
         }
         ServerMessage::Event(entry) => view.record(entry),
         ServerMessage::Events { events } => events.into_iter().for_each(|entry| view.record(entry)),
+        ServerMessage::Wings { wings } => view.wings = wings,
         ServerMessage::Audience { watchers } => {
             if watchers > 0 && report.watchers != Some(watchers) {
                 report.retry = true;
@@ -805,6 +837,24 @@ mod tests {
                 .get("pingMs")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn pushed_wings_replace_the_known_ones() {
+        let text = |value: Value| Some(Ok(Message::Text(value.to_string().into())));
+        let mut view = WingView::default();
+        let mut report = Report::default();
+        let changed = receive(
+            text(json!({ "v": 1, "type": "wings", "wings": [
+                { "id": "w1", "name": "Azure", "color": "#2878FF" }
+            ] })),
+            &mut view,
+            &mut report,
+        );
+        assert_eq!(changed, Ok(true));
+        assert_eq!(view.wings.len(), 1);
+        assert_eq!(view.wings[0].name, "Azure");
+        assert_eq!(view.wings[0].color.as_deref(), Some("#2878FF"));
     }
 
     #[test]

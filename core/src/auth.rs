@@ -14,16 +14,8 @@ pub struct Api {
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub display_name: String,
+    /// Includes orgs of linked Discord servers you're in: the server joins you on sign-in.
     pub organizations: Vec<Organization>,
-    #[serde(default)]
-    pub discord_organizations: Vec<DiscordOrganization>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscordOrganization {
-    pub guild_id: String,
-    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -386,29 +378,6 @@ impl Api {
 
     pub async fn profile(&self, token: &str) -> Result<Profile, ApiError> {
         self.json(Method::GET, "/api/desktop/me", Some(token)).await
-    }
-
-    pub async fn join_discord_organization(
-        &self,
-        token: &str,
-        guild_id: &str,
-    ) -> Result<Profile, ApiError> {
-        self.request(
-            Method::POST,
-            &format!("/api/desktop/discord-organizations/{guild_id}"),
-            Some(token),
-        )
-        .await
-        .map_err(|error| match error.status {
-            Some(StatusCode::FORBIDDEN) => {
-                ApiError::new("Join the Discord server and complete its membership checks first.")
-            }
-            Some(StatusCode::NOT_FOUND) => {
-                ApiError::new("That Discord server is no longer linked to a StarWing organization.")
-            }
-            _ => error,
-        })?;
-        self.profile(token).await
     }
 
     pub async fn sign_out(&self, token: &str) -> Result<(), ApiError> {

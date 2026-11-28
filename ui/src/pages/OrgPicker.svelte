@@ -11,21 +11,13 @@
   {#if session.organizations.length}
     <div class="label">CHOOSE AN ORGANIZATION</div>
   {:else}
-    <p>You haven’t joined a StarWing organization yet.</p>
+    <p>You aren’t in a StarWing organization yet. Members of a linked Discord server join automatically when they sign in. Otherwise, open an invite link from your org admin.</p>
   {/if}
   {#each session.organizations as org (org.orgId)}
     <button class="wide" onclick={() => call('select_org', { orgId: org.orgId })}>
       {org.name.toUpperCase()} &nbsp;·&nbsp; {ROLE_LABELS[org.role]} · {(org.wingName ?? 'NO WING').toUpperCase()}
     </button>
   {/each}
-  {#if session.discordOrganizations.length}
-    <div class="label gap">AVAILABLE THROUGH DISCORD</div>
-    {#each session.discordOrganizations as org (org.guildId)}
-      <button class="wide" disabled={view.busy} onclick={() => call('join_discord', { guildId: org.guildId })}>
-        Join {org.name}
-      </button>
-    {/each}
-  {/if}
   {#if view.origin}
     <button class="gap" title="Pick a Discord server you manage and add the StarWing bot."
       onclick={() => openUrl(`${view.origin}dashboard`)}>Create an organization on the web</button>

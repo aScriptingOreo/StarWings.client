@@ -3,7 +3,7 @@
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use starwing_core::{
-    auth::{Api, ApiError, DiscordOrganization, OrgAction, OrgDetails, Organization, Profile},
+    auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Wing},
     game::{self, HudTelemetry},
     gamelog::{self, LogEvent, LogIntel, Mission, Presence, place_name},
     live::{self, Connection, WingView},
@@ -147,7 +147,13 @@ pub struct Core {
     live: Option<Live>,
     org: Option<OrgDetails>,
     org_task: Option<JoinHandle<()>>,
+    /// Last profile poll while there's no live link (see `tick`).
+    profile_polled: std::time::Instant,
 }
+
+/// Without a live link (no org chosen, or waiting for a wing) nothing tells the app that
+/// an admin assigned you or that the Discord join went through, so it asks this often.
+const PROFILE_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("settings.json"))
@@ -195,6 +201,7 @@ impl Core {
             live: None,
             org: None,
             org_task: None,
+            profile_polled: std::time::Instant::now(),
         };
         core.restore_session();
         core
@@ -287,24 +294,6 @@ impl Core {
         }));
     }
 
-    pub fn join_discord_organization(&mut self, guild_id: String) {
-        let (Some(api), Some(session)) = (&self.api, &self.session) else {
-            return;
-        };
-        if self.account_busy() {
-            return;
-        }
-        self.message = None;
-        let (api, token, notify) = (api.clone(), session.token.clone(), self.notify.clone());
-        self.account_task = Some(self.runtime.spawn(async move {
-            let event = match api.join_discord_organization(&token, &guild_id).await {
-                Ok(profile) => AccountEvent::Profile(profile),
-                Err(error) => profile_error(error),
-            };
-            let _ = notify.send(event);
-        }));
-    }
-
     fn account_busy(&self) -> bool {
         self.account_task
             .as_ref()
@@ -350,11 +339,19 @@ impl Core {
                     self.pairing = None;
                     self.message = None;
                     self.stop_live();
+                    // One org (the usual case): open it instead of showing the picker.
+                    let only = match profile.organizations.as_slice() {
+                        [org] => Some(org.org_id.clone()),
+                        _ => None,
+                    };
                     self.session = Some(Session {
                         token,
                         profile,
                         active_org_id: None,
                     });
+                    if only.is_some() {
+                        self.select_org(only);
+                    }
                 }
                 AccountEvent::Profile(profile) => self.apply_profile(profile),
                 AccountEvent::Org(details) => self.org = details,
@@ -381,16 +378,56 @@ impl Core {
             }
             _ => {}
         }
+        // Org viewers get every wing and member pushed: a wing created or deleted, or a member
+        // joining or moving, somewhere else means the management roster needs a reload.
+        if let (Some(live), Some(details)) = (&self.live, &self.org) {
+            let view = live.view.borrow();
+            let wings_changed = !view.wings.is_empty()
+                && (view.wings.len() != details.wings.len()
+                    || view
+                        .wings
+                        .iter()
+                        .any(|w| !details.wings.iter().any(|d| d.id == w.id)));
+            let members_changed = view.members.iter().any(|m| {
+                !details
+                    .members
+                    .iter()
+                    .any(|d| d.member_id == m.member_id && d.wing_id == m.wing_id)
+            });
+            let stale = view.org_view && (wings_changed || members_changed);
+            drop(view);
+            if stale && !self.org_loading() {
+                self.load_org(None);
+            }
+        }
+        if self.session.is_some()
+            && self.live.is_none()
+            && !self.account_busy()
+            && self.profile_polled.elapsed() >= PROFILE_POLL
+        {
+            self.profile_polled = std::time::Instant::now();
+            self.refresh_profile();
+        }
     }
 
     fn apply_profile(&mut self, profile: Profile) {
         let access = |core: &Self| core.active_org().map(|org| (org.wing_id.clone(), org.role));
         let previous = access(self);
+        let mut first_org = None;
         if let Some(session) = &mut self.session {
+            // Your first org just showed up (Discord join went through, or an invite): open it.
+            if session.active_org_id.is_none()
+                && session.profile.organizations.is_empty()
+                && let [org] = profile.organizations.as_slice()
+            {
+                first_org = Some(org.org_id.clone());
+            }
             session.replace_profile(profile);
         }
         self.message = None;
-        if previous != access(self) || self.live.is_none() {
+        if first_org.is_some() {
+            self.select_org(first_org);
+        } else if previous != access(self) || self.live.is_none() {
             self.start_live();
             self.load_org(None);
         }
@@ -502,6 +539,23 @@ impl Core {
             let view = view.with_own(own_id.as_deref(), game_hud(&self.game), &intel);
             WingState::from(&view)
         });
+        // Pushed wing names and colors win over what the last profile/roster fetch said.
+        let pushed = wing
+            .as_ref()
+            .map(|wing| wing.wings.as_slice())
+            .unwrap_or_default();
+        let mut active_org = self.active_org().cloned();
+        if let Some(org) = &mut active_org
+            && let Some(own) = pushed.iter().find(|w| Some(&w.id) == org.wing_id.as_ref())
+        {
+            org.wing_name = Some(own.name.clone());
+        }
+        let mut org = self.org.clone();
+        for row in org.iter_mut().flat_map(|details| details.wings.iter_mut()) {
+            if let Some(update) = pushed.iter().find(|w| w.id == row.id) {
+                *row = update.clone();
+            }
+        }
         View {
             server: self.settings.server.clone(),
             origin: self.origin(),
@@ -514,11 +568,10 @@ impl Core {
             session: self.session.as_ref().map(|session| SessionView {
                 name: session.profile.display_name.clone(),
                 organizations: session.profile.organizations.clone(),
-                discord_organizations: session.profile.discord_organizations.clone(),
             }),
-            active_org: self.active_org().cloned(),
+            active_org,
             own_id,
-            org: self.org.clone(),
+            org,
             org_loading: self.org_loading(),
             wing,
             local: LocalView {
@@ -599,7 +652,6 @@ struct PairingView {
 struct SessionView {
     name: String,
     organizations: Vec<Organization>,
-    discord_organizations: Vec<DiscordOrganization>,
 }
 
 #[derive(Serialize)]
@@ -643,6 +695,7 @@ struct WingState {
     org_view: bool,
     members: Vec<MemberView>,
     feed: Vec<FeedView>,
+    wings: Vec<Wing>,
 }
 
 #[derive(Serialize)]
@@ -669,6 +722,7 @@ impl From<&WingView> for WingState {
         Self {
             connection: view.connection,
             org_view: view.org_view,
+            wings: view.wings.clone(),
             members: view
                 .members
                 .iter()

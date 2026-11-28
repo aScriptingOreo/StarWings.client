@@ -15,7 +15,10 @@
   let settings = $derived(view?.settings);
   let org = $derived(view?.activeOrg);
   let wing = $derived(view?.wing);
-  let wingColor = $derived(view?.org?.wings.find((w) => w.id === org?.wingId)?.color ?? 'var(--orange)');
+  // Pushed over the wing link (members can't load the org), else from the org roster.
+  let wingColor = $derived(
+    [...(wing?.wings ?? []), ...(view?.org?.wings ?? [])].find((w) => w.id === org?.wingId)?.color ?? 'var(--orange)',
+  );
   let background = $derived(`rgba(6, 6, 6, ${1 - (settings?.hudBackgroundTransparency ?? 0)})`);
 
   // The overlay is for flying: you, plus wingmates in game sending telemetry, in your own wing.

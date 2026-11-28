@@ -60,7 +60,11 @@
 {#if !details}
   <!-- Plain members can't load the org roster; show their wing from the live link. -->
   <Section title="YOUR WING">
-    {#if ownWing.length}
+    {#if !view.activeOrg.wingId}
+      <!-- Members see nothing of the org until an admin or commander gives them a wing. -->
+      <Status label="WING" value="AWAITING ASSIGNMENT" color="var(--amber)" />
+      <p>An admin or wing commander will assign you. Your wing shows up here on its own.</p>
+    {:else if ownWing.length}
       <WingBody people={ownWing} />
       <Contracts people={ownWing} />
     {:else}
@@ -68,7 +72,7 @@
     {/if}
   </Section>
 {:else}
-  {#if details.you.role === 'admin'}
+  {#if seesOrg(details.you.role)}
     <Section title="NEW WING">
       <div class="row">
         <input bind:value={newWing} placeholder="Wing name" />
@@ -100,5 +104,9 @@
   }
   input {
     width: 220px;
+  }
+  p {
+    margin: 4px 0;
+    color: var(--grey);
   }
 </style>
