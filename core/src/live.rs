@@ -5,10 +5,14 @@ use crate::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::{
     net::TcpStream,
-    sync::watch,
+    sync::{mpsc, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 use tokio_tungstenite::{
@@ -35,6 +39,10 @@ const SEND_EVERY: Duration = Duration::from_secs(1);
 const MAX_EVENTS_PER_READING: usize = 5;
 /// Wing events kept for display, newest last.
 const MAX_FEED: usize = 50;
+/// Chat lines kept in memory (never stored anywhere), newest last.
+const MAX_CHAT: usize = 50;
+/// Matches the server's limit; longer lines are cut, not rejected.
+const MAX_CHAT_CHARS: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +118,162 @@ pub struct FeedEntry {
     pub received: Instant,
 }
 
+/// A wing's shared chronometer, in server milliseconds: shown time is
+/// `base + (running ? server_now - anchor : 0)`; a countdown shows `target` minus that.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chrono {
+    pub mode: String,
+    pub running: bool,
+    pub anchor: f64,
+    pub base: f64,
+    pub target: Option<f64>,
+    /// Member who last started, stopped or reset it.
+    pub by: Option<String>,
+}
+
+impl Chrono {
+    pub fn idle() -> Self {
+        Self {
+            mode: "stopwatch".into(),
+            running: false,
+            anchor: 0.,
+            base: 0.,
+            target: None,
+            by: None,
+        }
+    }
+
+    /// The server's `chronoAction` (server/src/protocol.ts), for the local chrono used while
+    /// no comms link is up. `set` arms a countdown, `countdown` arms and starts one, `reset`
+    /// rewinds, `clear` forgets. Unknown actions change nothing.
+    pub fn apply(&self, action: &str, ms: Option<u64>, now: f64, by: &str) -> Self {
+        let elapsed = self.base + if self.running { now - self.anchor } else { 0. };
+        let by = Some(by.to_string());
+        match (action, ms) {
+            ("start", _) if !self.running => {
+                // A finished countdown starts over.
+                let done = self.target.is_some_and(|target| elapsed >= target);
+                Self {
+                    running: true,
+                    anchor: now,
+                    base: if done { 0. } else { elapsed },
+                    by,
+                    ..self.clone()
+                }
+            }
+            ("stop", _) if self.running => Self {
+                running: false,
+                anchor: 0.,
+                base: elapsed,
+                by,
+                ..self.clone()
+            },
+            ("reset", _) => Self {
+                running: false,
+                anchor: 0.,
+                base: 0.,
+                by,
+                ..self.clone()
+            },
+            ("clear", _) => Self { by, ..Self::idle() },
+            ("set" | "countdown", Some(ms)) => Self {
+                mode: "countdown".into(),
+                running: action == "countdown",
+                anchor: if action == "countdown" { now } else { 0. },
+                base: 0.,
+                target: Some(ms as f64),
+                by,
+            },
+            _ => self.clone(),
+        }
+    }
+}
+
+/// One relayed chat line. Lives only in the clients' memory.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLine {
+    /// "wing" or "org".
+    pub channel: String,
+    pub member_id: String,
+    /// The sender's name, for org-channel lines from wings this link doesn't see.
+    pub name: Option<String>,
+    pub wing_id: Option<String>,
+    pub text: String,
+    /// Server milliseconds.
+    pub at: f64,
+}
+
+/// An open ready check: who called it, until when (server ms), and the answers so far.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyCheck {
+    pub id: String,
+    pub by: String,
+    pub deadline: f64,
+    pub answers: BTreeMap<String, bool>,
+}
+
+/// What the app asks the wing link to say right away. Dropped unless the server speaks comms.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Command {
+    /// "start", "stop", "reset", "clear", or "set" / "countdown" with `ms`.
+    /// `scope` "org" is the org-wide chrono (ops and up); anything else is your wing's.
+    Chrono {
+        action: String,
+        ms: Option<u64>,
+        #[serde(default)]
+        scope: Option<String>,
+    },
+    Chat {
+        channel: String,
+        text: String,
+    },
+    ReadyCall,
+    ReadyAnswer {
+        ready: bool,
+    },
+}
+
+impl Command {
+    fn message(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Command::Chrono { action, ms, scope } => {
+                let mut message = json!({ "v": VERSION, "type": "chrono", "action": action });
+                if let (Some(ms), "countdown" | "set") = (ms, action.as_str()) {
+                    message["ms"] = json!(ms);
+                }
+                if scope.as_deref() == Some("org") {
+                    message["scope"] = json!("org");
+                }
+                message
+            }
+            Command::Chat { channel, text } => {
+                let text: String = text.trim().chars().take(MAX_CHAT_CHARS).collect();
+                json!({ "v": VERSION, "type": "chat", "channel": channel, "text": text })
+            }
+            Command::ReadyCall => json!({ "v": VERSION, "type": "ready", "action": "call" }),
+            Command::ReadyAnswer { ready } => {
+                json!({ "v": VERSION, "type": "ready", "action": "answer", "ready": ready })
+            }
+        }
+    }
+}
+
+/// Wall-clock milliseconds, for the clock exchange and the local chrono.
+pub fn wall_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0., |elapsed| elapsed.as_secs_f64() * 1000.)
+}
+
 #[derive(Clone, Default)]
 pub struct WingView {
     pub connection: Connection,
@@ -121,6 +285,15 @@ pub struct WingView {
     /// Names and colors of the wings this link sees, pushed when they change.
     /// Empty from servers that don't send them.
     pub wings: Vec<Wing>,
+    /// The server takes chrono, chat and ready messages (`StarWing-Comms: 1`).
+    pub comms: bool,
+    /// Server time minus local wall time, in ms, from the clock exchange on connect.
+    pub clock_offset_ms: f64,
+    /// Chronometer per wing id this link sees.
+    pub chronos: BTreeMap<String, Chrono>,
+    pub chat: VecDeque<ChatLine>,
+    /// Latest ready check per wing id (expired ones linger until replaced).
+    pub ready: BTreeMap<String, ReadyCheck>,
 }
 
 impl WingView {
@@ -222,6 +395,22 @@ enum ServerMessage {
     Wings {
         wings: Vec<Wing>,
     },
+    /// The rest only go to clients that asked with `StarWing-Comms: 1`.
+    Clock {
+        t: f64,
+        now: f64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Chrono {
+        wing_id: String,
+        chrono: Chrono,
+    },
+    Chat(ChatLine),
+    #[serde(rename_all = "camelCase")]
+    Ready {
+        wing_id: String,
+        check: ReadyCheck,
+    },
 }
 
 /// Everything a client says in one tick, so it costs one billed message.
@@ -276,6 +465,7 @@ pub async fn run(
     game: watch::Receiver<GameState>,
     intel: watch::Receiver<LogIntel>,
     output: watch::Sender<WingView>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
 ) {
     let mut backoff = Duration::from_secs(1);
     // Blanks the wing once a dropped link has stayed down for GRACE.
@@ -287,7 +477,7 @@ pub async fn run(
                 if let Some(timer) = blank.take() {
                     timer.abort();
                 }
-                drive(link, &game, &intel, &output).await
+                drive(link, &game, &intel, &output, &mut commands).await
             }
             Err(state) => state,
         };
@@ -299,7 +489,12 @@ pub async fn run(
             if let Some(timer) = blank.take() {
                 timer.abort();
             }
-            output.send_replace(gone);
+            if state == Connection::AssignmentChanged {
+                // Keep the wing on screen: the app shows it until the new link is up.
+                output.send_modify(|view| view.connection = state);
+            } else {
+                output.send_replace(gone);
+            }
             return;
         }
         // A blip shouldn't empty everyone's HUD: keep the last view while reconnecting.
@@ -325,6 +520,7 @@ struct Link {
     org_view: bool,
     intel: bool,
     ping: bool,
+    comms: bool,
 }
 
 async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connection> {
@@ -351,6 +547,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Wings", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Comms", "1".parse().expect("static header"));
     // The server only grants the org view to admins and ops.
     request
         .headers_mut()
@@ -385,6 +584,7 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 org_view: header("StarWing-View", "org"),
                 intel: header("StarWing-Intel", "1") || header("StarWing-Intel", "2"),
                 ping: header("StarWing-Intel", "2"),
+                comms: header("StarWing-Comms", "1"),
             })
         }
         Ok(Err(tungstenite::Error::Http(response))) => Err(match response.status().as_u16() {
@@ -401,6 +601,7 @@ async fn drive(
     game: &watch::Receiver<GameState>,
     intel: &watch::Receiver<LogIntel>,
     output: &watch::Sender<WingView>,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Connection {
     let Link {
         mut socket,
@@ -409,12 +610,22 @@ async fn drive(
         org_view,
         intel: speaks_intel,
         ping,
+        comms,
     } = link;
     let mut view = WingView {
         connection: Connection::Connected,
         org_view,
+        comms,
         ..Default::default()
     };
+    if comms {
+        let clock = serde_json::json!({ "v": VERSION, "type": "clock", "t": wall_ms() });
+        if let Err(state) = send(&mut socket, Message::text(clock.to_string())).await {
+            return state;
+        }
+    }
+    // Asked for while the link was down: stale by now.
+    while commands.try_recv().is_ok() {}
     let mut tick = interval(SEND_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut keepalive = interval(KEEPALIVE);
@@ -462,6 +673,14 @@ async fn drive(
             }
             _ = keepalive.tick() => {
                 if let Err(state) = send(&mut socket, Message::Ping(Default::default())).await {
+                    return state;
+                }
+            }
+            Some(command) = commands.recv() => {
+                // Older servers close the socket over anything but readings.
+                if comms
+                    && let Err(state) = send(&mut socket, Message::text(command.message().to_string())).await
+                {
                     return state;
                 }
             }
@@ -713,6 +932,22 @@ fn receive(
         ServerMessage::Event(entry) => view.record(entry),
         ServerMessage::Events { events } => events.into_iter().for_each(|entry| view.record(entry)),
         ServerMessage::Wings { wings } => view.wings = wings,
+        ServerMessage::Clock { t, now } => {
+            // NTP-style: the server stamped `now` about halfway through the round trip.
+            view.clock_offset_ms = now - (t + wall_ms()) / 2.;
+        }
+        ServerMessage::Chrono { wing_id, chrono } => {
+            view.chronos.insert(wing_id, chrono);
+        }
+        ServerMessage::Chat(line) => {
+            if view.chat.len() == MAX_CHAT {
+                view.chat.pop_front();
+            }
+            view.chat.push_back(line);
+        }
+        ServerMessage::Ready { wing_id, check } => {
+            view.ready.insert(wing_id, check);
+        }
         ServerMessage::Audience { watchers } => {
             if watchers > 0 && report.watchers != Some(watchers) {
                 report.retry = true;
@@ -955,6 +1190,182 @@ mod tests {
         assert!(report.retry);
     }
 
+    #[test]
+    fn comms_messages_fill_the_view_and_the_clock_offset() {
+        let (mut view, mut report) = (WingView::default(), Report::default());
+        let text = |value: Value| Some(Ok(Message::Text(value.to_string().into())));
+        let local = wall_ms();
+        // Sent 100 ms ago; the server clock runs 5 s ahead.
+        receive(
+            text(json!({ "v": 1, "type": "clock", "t": local - 100., "now": local + 4950. })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert!(
+            (view.clock_offset_ms - 5000.).abs() < 50.,
+            "{}",
+            view.clock_offset_ms
+        );
+        let chrono = json!({ "mode": "countdown", "running": true, "anchor": 1000., "base": 0.,
+            "target": 30000., "by": "pilot" });
+        receive(
+            text(
+                json!({ "v": 1, "type": "chrono", "wingId": "blue", "chrono": chrono, "now": 1. }),
+            ),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert!(view.chronos["blue"].running);
+        assert_eq!(view.chronos["blue"].target, Some(30000.));
+        for line in 0..=MAX_CHAT {
+            let chat = json!({ "v": 1, "type": "chat", "channel": "org", "memberId": "pilot",
+                "name": null, "wingId": null, "text": format!("line {line}"), "at": 1. });
+            receive(text(chat), &mut view, &mut report).unwrap();
+        }
+        assert_eq!(view.chat.len(), MAX_CHAT);
+        assert_eq!(view.chat.front().unwrap().text, "line 1");
+        let check =
+            json!({ "id": "c1", "by": "lead", "deadline": 5., "answers": { "lead": true } });
+        receive(
+            text(json!({ "v": 1, "type": "ready", "wingId": "blue", "check": check })),
+            &mut view,
+            &mut report,
+        )
+        .unwrap();
+        assert!(view.ready["blue"].answers["lead"]);
+    }
+
+    #[test]
+    fn the_local_chrono_follows_the_server_rules() {
+        let armed = Chrono::idle().apply("set", Some(90_000), 0., "me");
+        assert_eq!(
+            (armed.mode.as_str(), armed.running, armed.target),
+            ("countdown", false, Some(90_000.))
+        );
+        let going = armed.apply("start", None, 1_000., "me");
+        let paused = going.apply("stop", None, 4_000., "me");
+        assert_eq!((paused.running, paused.base), (false, 3_000.));
+        assert_eq!(paused.apply("reset", None, 5_000., "me").base, 0.);
+        assert_eq!(
+            paused.apply("reset", None, 5_000., "me").target,
+            Some(90_000.)
+        );
+        assert_eq!(paused.apply("clear", None, 5_000., "me").mode, "stopwatch");
+        let finished = Chrono {
+            base: 90_000.,
+            ..paused
+        };
+        assert_eq!(finished.apply("start", None, 9_000., "me").base, 0.);
+    }
+
+    #[test]
+    fn commands_from_the_app_become_comms_messages() {
+        let parse = |value: Value| serde_json::from_value::<Command>(value).unwrap().message();
+        assert_eq!(
+            parse(json!({ "type": "chrono", "action": "countdown", "ms": 30000 })),
+            json!({ "v": 1, "type": "chrono", "action": "countdown", "ms": 30000 })
+        );
+        assert_eq!(
+            parse(json!({ "type": "chrono", "action": "start", "ms": null })),
+            json!({ "v": 1, "type": "chrono", "action": "start" })
+        );
+        assert_eq!(
+            parse(json!({ "type": "chrono", "action": "set", "ms": 90000, "scope": "org" })),
+            json!({ "v": 1, "type": "chrono", "action": "set", "ms": 90000, "scope": "org" })
+        );
+        assert_eq!(
+            parse(json!({ "type": "chrono", "action": "clear", "ms": null, "scope": "wing" })),
+            json!({ "v": 1, "type": "chrono", "action": "clear" })
+        );
+        let long = format!("  {}  ", "x".repeat(300));
+        assert_eq!(
+            parse(json!({ "type": "chat", "channel": "wing", "text": long }))["text"],
+            "x".repeat(MAX_CHAT_CHARS)
+        );
+        assert_eq!(
+            parse(json!({ "type": "readyCall" })),
+            json!({ "v": 1, "type": "ready", "action": "call" })
+        );
+        assert_eq!(
+            parse(json!({ "type": "readyAnswer", "ready": false })),
+            json!({ "v": 1, "type": "ready", "action": "answer", "ready": false })
+        );
+    }
+
+    #[tokio::test]
+    async fn comms_only_go_to_servers_that_answer_comms() {
+        for answer in [false, true] {
+            timeout(Duration::from_secs(10), exercise_comms(answer))
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn exercise_comms(answer: bool) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (packets, mut sent) = mpsc::channel(8);
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let accept = move |request: &Request, mut response: Response| {
+                assert_eq!(request.headers()["StarWing-Comms"], "1");
+                if answer {
+                    response
+                        .headers_mut()
+                        .insert("StarWing-Comms", "1".parse().unwrap());
+                }
+                Ok(response)
+            };
+            let mut socket = accept_hdr_async(tcp, accept).await.unwrap();
+            let roster = json!({ "v": 1, "type": "roster", "members": [] });
+            socket
+                .send(Message::Text(roster.to_string().into()))
+                .await
+                .unwrap();
+            while let Some(Ok(packet)) = socket.next().await {
+                if let Message::Text(text) = packet {
+                    let json: Value = serde_json::from_str(&text).unwrap();
+                    if json["type"] != "reading" {
+                        packets.send(json).await.unwrap();
+                    }
+                }
+            }
+        });
+        let (output, mut view) = watch::channel(WingView::default());
+        let (commands, received) = mpsc::unbounded_channel();
+        let client = tokio::spawn(run(
+            api,
+            "org".into(),
+            "fixture-token".into(),
+            watch::channel(GameState::default()).1,
+            watch::channel(LogIntel::default()).1,
+            output,
+            received,
+        ));
+        view.wait_for(|view| view.connection == Connection::Connected)
+            .await
+            .unwrap();
+        assert_eq!(view.borrow().comms, answer);
+        commands
+            .send(Command::Chat {
+                channel: "wing".into(),
+                text: "on me".into(),
+            })
+            .unwrap();
+        let mut types = Vec::new();
+        while let Ok(Some(packet)) = timeout(Duration::from_millis(800), sent.recv()).await {
+            types.push(packet["type"].as_str().unwrap().to_string());
+        }
+        // Older servers close the socket over anything but readings: say nothing to them.
+        let expected: &[&str] = if answer { &["clock", "chat"] } else { &[] };
+        assert_eq!(types, expected);
+        client.abort();
+        server.abort();
+    }
+
     #[tokio::test]
     async fn relays_fixture_and_recovers_after_disconnect() {
         timeout(Duration::from_secs(10), exercise_relay(false))
@@ -1056,6 +1467,7 @@ mod tests {
             readings,
             watch::channel(LogIntel::default()).1,
             output,
+            mpsc::unbounded_channel().1,
         ));
         view.wait_for(|view| {
             view.members

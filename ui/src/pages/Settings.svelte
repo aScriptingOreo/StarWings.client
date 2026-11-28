@@ -1,15 +1,33 @@
 <script>
   import Section from '../hud/Section.svelte';
   import Status from '../hud/Status.svelte';
+  import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
-  import Roles from './Roles.svelte';
   import { app, call, openUrl, setSettings } from '../lib/store.svelte.js';
+  import { WIDGETS } from '../overlay/widgets.js';
 
   let view = $derived(app.view);
   let settings = $derived(view.settings);
   let companion = $derived(view.wayland ? 'companion window' : 'overlay');
   let gameLog = $state(app.view.settings.gameLog);
   const percent = (value) => `${Math.round(value * 100)}%`;
+  let monitors = $state([]);
+  call('list_monitors').then((names) => (monitors = names ?? []));
+  const HOTKEYS = [
+    ['interact', 'Use the overlay'],
+    ['chat', 'Chat'],
+    ['chronoToggle', 'Start / stop chrono'],
+    ['readyYes', 'Ready'],
+    ['readyNo', 'Not ready'],
+  ];
+  // One combination, one action: binding it here unbinds it elsewhere.
+  function setHotkey(key, value) {
+    const hotkeys = { ...settings.hotkeys, [key]: value };
+    for (const other of Object.keys(hotkeys)) {
+      if (other !== key && value && hotkeys[other].toLowerCase() === value.toLowerCase()) hotkeys[other] = '';
+    }
+    setSettings({ hotkeys });
+  }
 </script>
 
 {#snippet slider(label, key, min, max, step = 0.01)}
@@ -52,21 +70,44 @@
   </label>
   {#if settings.showOverlay}
     {@render slider('Overlay transparency', 'hudBackgroundTransparency', 0, 1)}
-    {@render slider('Overlay size', 'overlayScale', 0.6, 1.6)}
     <label class="check">
       <input type="checkbox" checked={settings.overlayDetailed} onchange={(event) => setSettings({ overlayDetailed: event.currentTarget.checked })} />
       Detailed overlay (full cards instead of one line per pilot)
     </label>
     {#if !view.wayland}
       {@render slider('Visor curve', 'visorCurve', 0, 0.4)}
+      <label class="slider">
+        <span>Monitor</span>
+        <select value={settings.overlayMonitor ?? ''}
+          onchange={(event) => setSettings({ overlayMonitor: event.currentTarget.value || null })}>
+          <option value="">Primary</option>
+          {#each monitors as name}<option value={name}>{name}</option>{/each}
+        </select>
+      </label>
+      <p class="muted">The overlay covers the whole monitor and lets clicks through. Press the "Use the overlay" hotkey to click its widgets, Esc to hand the game back its focus. Hotkeys work while the game has focus; leave one empty to turn it off.</p>
+      {#each HOTKEYS as [key, label] (key)}
+        <div class="slider">
+          <span>{label}</span>
+          <HotkeyInput value={settings.hotkeys[key]} onchange={(value) => setHotkey(key, value)} />
+        </div>
+      {/each}
       <div class="row">
-        <label class="check">
-          <input type="checkbox" checked={view.adjustOverlay} onchange={(event) => call('adjust_overlay', { on: event.currentTarget.checked })} />
-          Reposition overlay
-        </label>
-        <button title="Move the overlay back to the top-left of the main screen." onclick={() => call('reset_overlay')}>Reset overlay</button>
+        <button onclick={() => call('set_overlay_mode', { mode: 'layout' })}>Edit overlay layout</button>
       </div>
     {/if}
+    <div class="wrap">
+      <span class="label">WIDGETS</span>
+      {#each WIDGETS as { id, label } (id)}
+        {@const layout = settings.overlayWidgets?.[id]}
+        {#if layout}
+          <label class="check">
+            <input type="checkbox" checked={layout.on}
+              onchange={(event) => setSettings({ overlayWidgets: { ...settings.overlayWidgets, [id]: { ...layout, on: event.currentTarget.checked } } })} />
+            {label}
+          </label>
+        {/if}
+      {/each}
+    </div>
   {/if}
 {/snippet}
 
@@ -78,14 +119,11 @@
     <div class="row">
       {#if view.activeOrg}<button onclick={() => call('select_org', { orgId: null })}>Change organization</button>{/if}
       {#if view.origin}
-        <button title="Link Discord servers and create invites." onclick={() => openUrl(`${view.origin}dashboard`)}>Open web dashboard</button>
+        <button title="Link Discord servers, map Discord roles and create invites (admins)." onclick={() => openUrl(`${view.origin}dashboard`)}>Open web dashboard</button>
       {/if}
     </div>
   </Section>
   <Pilot />
-  {#if view.org?.you.role === 'admin'}
-    <Section title="DISCORD ROLES"><Roles /></Section>
-  {/if}
 {/if}
 
 <style>

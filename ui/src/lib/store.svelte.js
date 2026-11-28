@@ -18,6 +18,8 @@ if (inTauri) {
   import('./mock.js').then(({ mock }) => {
     app.view = mock();
   });
+  // Poke the mock from the console, e.g. app.view.wing.members[1].connected = false.
+  window.app = app;
 }
 
 /** Runs a Rust command; in the browser preview it only logs. */

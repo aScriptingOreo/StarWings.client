@@ -64,10 +64,15 @@ jobs:
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           New-Item -ItemType Directory -Path dist
-          # The plain EXE runs as-is on Windows 10/11, which ship the WebView2 runtime. It doesn't auto-update.
+          # The plain EXE runs as-is on Windows 10/11, which ship the WebView2 runtime. Signed so it
+          # can replace itself (the `windows-x86_64-portable` entry in latest.json).
           Copy-Item target/release/starwing.exe dist/StarWing.exe
+          npx tauri signer sign dist/StarWing.exe
           Copy-Item target/release/bundle/nsis/*-setup.exe* dist/
           Get-ChildItem dist | ForEach-Object { "$($_.Name): $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY }
           Get-FileHash dist/*
@@ -109,15 +114,17 @@ jobs:
           base="https://github.com/$GH_REPO/releases/download/$TAG"
           # The app polls releases/latest/download/latest.json (tauri.conf.json `plugins.updater`).
           jq -n --arg version "${TAG#v}" --arg base "$base" --arg setup "$setup" \
-            --rawfile windows "$setup.sig" --rawfile linux StarWing-x86_64.AppImage.sig '{
+            --rawfile windows "$setup.sig" --rawfile portable StarWing.exe.sig \
+            --rawfile linux StarWing-x86_64.AppImage.sig '{
               version: $version,
               pub_date: (now | todate),
               platforms: {
                 "windows-x86_64": { signature: $windows, url: "\($base)/\($setup)" },
+                "windows-x86_64-portable": { signature: $portable, url: "\($base)/StarWing.exe" },
                 "linux-x86_64": { signature: $linux, url: "\($base)/StarWing-x86_64.AppImage" }
               }
             }' > latest.json
-          gh release create "$TAG" --generate-notes "$setup" StarWing-x86_64.AppImage latest.json
+          gh release create "$TAG" --generate-notes "$setup" StarWing.exe StarWing-x86_64.AppImage latest.json
       - name: Keep only the two newest releases and artifacts
         run: |
           gh release list --exclude-drafts --limit 100 --json tagName --jq '.[2:][].tagName' |

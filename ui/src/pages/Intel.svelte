@@ -2,7 +2,9 @@
   import Status from '../hud/Status.svelte';
   import Tag from '../hud/Tag.svelte';
   import Feed from '../hud/Feed.svelte';
+  import Chat from '../hud/Chat.svelte';
   import { app, nameOf, setSettings, recall, keep } from '../lib/store.svelte.js';
+  import { commsSource, hostiles as killers } from '../lib/hud.js';
 
   /** Intel lives in its own right column so new events don't shove the wings around. */
   let view = $derived(app.view);
@@ -11,9 +13,7 @@
   let entries = $derived(
     feed.slice(-15).reverse().map((entry) => ({ name: nameOf(view.wing, entry.memberId), event: entry.event })),
   );
-  let hostiles = $derived([
-    ...new Set(feed.filter(({ event }) => event.kind === 'ship_lost' && event.who).map(({ event }) => event.who)),
-  ]);
+  let hostiles = $derived(killers(feed));
 
   let width = $state(recall('intelWidth', 320));
   $effect(() => keep('intelWidth', width));
@@ -47,13 +47,16 @@
           {#if hostiles.length}
             <div class="hostiles">
               <span class="label">HOSTILES</span>
-              {#each hostiles as who}<Tag text={who.toUpperCase()} color="var(--red)" />{/each}
+              {#each hostiles as { who, count } (who)}
+                <Tag text="{who.toUpperCase()}{count > 1 ? ` ×${count}` : ''}" color="var(--red)" />
+              {/each}
             </div>
           {/if}
         {:else}
           <Status label="EVENTS" value="NONE YET" color="var(--grey)" />
         {/if}
       </div>
+      <div class="chat"><Chat wing={commsSource(view)} input max={50} /></div>
     </div>
   </aside>
 {:else}
@@ -107,6 +110,14 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+  }
+  .chat {
+    margin-top: 6px;
+    max-height: 45%;
+    overflow-y: auto;
+  }
+  .chat :global(.chat) {
+    max-width: none;
   }
   .hostiles {
     display: flex;

@@ -3,8 +3,16 @@
   import Tag from '../hud/Tag.svelte';
   import { call, inTauri } from '../lib/store.svelte.js';
 
-  /** The header is the title bar: drag the line to move, double-click it to maximize. */
+  /** The header is the title bar: drag anything but the buttons to move, double-click to maximize. */
   let { title, linked = null, tabs = [], tab = $bindable() } = $props();
+
+  // Local time, same clock as the intel feed's timestamps.
+  let now = $state(new Date());
+  $effect(() => {
+    const tick = setInterval(() => (now = new Date()), 1000);
+    return () => clearInterval(tick);
+  });
+  let clock = $derived(now.toLocaleTimeString([], { hourCycle: 'h23' }));
 
   let maximized = $state(false);
   const win = inTauri ? getCurrentWindow() : null;
@@ -15,9 +23,10 @@
   }
 </script>
 
-<header>
-  <Tag text="STARWING" color="var(--orange)" size={15} />
-  {#if title}<span class="title">{title.toUpperCase()}</span>{/if}
+<!-- Tauri only drags when the pressed element itself carries the attribute, so the brand lets clicks through to the header. -->
+<header data-tauri-drag-region>
+  <span class="brand"><Tag text="STARWING" color="var(--orange)" size={15} /></span>
+  {#if title}<span class="title brand">{title.toUpperCase()}</span>{/if}
   {#if tabs.length}
     <!-- Slanted edges interlock, so neighbours share a diagonal 2 px apart. -->
     <div class="tabs">
@@ -29,10 +38,14 @@
   <div class="drag" data-tauri-drag-region>
     <span class="line" data-tauri-drag-region></span>
     {#if linked != null}
-      <span class="linked" style:color={linked > 0 ? 'var(--green)' : 'var(--grey)'} data-tauri-drag-region>
-        {linked} LINKED
-      </span>
+      <!-- Keyed: the count flickers when someone links or drops. -->
+      {#key linked}
+        <span class="linked" style:color={linked > 0 ? 'var(--green)' : 'var(--grey)'} data-tauri-drag-region>
+          {linked} LINKED
+        </span>
+      {/key}
     {/if}
+    <span class="clock" data-tauri-drag-region>{clock}</span>
   </div>
   <div class="buttons">
     <button title="Minimize" onclick={() => win?.minimize()}>
@@ -59,6 +72,9 @@
     align-items: center;
     gap: 8px;
     padding: 8px 4px 4px 10px;
+  }
+  .brand {
+    pointer-events: none;
   }
   .title {
     font-size: 15px;
@@ -126,6 +142,25 @@
   .linked {
     font-size: 12px;
     white-space: nowrap;
+    animation: count-flicker 450ms steps(1);
+  }
+  @keyframes count-flicker {
+    0%,
+    40% {
+      opacity: 1;
+      filter: brightness(2);
+    }
+    20%,
+    60% {
+      opacity: 0.2;
+    }
+  }
+  .clock {
+    color: var(--green);
+    font-size: 14px;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 6px rgba(57, 255, 20, 0.45);
   }
   .buttons {
     display: flex;

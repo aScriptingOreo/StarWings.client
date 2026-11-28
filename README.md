@@ -47,9 +47,9 @@ The tests use a local fake telemetry service. GitHub Actions builds the Windows 
 
 ## Releases and updates
 
-Push a version tag to release: `git tag v0.2.0 && git push origin v0.2.0`. The tag is the version (no file to bump). CI builds the signed NSIS installer and AppImage, publishes them as a GitHub release with a `latest.json` update manifest, then deletes all but the two newest releases and workflow artifacts.
+Push a version tag to release: `git tag v0.2.0 && git push origin v0.2.0`. The tag is the version (no file to bump). CI builds the signed NSIS installer, standalone `StarWing.exe` and AppImage, publishes them as a GitHub release with a `latest.json` update manifest, then deletes all but the two newest releases and workflow artifacts.
 
-Tag builds check `releases/latest/download/latest.json` at startup, install a newer version and restart (`STARWING_UPDATES` set at compile time; local and branch builds never update themselves). The portable `StarWing.exe` doesn't update itself.
+Tag builds check `releases/latest/download/latest.json` at startup, install a newer version and restart (`STARWING_UPDATES` set at compile time; local and branch builds never update themselves). The standalone `StarWing.exe` (no NSIS `uninstall.exe` beside it) uses the `windows-x86_64-portable` entry instead: it downloads the signed exe, renames itself to `StarWing.old`, writes the new one in its place and relaunches.
 
 Every bundle is signed: once the updater is configured, Tauri won't bundle without the private key. The key pair lives in `.keys/` (git-ignored, never commit it) and `npm run build` (`build.mjs`) signs with it; CI uses the same key from the `TAURI_SIGNING_PRIVATE_KEY` repo secret (no password). The public half is `plugins.updater.pubkey` in `app/tauri.conf.json`. Lose the private key and installed apps can't update any more, so keep a copy somewhere safe.
 

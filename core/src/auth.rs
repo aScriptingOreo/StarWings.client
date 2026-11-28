@@ -63,10 +63,6 @@ pub struct OrgDetails {
     pub you: You,
     pub wings: Vec<Wing>,
     pub members: Vec<RosterMember>,
-    pub discord_guild: Option<LinkedGuild>,
-    #[serde(default)]
-    pub discord_roles: Vec<DiscordRole>,
-    pub bot_install_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -96,20 +92,6 @@ pub struct RosterMember {
     pub role: Role,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LinkedGuild {
-    pub name: String,
-    pub ops_role_id: Option<String>,
-    pub commander_role_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct DiscordRole {
-    pub id: String,
-    pub name: String,
-}
-
 /// Sent by the front end as `{ "type": "assign", ... }`.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -135,10 +117,6 @@ pub enum OrgAction {
     Assign {
         discord_id: String,
         wing_id: Option<String>,
-    },
-    SetRoles {
-        ops: Option<String>,
-        commander: Option<String>,
     },
 }
 
@@ -323,11 +301,6 @@ impl Api {
                 format!("{base}/members/{discord_id}"),
                 Some(serde_json::json!({ "wingId": wing_id })),
             ),
-            Some(OrgAction::SetRoles { ops, commander }) => (
-                Method::PUT,
-                base + "/roles",
-                Some(serde_json::json!({ "opsRoleId": ops, "commanderRoleId": commander })),
-            ),
         };
         self.send(method, &path, Some(token), body)
             .await?
@@ -439,13 +412,6 @@ mod tests {
         assert!(matches!(
             parse(json!({ "type": "assign", "discordId": "d", "wingId": null })),
             OrgAction::Assign { wing_id: None, .. }
-        ));
-        assert!(matches!(
-            parse(json!({ "type": "setRoles", "ops": "r1", "commander": null })),
-            OrgAction::SetRoles {
-                commander: None,
-                ..
-            }
         ));
         assert!(matches!(
             parse(json!({ "type": "deleteWing", "wingId": "w" })),

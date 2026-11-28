@@ -1,5 +1,5 @@
 use crate::{
-    auth::{Api, ApiError, OrgAction, OrgDetails, Profile, Role},
+    auth::{Api, ApiError, OrgAction, OrgDetails, Profile},
     game, gamelog, hud,
     live::{self, Connection, WingView},
     org, telemetry_setup,
@@ -328,16 +328,6 @@ impl StarWing {
                 }
                 AccountEvent::Profile(profile) => self.apply_profile(profile),
                 AccountEvent::Org(details) => {
-                    let mapping = |details: &OrgDetails| {
-                        details.discord_guild.as_ref().map(|guild| {
-                            (guild.ops_role_id.clone(), guild.commander_role_id.clone())
-                        })
-                    };
-                    if let Some(details) = &details
-                        && self.org.as_ref().map(mapping) != Some(mapping(details))
-                    {
-                        self.drafts.load(details);
-                    }
                     self.org = details;
                 }
                 AccountEvent::Expired => {
@@ -436,6 +426,8 @@ impl StarWing {
             self.game.clone(),
             self.intel.clone(),
             output,
+            // The egui window has no comms UI: a closed channel.
+            tokio::sync::mpsc::unbounded_channel().1,
         ));
         self.live = Some(Live { task, view });
     }
@@ -751,36 +743,6 @@ impl StarWing {
         self.pilot_controls(ui);
         if change {
             self.select_org(None);
-        }
-        let mut action = None;
-        let mut refresh_roles = false;
-        let loading = self.org_loading();
-        if let Some(details) = self
-            .org
-            .as_ref()
-            .filter(|details| details.you.role == Role::Admin)
-        {
-            hud::section(ui, "DISCORD ROLES", hud::ORANGE, |ui| {
-                if details.discord_guild.is_some() {
-                    ui.horizontal(|ui| {
-                        refresh_roles = ui
-                            .add_enabled(!loading, egui::Button::new("Refresh Discord roles"))
-                            .clicked();
-                        if loading {
-                            ui.spinner();
-                        }
-                    });
-                }
-                action = ui
-                    .add_enabled_ui(!loading, |ui| org::roles(ui, details, &mut self.drafts))
-                    .inner;
-            });
-        }
-        if let Some(action) = action {
-            self.load_org(Some(action));
-        } else if refresh_roles {
-            self.message = None;
-            self.load_org(None);
         }
     }
 
@@ -1204,6 +1166,7 @@ fn profile_error(error: ApiError) -> AccountEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::Role;
 
     fn profile(ids: &[&str]) -> Profile {
         Profile {

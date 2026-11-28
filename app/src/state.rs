@@ -6,28 +6,40 @@ use starwing_core::{
     auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Wing},
     game::{self, HudTelemetry},
     gamelog::{self, LogEvent, LogIntel, Mission, Presence, place_name},
-    live::{self, Connection, WingView},
+    live::{self, ChatLine, Chrono, Command, Connection, ReadyCheck, WingView, wall_ms},
     netprobe, setup,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{collections::BTreeMap, path::PathBuf, sync::mpsc};
 use tauri::{AppHandle, Manager};
 use tokio::{runtime::Runtime, sync::watch, task::JoinHandle};
 use url::Url;
 
 pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
-pub const OVERLAY_SCALE: (f64, f64) = (0.6, 1.6);
+pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
+/// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
+/// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
+const WIDGETS: [(&str, bool, f64, f64); 6] = [
+    ("wing", true, 0.02, 0.04),
+    ("feed", true, 0.02, 0.6),
+    ("hostiles", false, 0.98, 0.04),
+    ("chrono", true, 0.5, 0.02),
+    ("chat", true, 0.02, 0.98),
+    ("ready", true, 0.5, 0.3),
+];
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub server: String,
-    /// Physical pixels, where the overlay was last left.
-    pub overlay_position: Option<[i32; 2]>,
+    /// Monitor the overlay covers, by name; `None` (or a monitor that's gone) means the primary.
+    pub overlay_monitor: Option<String>,
+    /// Layout per overlay widget id; `clamp` adds any that are missing.
+    pub overlay_widgets: BTreeMap<String, WidgetLayout>,
+    pub hotkeys: Hotkeys,
     pub hud_background_transparency: f64,
     pub telemetry_setup_seen: bool,
     /// How much the overlay bends toward the screen edge, like the game's visor HUD.
     pub visor_curve: f64,
-    pub overlay_scale: f64,
     /// Full cards in the overlay instead of one line per pilot.
     pub overlay_detailed: bool,
     /// Game.log path; empty means find it.
@@ -41,6 +53,77 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Where the main window was left, in physical pixels.
     pub main_window: Option<WindowPlace>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WidgetLayout {
+    pub on: bool,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+}
+
+/// Global shortcuts, as accelerator strings ("Ctrl+Shift+Space"). Empty turns one off.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Hotkeys {
+    /// Toggles the overlay between click-through and interactive.
+    pub interact: String,
+    /// Interactive, with the cursor in the chat box.
+    pub chat: String,
+    /// Starts or stops the wing chronometer.
+    pub chrono_toggle: String,
+    pub ready_yes: String,
+    pub ready_no: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            interact: "Ctrl+Shift+Space".into(),
+            chat: "Ctrl+Shift+Enter".into(),
+            chrono_toggle: "Ctrl+Shift+T".into(),
+            ready_yes: "Ctrl+Shift+Y".into(),
+            ready_no: "Ctrl+Shift+N".into(),
+        }
+    }
+}
+
+impl Hotkeys {
+    pub fn all(&self) -> [(Hotkey, &str); 5] {
+        [
+            (Hotkey::Interact, &self.interact),
+            (Hotkey::Chat, &self.chat),
+            (Hotkey::ChronoToggle, &self.chrono_toggle),
+            (Hotkey::ReadyYes, &self.ready_yes),
+            (Hotkey::ReadyNo, &self.ready_no),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hotkey {
+    Interact,
+    Chat,
+    ChronoToggle,
+    ReadyYes,
+    ReadyNo,
+}
+
+/// What the overlay does with the mouse and keyboard. Runtime only, never saved.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OverlayMode {
+    /// Click-through: everything goes to the game.
+    #[default]
+    Passive,
+    /// Takes the mouse and keyboard so widgets can be used.
+    Interactive,
+    /// Widgets can be dragged, toggled and resized.
+    Layout,
+    /// Just the chat box, with the keyboard; the mouse still goes to the game.
+    /// Only the chat hotkey closes it.
+    Chat,
 }
 
 /// A window's last spot. Position and size are from before it was maximized.
@@ -57,11 +140,12 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             server: String::new(),
-            overlay_position: None,
+            overlay_monitor: None,
+            overlay_widgets: BTreeMap::new(),
+            hotkeys: Hotkeys::default(),
             hud_background_transparency: 0.,
             telemetry_setup_seen: false,
             visor_curve: 0.12,
-            overlay_scale: 1.,
             overlay_detailed: false,
             game_log: String::new(),
             ui_zoom: 1.,
@@ -81,7 +165,21 @@ impl Settings {
 
     fn clamp(&mut self) {
         self.ui_zoom = self.ui_zoom.clamp(UI_ZOOM.0, UI_ZOOM.1);
-        self.overlay_scale = self.overlay_scale.clamp(OVERLAY_SCALE.0, OVERLAY_SCALE.1);
+        for (id, on, x, y) in WIDGETS {
+            self.overlay_widgets
+                .entry(id.into())
+                .or_insert(WidgetLayout {
+                    on,
+                    x,
+                    y,
+                    scale: 1.,
+                });
+        }
+        for widget in self.overlay_widgets.values_mut() {
+            widget.x = widget.x.clamp(0., 1.);
+            widget.y = widget.y.clamp(0., 1.);
+            widget.scale = widget.scale.clamp(WIDGET_SCALE.0, WIDGET_SCALE.1);
+        }
         self.visor_curve = self.visor_curve.clamp(0., 0.4);
         self.hud_background_transparency = self.hud_background_transparency.clamp(0., 1.);
     }
@@ -123,6 +221,7 @@ enum AccountEvent {
 struct Live {
     task: JoinHandle<()>,
     view: watch::Receiver<WingView>,
+    commands: tokio::sync::mpsc::UnboundedSender<Command>,
 }
 
 pub struct Core {
@@ -131,12 +230,16 @@ pub struct Core {
     /// Settings changed since they were last written to disk.
     pub dirty: bool,
     pub wayland: bool,
-    /// The overlay takes clicks so it can be dragged. Never saved.
-    pub adjust_overlay: bool,
+    pub overlay_mode: OverlayMode,
+    /// Bumped by the chat hotkey; the chat box takes focus when it changes.
+    pub chat_focus: u32,
+    /// Chat and chrono while no comms link is up: they work, only you see them.
+    solo_chrono: Option<Chrono>,
+    solo_chat: std::collections::VecDeque<ChatLine>,
     api: Option<Api>,
     session: Option<Session>,
     pairing: Option<(String, Url)>,
-    message: Option<String>,
+    pub message: Option<String>,
     account_task: Option<JoinHandle<()>>,
     events: mpsc::Receiver<AccountEvent>,
     notify: mpsc::Sender<AccountEvent>,
@@ -145,6 +248,8 @@ pub struct Core {
     game_log: watch::Sender<Option<PathBuf>>,
     pub telemetry_setup: bool,
     live: Option<Live>,
+    /// The last wing view before an access change, shown until the new link has a roster.
+    held: Option<(WingView, std::time::Instant)>,
     org: Option<OrgDetails>,
     org_task: Option<JoinHandle<()>>,
     /// Last profile poll while there's no live link (see `tick`).
@@ -154,6 +259,8 @@ pub struct Core {
 /// Without a live link (no org chosen, or waiting for a wing) nothing tells the app that
 /// an admin assigned you or that the Discord join went through, so it asks this often.
 const PROFILE_POLL: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a wing view stays on screen across an access change (profile fetch + reconnect).
+const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("settings.json"))
@@ -186,7 +293,10 @@ impl Core {
             settings,
             dirty: false,
             wayland: cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(),
-            adjust_overlay: false,
+            overlay_mode: OverlayMode::Passive,
+            chat_focus: 0,
+            solo_chrono: None,
+            solo_chat: std::collections::VecDeque::new(),
             api: None,
             session: None,
             pairing: None,
@@ -199,6 +309,7 @@ impl Core {
             game_log,
             telemetry_setup,
             live: None,
+            held: None,
             org: None,
             org_task: None,
             profile_polled: std::time::Instant::now(),
@@ -226,7 +337,6 @@ impl Core {
         settings.clamp();
         // Window spots are tracked here; the front end's copy may be a tick old.
         settings.main_window = self.settings.main_window;
-        settings.overlay_position = self.settings.overlay_position;
         if settings.chosen_log() != self.settings.chosen_log() {
             self.game_log.send_replace(settings.chosen_log());
         }
@@ -372,6 +482,11 @@ impl Core {
                 self.message = Some("Your desktop session expired. Sign in again.".into());
             }
             Some(Connection::AssignmentChanged) => {
+                self.held = self.live.as_ref().map(|live| {
+                    let mut view = live.view.borrow().clone();
+                    view.connection = Connection::Connected;
+                    (view, std::time::Instant::now())
+                });
                 self.stop_live();
                 self.abort_account();
                 self.refresh_profile();
@@ -442,6 +557,7 @@ impl Core {
             task.abort();
         }
         self.org = None;
+        self.held = None;
         self.start_live();
         self.load_org(None);
     }
@@ -496,6 +612,7 @@ impl Core {
             return;
         }
         let (output, view) = watch::channel(WingView::default());
+        let (commands, received) = tokio::sync::mpsc::unbounded_channel();
         let task = self.runtime.spawn(live::run(
             api.clone(),
             org.org_id.clone(),
@@ -503,8 +620,76 @@ impl Core {
             self.game.clone(),
             self.intel.clone(),
             output,
+            received,
         ));
-        self.live = Some(Live { task, view });
+        self.live = Some(Live {
+            task,
+            view,
+            commands,
+        });
+    }
+
+    /// The wing link is up and relays chat and chrono (`StarWing-Comms`).
+    fn comms_linked(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            let view = live.view.borrow();
+            view.comms && view.connection == Connection::Connected
+        })
+    }
+
+    /// Chrono, chat and ready-check requests. Over the wing link when it relays them;
+    /// otherwise chat and chrono run locally (only you see them) and ready answers are dropped.
+    pub fn command(&mut self, command: Command) {
+        if self.comms_linked() {
+            if let Some(live) = &self.live {
+                let _ = live.commands.send(command);
+            }
+            return;
+        }
+        let me = self.own_member_id().unwrap_or_else(|| "you".into());
+        match command {
+            Command::Chrono { action, ms, .. } => {
+                let chrono = self.solo_chrono.clone().unwrap_or_else(Chrono::idle);
+                self.solo_chrono = Some(chrono.apply(&action, ms, wall_ms(), &me));
+            }
+            Command::Chat { text, .. } => {
+                if self.solo_chat.len() == 50 {
+                    self.solo_chat.pop_front();
+                }
+                self.solo_chat.push_back(ChatLine {
+                    channel: "local".into(),
+                    member_id: me,
+                    name: Some("YOU".into()),
+                    wing_id: None,
+                    text: text.trim().chars().take(200).collect(),
+                    at: wall_ms(),
+                });
+            }
+            Command::ReadyCall | Command::ReadyAnswer { .. } => {}
+        }
+    }
+
+    /// Starts your wing's chronometer (or the local one), or stops it if it's running.
+    pub fn toggle_chrono(&mut self) {
+        let wing_id = self.active_org().and_then(|org| org.wing_id.clone());
+        let running = match (&self.live, wing_id) {
+            (Some(live), Some(wing_id)) if self.comms_linked() => live
+                .view
+                .borrow()
+                .chronos
+                .get(&wing_id)
+                .is_some_and(|chrono| chrono.running),
+            _ => self
+                .solo_chrono
+                .as_ref()
+                .is_some_and(|chrono| chrono.running),
+        };
+        let action = if running { "stop" } else { "start" };
+        self.command(Command::Chrono {
+            action: action.into(),
+            ms: None,
+            scope: None,
+        });
     }
 
     fn own_member_id(&self) -> Option<String> {
@@ -534,8 +719,18 @@ impl Core {
         let intel = self.intel.borrow().clone();
         let own_id = self.own_member_id();
         // The server never echoes your own reading, so your row comes from local data.
-        let wing = self.live.as_ref().map(|live| {
-            let view = live.view.borrow().clone();
+        let fresh = self.live.as_ref().map(|live| live.view.borrow().clone());
+        let held = self
+            .held
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < HOLD)
+            .map(|(view, _)| view);
+        let wing = match (fresh, held) {
+            (Some(view), Some(held)) if view.members.is_empty() => Some(held.clone()),
+            (None, Some(held)) => Some(held.clone()),
+            (fresh, _) => fresh,
+        };
+        let wing = wing.map(|view| {
             let view = view.with_own(own_id.as_deref(), game_hud(&self.game), &intel);
             WingState::from(&view)
         });
@@ -582,7 +777,12 @@ impl Core {
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
             },
             settings: self.settings.clone(),
-            adjust_overlay: self.adjust_overlay,
+            overlay_mode: self.overlay_mode,
+            chat_focus: self.chat_focus,
+            solo: SoloView {
+                chrono: self.solo_chrono.clone(),
+                chat: self.solo_chat.iter().cloned().collect(),
+            },
             telemetry_setup: self.telemetry_setup,
             telemetry_supported: setup::SUPPORTED,
             wayland: self.wayland,
@@ -634,7 +834,9 @@ pub struct View {
     wing: Option<WingState>,
     local: LocalView,
     settings: Settings,
-    adjust_overlay: bool,
+    overlay_mode: OverlayMode,
+    chat_focus: u32,
+    solo: SoloView,
     telemetry_setup: bool,
     telemetry_supported: bool,
     wayland: bool,
@@ -696,6 +898,18 @@ struct WingState {
     members: Vec<MemberView>,
     feed: Vec<FeedView>,
     wings: Vec<Wing>,
+    comms: bool,
+    clock_offset: f64,
+    chronos: std::collections::BTreeMap<String, Chrono>,
+    chat: Vec<ChatLine>,
+    ready: std::collections::BTreeMap<String, ReadyCheck>,
+}
+
+/// Local chat and chrono, used while no comms link is up.
+#[derive(Serialize)]
+struct SoloView {
+    chrono: Option<Chrono>,
+    chat: Vec<ChatLine>,
 }
 
 #[derive(Serialize)]
@@ -723,6 +937,11 @@ impl From<&WingView> for WingState {
             connection: view.connection,
             org_view: view.org_view,
             wings: view.wings.clone(),
+            comms: view.comms,
+            clock_offset: view.clock_offset_ms,
+            chronos: view.chronos.clone(),
+            chat: view.chat.iter().cloned().collect(),
+            ready: view.ready.clone(),
             members: view
                 .members
                 .iter()

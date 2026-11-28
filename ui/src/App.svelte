@@ -9,6 +9,7 @@
   import Intel from './pages/Intel.svelte';
   import Settings from './pages/Settings.svelte';
   import TelemetrySetup from './pages/TelemetrySetup.svelte';
+  import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
   import { app, call, recall, keep } from './lib/store.svelte.js';
 
@@ -60,6 +61,7 @@
   </div>
   {#if view.telemetrySetup}<TelemetrySetup />{/if}
 {/if}
+<Boot />
 
 <style>
   .window {

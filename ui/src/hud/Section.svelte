@@ -2,18 +2,28 @@
   import Panel from './Panel.svelte';
   import Tag from './Tag.svelte';
 
-  /** Titled panel for the main window; `actions` sits at the right end of the title line. */
-  let { title, accent = 'var(--orange)', actions, children } = $props();
+  /**
+   * Titled panel for the main window; `actions` sits at the right end of the title line.
+   * Pass `ontoggle` to get a collapse chevron next to the title; `open` says whether the body shows,
+   * and `stats` rides on the title line (visible either way).
+   */
+  let { title, accent = 'var(--orange)', open = true, ontoggle, stats, actions, children } = $props();
 </script>
 
 <div class="section">
   <Panel {accent}>
-    <div class="title" style:--accent={accent}>
+    <div class="title" class:closed={!open} style:--accent={accent}>
       <Tag text={title} color={accent} size={13} />
+      {#if ontoggle}
+        <button class="chevron" class:open title={open ? 'Collapse' : 'Expand'} onclick={ontoggle}>
+          <svg viewBox="-6 -7 12 14"><polyline points="-3,-6 3,0 -3,6" /></svg>
+        </button>
+      {/if}
       <span class="line"></span>
+      {#if stats}<span class="stats">{@render stats()}</span><span class="line short"></span>{/if}
       {#if actions}{@render actions()}{/if}
     </div>
-    {@render children()}
+    {#if open}{@render children()}{/if}
   </Panel>
 </div>
 
@@ -27,9 +37,44 @@
     gap: 8px;
     margin-bottom: 5px;
   }
+  .title.closed {
+    margin-bottom: 0;
+  }
   .line {
     flex: 1;
     height: 1px;
     background: color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .line.short {
+    flex: 0 0 12px;
+  }
+  .stats {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .chevron,
+  .chevron:active {
+    padding: 2px 5px;
+    margin-left: -4px;
+    border: none;
+    background: transparent;
+  }
+  .chevron:hover {
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  svg {
+    display: block;
+    width: 12px;
+    height: 14px;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    transition: transform 0.12s;
+  }
+  .open svg {
+    transform: rotate(90deg);
   }
 </style>

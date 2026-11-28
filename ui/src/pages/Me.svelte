@@ -7,12 +7,16 @@
   import Contracts from '../hud/Contracts.svelte';
   import LeaveButton from './LeaveButton.svelte';
   import LinkStatus from './LinkStatus.svelte';
+  import Chrono from '../hud/Chrono.svelte';
+  import Ready from '../hud/Ready.svelte';
   import { app, call, nameOf } from '../lib/store.svelte.js';
-  import { ROLE_LABELS } from '../lib/hud.js';
+  import { ROLE_LABELS, chronoSet, commsSource, seesOrg } from '../lib/hud.js';
 
   let view = $derived(app.view);
   let org = $derived(view.activeOrg);
   let wing = $derived(view.wing);
+  // The wing link's chat and chrono, or local ones while nothing relays them.
+  let source = $derived(commsSource(view));
   let feed = $derived(
     (wing?.feed ?? []).slice(-10).reverse().map((entry) => ({ name: nameOf(wing, entry.memberId), event: entry.event })),
   );
@@ -47,6 +51,18 @@
 
 <Feed entries={feed} times />
 
+{#if source.chronoKey}
+  <Section title={source.local ? 'CHRONO (LOCAL)' : 'WING OPS'}>
+    <div class="ops">
+      {#if !source.local && chronoSet(source.chronos?.org)}<Chrono wing={source} wingId="org" controls={seesOrg(org.role)} />{/if}
+      <Chrono wing={source} wingId={source.chronoKey} controls />
+      {#if !source.local}
+        <Ready wing={source} wingId={org.wingId} ownId={view.ownId} controls canCall={seesOrg(org.role) || org.role === 'commander'} />
+      {/if}
+    </div>
+  </Section>
+{/if}
+
 <Section title="WING LINK" {accent}>
   <LinkStatus {wing} />
 </Section>
@@ -54,5 +70,11 @@
 <style>
   .name {
     font-size: 19px;
+  }
+  .ops {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
   }
 </style>

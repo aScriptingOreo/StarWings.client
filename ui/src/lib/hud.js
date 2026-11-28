@@ -89,6 +89,19 @@ export function shipGroups(people) {
   return groups;
 }
 
+/** Who destroyed the wing's ships, most recent first: [{ who, count, last }] from feed entries. */
+export function hostiles(feed) {
+  const byName = new Map();
+  for (const { event } of feed) {
+    if (event.kind !== 'ship_lost' || !event.who) continue;
+    const entry = byName.get(event.who) ?? { who: event.who, count: 0, last: event.at };
+    entry.count += 1;
+    if (event.at > entry.last) entry.last = event.at;
+    byName.set(event.who, entry);
+  }
+  return [...byName.values()].sort((a, b) => (a.last < b.last ? 1 : -1));
+}
+
 /** Contracts and who's on them, from [{ name, missions }]. */
 export function groupContracts(people) {
   const grouped = [];
@@ -106,3 +119,57 @@ export function groupContracts(people) {
 export const pingColor = (ms) => (ms < 100 ? GREEN : ms < 200 ? AMBER : RED);
 
 export const fixed = (value, digits = 0) => (value == null ? '--' : value.toFixed(digits));
+
+/** Server time now, in ms, from the wing link's clock exchange. */
+export const serverNow = (wing) => Date.now() + (wing?.clockOffset ?? 0);
+
+/** What a chrono shows at server time `now`: elapsed ms, or ms left for a countdown. */
+export function chronoMs(chrono, now) {
+  if (!chrono) return 0;
+  const elapsed = chrono.base + (chrono.running ? now - chrono.anchor : 0);
+  return chrono.mode === 'countdown' ? Math.max(0, (chrono.target ?? 0) - elapsed) : elapsed;
+}
+
+/** 04:05.37, or 1:04:05.37 past an hour. Hundredths, like a NERV activity clock. */
+export function clockText(ms) {
+  const hundredths = Math.floor(ms / 10) % 100;
+  const seconds = Math.floor(ms / 1000);
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${h ? `${h}:` : ''}${pad(m)}:${pad(s)}.${pad(hundredths)}`;
+}
+
+/**
+ * Where chat and the chrono come from: the wing link when it relays them, else a local
+ * stand-in (`local: true`) built from `view.solo`, where they still work but only you see
+ * them. `chronoKey` is the chrono of yours: your wing's id, or "local".
+ */
+export function commsSource(view) {
+  const wing = view?.wing;
+  if (wing?.comms && wing.connection === 'connected') return { ...wing, local: false, chronoKey: view.activeOrg?.wingId ?? null };
+  return {
+    comms: true, local: true, clockOffset: 0, members: [], orgView: false, ready: {},
+    chronos: { local: view?.solo?.chrono ?? null }, chat: view?.solo?.chat ?? [], chronoKey: 'local',
+  };
+}
+
+/** A chrono worth showing: running, paused partway, or an armed countdown. */
+export const chronoSet = (chrono) => Boolean(chrono && (chrono.running || chrono.base > 0 || chrono.mode === 'countdown'));
+
+/**
+ * Chat's chrono commands: "/c 90 [org]" arms a countdown (seconds, or m:ss), "/c go|stop|reset|clear [org]".
+ * Returns { action, ms, scope } or { error }, or null when the text isn't a /c command.
+ */
+export function chronoCommand(text) {
+  const match = /^\/c(?:\s+(.*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const words = (match[1] ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const scope = words.at(-1) === 'org' ? (words.pop(), 'org') : null;
+  const [word, ...rest] = words;
+  const actions = { go: 'start', start: 'start', stop: 'stop', pause: 'stop', reset: 'reset', clear: 'clear' };
+  if (word in actions && !rest.length) return { action: actions[word], ms: null, scope };
+  const time = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(word ?? '');
+  const ms = time ? Math.round(((Number(time[1] ?? 0) * 60) + Number(time[2])) * 1000) : NaN;
+  if (!rest.length && ms >= 1000 && ms <= 86_400_000) return { action: 'set', ms, scope };
+  return { error: '/c 90 · /c 1:30 org · /c go · /c stop · /c reset · /c clear' };
+}

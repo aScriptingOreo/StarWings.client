@@ -2,11 +2,13 @@
   import Section from '../hud/Section.svelte';
   import Status from '../hud/Status.svelte';
   import Contracts from '../hud/Contracts.svelte';
+  import Cards from '../hud/Cards.svelte';
   import WingBody from './WingBody.svelte';
+  import { arrive, leave } from '../lib/move.js';
   import MemberControls from './MemberControls.svelte';
   import ManageWing from './ManageWing.svelte';
-  import { app, call } from '../lib/store.svelte.js';
-  import { seesOrg } from '../lib/hud.js';
+  import { app, call, recall, keep } from '../lib/store.svelte.js';
+  import { seesOrg, groupContracts } from '../lib/hud.js';
 
   /** Wings with live pilot cards, plus the management controls your role allows. */
   let view = $derived(app.view);
@@ -14,6 +16,10 @@
   let wing = $derived(view.wing);
   let live = (memberId) => wing?.members.find((row) => row.memberId === memberId);
   let newWing = $state('');
+  let collapsed = $state(recall('collapsedWings', {}));
+  $effect(() => keep('collapsedWings', collapsed));
+  let unassignedTelemetry = $state(recall('unassignedTelemetry', true));
+  $effect(() => keep('unassignedTelemetry', unassignedTelemetry));
 
   /** Roster members as card people, with live telemetry where there is some. */
   const people = (members) =>
@@ -22,6 +28,7 @@
       return {
         key: member.memberId,
         member,
+        wing: member.wingId ?? null,
         name: member.displayName ?? row?.displayName ?? 'Awaiting Discord sign-in',
         hud: row?.connected ? row.hud : null,
         status: row?.connected ? 'LINKED' : 'OFFLINE',
@@ -86,11 +93,48 @@
     </Section>
   {/if}
   {#each groups as group (group.wing?.id ?? 'unassigned')}
-    <Section title={group.title} accent={accent(group)}>
-      <WingBody people={group.people}>
-        {#snippet extra(person)}<MemberControls {details} member={person.member} />{/snippet}
-      </WingBody>
-      <Contracts people={group.people} />
+    {@const id = group.wing?.id ?? 'unassigned'}
+    {@const inGame = group.people.filter((p) => p.hud).length}
+    {@const linked = group.people.filter((p) => p.status === 'LINKED').length}
+    {@const contracts = groupContracts(group.people).length}
+    {#snippet telemetrySwitch()}
+      <label class="switch" title="Show or hide telemetry for unassigned players">
+        <input type="checkbox" bind:checked={unassignedTelemetry} />
+        <span class="label">TELEMETRY</span>
+      </label>
+    {/snippet}
+    <Section
+      title={group.title}
+      accent={accent(group)}
+      open={!collapsed[id]}
+      ontoggle={() => (collapsed[id] = !collapsed[id])}
+      actions={group.wing ? undefined : telemetrySwitch}
+    >
+      {#snippet stats()}
+        <span><span class="label">PILOTS</span> {group.people.length}</span>
+        <span><span class="label">LINKED</span> <span class:green={linked}>{linked}</span></span>
+        <span><span class="label">IN GAME</span> <span class:green={inGame}>{inGame}</span></span>
+        {#if contracts}<span><span class="label">CONTRACTS</span> {contracts}</span>{/if}
+      {/snippet}
+      {#if group.wing}
+        <WingBody people={group.people} moving>
+          {#snippet extra(person)}<MemberControls {details} member={person.member} />{/snippet}
+        </WingBody>
+        <Contracts people={group.people} />
+      {:else if unassignedTelemetry}
+        <!-- No shard / idle split here: unassigned people are a to-do list, not a formation. -->
+        <Cards people={group.people} moving>
+          {#snippet extra(person)}<MemberControls {details} member={person.member} />{/snippet}
+        </Cards>
+      {:else}
+        {#each group.people as person (person.key)}
+          <div class="compact" in:arrive|global={{ key: person.key }} out:leave|global={{ key: person.key }}>
+            <span class="dot" class:on={person.status === 'LINKED'}></span>
+            <span class="name">{person.name}</span>
+            <MemberControls {details} member={person.member} />
+          </div>
+        {/each}
+      {/if}
       {#if group.wing && seesOrg(details.you.role)}
         {#key group.wing.id + group.wing.name}<ManageWing wing={group.wing} />{/key}
       {/if}
@@ -104,6 +148,66 @@
   }
   input {
     width: 220px;
+  }
+  .green {
+    color: var(--green);
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .switch input {
+    appearance: none;
+    position: relative;
+    width: 26px;
+    height: 12px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--grey);
+    background: var(--background);
+    cursor: pointer;
+  }
+  .switch input::after {
+    content: '';
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    width: 10px;
+    height: 8px;
+    background: var(--grey);
+    transition: left 0.12s;
+  }
+  .switch input:checked {
+    border-color: var(--green);
+  }
+  .switch input:checked::after {
+    left: 13px;
+    background: var(--green);
+  }
+  .compact {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--grey) 25%, transparent);
+  }
+  .compact :global(.controls) {
+    margin: 0 0 0 auto;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--grey);
+  }
+  .dot.on {
+    background: var(--green);
+  }
+  .name {
+    font-size: 15px;
   }
   p {
     margin: 4px 0;

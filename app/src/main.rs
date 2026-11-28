@@ -2,43 +2,57 @@
 
 //! StarWing desktop: Rust keeps the data (`core`), the Svelte front end in `ui/` draws it.
 
+mod mouse;
 mod state;
 
-use crate::state::{Core, Settings, WindowPlace};
-use starwing_core::{auth::OrgAction, setup};
+use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
+use starwing_core::{auth::OrgAction, live::Command, setup};
 use std::{sync::Mutex, time::Duration};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, Window, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Window,
+    WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 type Shared = Mutex<Core>;
 
+/// For mouse hotkeys, which fire from the hook's thread with no handle of their own.
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
 /// How often the front end hears about game and wing changes.
 const TICK: Duration = Duration::from_millis(250);
-/// Where "Reset overlay" puts the overlay, in physical pixels.
-const OVERLAY_HOME: [i32; 2] = [40, 40];
 
 fn main() {
     tauri::Builder::default()
+        // Mouse hotkeys own the process's mouse Raw Input registration (one per process).
+        .device_event_filter(tauri::DeviceEventFilter::Never)
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        hotkey(app, shortcut);
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             let handle = app.handle().clone();
             let core = Core::new(&handle);
             let settings = core.settings.clone();
             let wayland = core.wayland;
             app.manage(Mutex::new(core));
-            if let Some(overlay) = app.get_webview_window("overlay") {
-                if wayland {
-                    // Wayland can't pin windows on top; the overlay is a normal companion window.
-                    let _ = overlay.set_decorations(true);
-                    let _ = overlay.set_always_on_top(false);
-                    let _ = overlay.set_skip_taskbar(false);
-                    let _ = overlay.set_resizable(true);
-                } else if let Some([x, y]) = settings.overlay_position {
-                    let _ = overlay.set_position(PhysicalPosition::new(x, y));
-                }
+            if let Some(overlay) = app.get_webview_window("overlay")
+                && wayland
+            {
+                // Wayland can't pin windows on top; the overlay is a normal companion window.
+                let _ = overlay.set_decorations(true);
+                let _ = overlay.set_always_on_top(false);
+                let _ = overlay.set_skip_taskbar(false);
+                let _ = overlay.set_resizable(true);
+                let _ = overlay.set_size(PhysicalSize::new(480, 720));
             }
             restore_main(&handle, settings.main_window);
             apply_windows(&handle, None, &settings);
@@ -52,16 +66,33 @@ fn main() {
                     }
                 });
             }
+            let _ = APP.set(handle.clone());
             std::thread::spawn(move || ticker(handle));
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
-            ("overlay", WindowEvent::Moved(position)) => {
-                let state = window.state::<Shared>();
-                let mut core = state.lock().expect("core lock");
-                if !core.wayland && core.adjust_overlay {
-                    core.settings.overlay_position = Some([position.x, position.y]);
-                    core.dirty = true;
+            ("overlay", WindowEvent::ScaleFactorChanged { .. }) => {
+                // Windows rescales a window that lands on a monitor with another DPI: cover it again.
+                let (wayland, monitor) = {
+                    let state = window.state::<Shared>();
+                    let core = state.lock().expect("core lock");
+                    (core.wayland, core.settings.overlay_monitor.clone())
+                };
+                if !wayland && let Some(overlay) = window.app_handle().get_webview_window("overlay")
+                {
+                    fit_overlay(&overlay, monitor.as_deref());
+                }
+            }
+            ("overlay", WindowEvent::Focused(false)) => {
+                // Clicked away (alt-tab, the main window): a full-screen overlay must not keep the mouse.
+                // Chat never holds the mouse, and only its hotkey closes it.
+                let mode = window
+                    .state::<Shared>()
+                    .lock()
+                    .expect("core lock")
+                    .overlay_mode;
+                if mode != OverlayMode::Chat {
+                    set_mode(window.app_handle(), OverlayMode::Passive, false);
                 }
             }
             ("overlay", WindowEvent::CloseRequested { api, .. }) => {
@@ -91,8 +122,10 @@ fn main() {
             org_action,
             connect_here,
             set_settings,
-            adjust_overlay,
-            reset_overlay,
+            set_overlay_mode,
+            list_monitors,
+            comms,
+            suspend_hotkeys,
             check_telemetry,
             close_telemetry_setup,
             open_telemetry_setup,
@@ -105,15 +138,41 @@ fn main() {
 }
 
 /// Installs a newer GitHub release, if there is one, and restarts into it. On Windows the
-/// installer closes this process itself.
+/// installer closes this process itself. The standalone StarWing.exe (no NSIS `uninstall.exe`
+/// next to it) swaps itself for the release's signed StarWing.exe instead.
 // ponytail: silent at startup; add a "restart to update" prompt if mid-session restarts annoy.
 async fn update(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     use tauri_plugin_updater::UpdaterExt;
-    if let Some(update) = app.updater()?.check().await? {
-        update.download_and_install(|_, _| {}, || {}).await?;
-        app.restart();
+    let exe = std::env::current_exe()?;
+    let old = exe.with_extension("old");
+    let _ = std::fs::remove_file(&old); // left by the previous swap
+    let portable = cfg!(windows)
+        && exe
+            .parent()
+            .is_some_and(|dir| !dir.join("uninstall.exe").exists());
+    let mut updater = app.updater_builder();
+    if portable {
+        updater = updater.target("windows-x86_64-portable");
     }
-    Ok(())
+    let Some(update) = updater.build()?.check().await? else {
+        return Ok(());
+    };
+    if portable {
+        // `download` checks the signature. Windows lets a running exe be renamed, not overwritten.
+        let bytes = update.download(|_, _| {}, || {}).await?;
+        std::fs::rename(&exe, &old)?;
+        if let Err(error) = std::fs::write(&exe, bytes) {
+            let _ = std::fs::rename(&old, &exe);
+            return Err(error.into());
+        }
+        // Not `app.restart()`: it may relaunch the path this process started from, now the `.old`.
+        app.cleanup_before_exit();
+        std::process::Command::new(&exe).spawn()?;
+        std::process::exit(0);
+    } else {
+        update.download_and_install(|_, _| {}, || {}).await?;
+    }
+    app.restart();
 }
 
 /// Pushes the snapshot to every window when it changes; saves settings now and then.
@@ -165,10 +224,214 @@ fn apply_windows(app: &AppHandle, before: Option<&Settings>, after: &Settings) {
             overlay.hide()
         };
     }
+    let wayland = app.state::<Shared>().lock().expect("core lock").wayland;
+    if wayland {
+        return;
+    }
     if before.is_none() {
-        // Locked, the overlay lets every click through to the game.
+        // Passive, the overlay lets every click through to the game.
         let _ = overlay.set_ignore_cursor_events(true);
     }
+    if before.is_none_or(|before| before.overlay_monitor != after.overlay_monitor) {
+        fit_overlay(&overlay, after.overlay_monitor.as_deref());
+    }
+    if before.is_none_or(|before| before.hotkeys != after.hotkeys) {
+        register_hotkeys(app, &after.hotkeys);
+    }
+}
+
+/// Covers the named monitor (the primary one if it's gone or unset) with the overlay.
+fn fit_overlay(overlay: &WebviewWindow, name: Option<&str>) {
+    let chosen = name.and_then(|name| {
+        overlay
+            .available_monitors()
+            .ok()?
+            .into_iter()
+            .find(|monitor| monitor.name().is_some_and(|own| own == name))
+    });
+    if let Some(monitor) = chosen.or_else(|| overlay.primary_monitor().ok().flatten()) {
+        let _ = overlay.set_position(*monitor.position());
+        let _ = overlay.set_size(*monitor.size());
+    }
+}
+
+/// Keys go to RegisterHotKey (the global-shortcut plugin); mouse buttons to `mouse`, whose
+/// hook is only installed once a mouse button is bound.
+fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
+    let shortcuts = app.global_shortcut();
+    let _ = shortcuts.unregister_all();
+    let mut failed = Vec::new();
+    let mut buttons = Vec::new();
+    for (which, accelerator) in hotkeys.all() {
+        let accelerator = accelerator.trim();
+        if accelerator.is_empty() {
+            continue;
+        }
+        if let Some(binding) = mouse::parse(accelerator, which) {
+            buttons.push(binding);
+            continue;
+        }
+        let registered = accelerator
+            .parse::<Shortcut>()
+            .map_err(|error| error.to_string())
+            .and_then(|shortcut| {
+                shortcuts
+                    .register(shortcut)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = registered {
+            failed.push(format!("\"{accelerator}\" ({error})"));
+        }
+    }
+    if let Err(error) = mouse::set(buttons, mouse_hotkey) {
+        failed.push(error.into());
+    }
+    if !failed.is_empty() {
+        let state = app.state::<Shared>();
+        state.lock().expect("core lock").message = Some(format!(
+            "Hotkeys that didn't register: {}",
+            failed.join(", ")
+        ));
+    }
+}
+
+fn mouse_hotkey(which: Hotkey) {
+    if let Some(app) = APP.get() {
+        run_hotkey(app, which);
+    }
+}
+
+fn hotkey(app: &AppHandle, pressed: &Shortcut) {
+    let hotkeys = app
+        .state::<Shared>()
+        .lock()
+        .expect("core lock")
+        .settings
+        .hotkeys
+        .clone();
+    if let Some((which, _)) = hotkeys.all().into_iter().find(|(_, accelerator)| {
+        accelerator.trim().parse::<Shortcut>().ok().as_ref() == Some(pressed)
+    }) {
+        run_hotkey(app, which);
+    }
+}
+
+fn run_hotkey(app: &AppHandle, which: Hotkey) {
+    let mode = app
+        .state::<Shared>()
+        .lock()
+        .expect("core lock")
+        .overlay_mode;
+    match which {
+        Hotkey::Interact => {
+            let next = if mode == OverlayMode::Interactive {
+                OverlayMode::Passive
+            } else {
+                OverlayMode::Interactive
+            };
+            set_mode(app, next, true);
+        }
+        Hotkey::Chat => {
+            let overlay = app.get_webview_window("overlay");
+            let focused = overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.is_focused().unwrap_or(false));
+            if mode == OverlayMode::Chat && focused {
+                set_mode(app, OverlayMode::Passive, true);
+                return;
+            }
+            with_core(app, |core| core.chat_focus += 1);
+            if mode == OverlayMode::Chat {
+                // Still open, but the game took the keyboard back (a click): take it again.
+                foreground::remember();
+                if let Some(overlay) = overlay {
+                    let _ = overlay.set_focus();
+                }
+            } else {
+                set_mode(app, OverlayMode::Chat, true);
+            }
+        }
+        Hotkey::ChronoToggle => with_core(app, |core| core.toggle_chrono()),
+        Hotkey::ReadyYes | Hotkey::ReadyNo => with_core(app, |core| {
+            core.command(Command::ReadyAnswer {
+                ready: which == Hotkey::ReadyYes,
+            });
+        }),
+    }
+}
+
+/// Settings is recording a hotkey: the app's own would swallow the input it needs to see.
+#[tauri::command]
+fn suspend_hotkeys(app: AppHandle, on: bool) {
+    mouse::pause(on);
+    let (wayland, hotkeys) = {
+        let state = app.state::<Shared>();
+        let core = state.lock().expect("core lock");
+        (core.wayland, core.settings.hotkeys.clone())
+    };
+    if on {
+        let _ = app.global_shortcut().unregister_all();
+    } else if !wayland {
+        register_hotkeys(&app, &hotkeys);
+    }
+}
+
+/// Switches the overlay between click-through and taking input. Leaving passive remembers which
+/// window had focus (the game, usually); going back hands focus back to it when `restore`.
+fn set_mode(app: &AppHandle, mode: OverlayMode, restore: bool) {
+    let (before, wayland) = {
+        let state = app.state::<Shared>();
+        let mut core = state.lock().expect("core lock");
+        let before = std::mem::replace(&mut core.overlay_mode, mode);
+        if before != mode {
+            publish(app, &mut core);
+        }
+        (before, core.wayland)
+    };
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if before == mode || wayland {
+        return;
+    }
+    // Chat only takes the keyboard: clicks still reach the game.
+    let _ =
+        overlay.set_ignore_cursor_events(matches!(mode, OverlayMode::Passive | OverlayMode::Chat));
+    if before == OverlayMode::Passive {
+        foreground::remember();
+        let _ = overlay.set_focus();
+    } else if mode == OverlayMode::Passive && restore {
+        foreground::restore();
+    }
+}
+
+/// The window that had focus before the overlay took it, so it can get it back.
+#[cfg(windows)]
+mod foreground {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+
+    // ponytail: one global slot; there is only one overlay.
+    static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
+
+    pub fn remember() {
+        // SAFETY: plain Win32 call without arguments.
+        PREVIOUS.store(unsafe { GetForegroundWindow() } as isize, Ordering::Relaxed);
+    }
+
+    pub fn restore() {
+        let window = PREVIOUS.swap(0, Ordering::Relaxed);
+        if window != 0 {
+            // SAFETY: a stale handle just makes the call fail.
+            unsafe { SetForegroundWindow(window as _) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod foreground {
+    pub fn remember() {}
+    pub fn restore() {}
 }
 
 /// Puts the main window back where it was left, then shows it (it starts hidden so it
@@ -339,25 +602,37 @@ fn set_settings(app: AppHandle, settings: Settings) {
     apply_windows(&app, Some(&before), &after);
 }
 
-/// Lets the overlay take clicks so it can be dragged; off again locks it to click-through.
+/// Chrono, chat and ready-check actions, relayed over the wing link.
 #[tauri::command]
-fn adjust_overlay(app: AppHandle, on: bool) {
-    with_core(&app, |core| core.adjust_overlay = on);
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.set_ignore_cursor_events(!on);
-    }
+fn comms(app: AppHandle, command: Command) {
+    with_core(&app, |core| core.command(command));
 }
 
+/// Overlay mode from the UI: Settings' "Edit layout", the overlay's own Done / Esc.
 #[tauri::command]
-fn reset_overlay(app: AppHandle) {
-    with_core(&app, |core| {
-        core.settings.overlay_position = Some(OVERLAY_HOME);
-        core.dirty = true;
-    });
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let [x, y] = OVERLAY_HOME;
-        let _ = overlay.set_position(PhysicalPosition::new(x, y));
-    }
+fn set_overlay_mode(app: AppHandle, mode: OverlayMode) {
+    set_mode(&app, mode, true);
+}
+
+/// Monitor names for the overlay's monitor picker, the primary one first.
+#[tauri::command]
+fn list_monitors(app: AppHandle) -> Vec<String> {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return Vec::new();
+    };
+    let primary = overlay
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|monitor| monitor.name().cloned());
+    let mut names: Vec<String> = overlay
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|monitor| monitor.name().cloned())
+        .collect();
+    names.sort_by_key(|name| Some(name) != primary.as_ref());
+    names
 }
 
 #[tauri::command]

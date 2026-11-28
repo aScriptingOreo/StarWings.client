@@ -14,16 +14,6 @@ pub struct Drafts {
     pub wing_names: std::collections::HashMap<String, String>,
     /// The wing whose delete button was pressed once and awaits confirmation.
     pub deleting: Option<String>,
-    pub ops_role: Option<String>,
-    pub commander_role: Option<String>,
-}
-
-impl Drafts {
-    pub fn load(&mut self, details: &OrgDetails) {
-        let guild = details.discord_guild.as_ref();
-        self.ops_role = guild.and_then(|guild| guild.ops_role_id.clone());
-        self.commander_role = guild.and_then(|guild| guild.commander_role_id.clone());
-    }
 }
 
 fn role_color(role: Role) -> Color32 {
@@ -418,70 +408,4 @@ fn controls(ui: &mut Ui, details: &OrgDetails, member: &RosterMember) -> Option<
         }
     });
     action
-}
-
-/// Admin panel mapping Discord roles to Ops and Wing Commander.
-pub fn roles(ui: &mut Ui, details: &OrgDetails, drafts: &mut Drafts) -> Option<OrgAction> {
-    let Some(guild) = &details.discord_guild else {
-        ui.label("Link a Discord server on the StarWing website to map roles.");
-        if let Some(url) = &details.bot_install_url
-            && ui.button("Add StarWing bot").clicked()
-        {
-            let _ = open::that_detached(url);
-        }
-        return None;
-    };
-    hud::status(ui, "SERVER", &guild.name.to_uppercase(), hud::GREEN);
-    if details.discord_roles.is_empty() {
-        ui.label("No Discord roles found. Check that the StarWing bot is still in the server.");
-        return None;
-    }
-    for (label, draft) in [
-        ("OPS", &mut drafts.ops_role),
-        ("WING COMMANDER", &mut drafts.commander_role),
-    ] {
-        ui.horizontal(|ui| {
-            ui.add_sized(
-                [120., 20.],
-                egui::Label::new(hud::text(label, 13., hud::ORANGE)),
-            );
-            let name = draft.as_ref().map_or("None", |id| {
-                details
-                    .discord_roles
-                    .iter()
-                    .find(|role| &role.id == id)
-                    .map_or("Unavailable", |role| role.name.as_str())
-            });
-            egui::ComboBox::from_id_salt(label)
-                .selected_text(name)
-                .width(200.)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(draft, None, "None");
-                    for role in &details.discord_roles {
-                        ui.selectable_value(draft, Some(role.id.clone()), &role.name);
-                    }
-                });
-        });
-    }
-    let changed =
-        drafts.ops_role != guild.ops_role_id || drafts.commander_role != guild.commander_role_id;
-    let available = [&drafts.ops_role, &drafts.commander_role]
-        .into_iter()
-        .flatten()
-        .all(|id| details.discord_roles.iter().any(|role| &role.id == id));
-    ui.horizontal(|ui| {
-        let save = ui
-            .add_enabled(changed && available, egui::Button::new("Save roles"))
-            .clicked();
-        ui.label(hud::text(
-            "Ops see every wing live. Wing Commanders manage their own wing.",
-            12.,
-            hud::GREY,
-        ));
-        save.then(|| OrgAction::SetRoles {
-            ops: drafts.ops_role.clone(),
-            commander: drafts.commander_role.clone(),
-        })
-    })
-    .inner
 }

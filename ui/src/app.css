@@ -57,9 +57,29 @@ button {
   cursor: pointer;
 }
 
+/* Drawn chevron instead of the native arrow: two gradient triangles, centered on the line box. */
+select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 26px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--orange) 50%),
+    linear-gradient(135deg, var(--orange) 50%, transparent 50%);
+  background-position:
+    right 14px center,
+    right 9px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+select option {
+  background: #1c1200;
+  color: var(--amber);
+}
+
 button:hover:not(:disabled),
 select:hover:not(:disabled) {
-  background: #402600;
+  background-color: #402600;
   border-color: var(--orange);
   color: var(--white);
 }
@@ -139,4 +159,15 @@ a {
 
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Windows "Show animations" off: cues still land, they just don't move. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+  }
 }
