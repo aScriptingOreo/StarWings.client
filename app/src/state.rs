@@ -48,6 +48,8 @@ pub struct Settings {
     pub ui_zoom: f64,
     /// The Org View's intel column is expanded.
     pub intel_open: bool,
+    /// The Org View's intel sits under the wings instead of in a right column.
+    pub intel_bottom: bool,
     pub show_overlay: bool,
     /// The close button hides StarWing to the tray instead of quitting.
     pub close_to_tray: bool,
@@ -150,6 +152,7 @@ impl Default for Settings {
             game_log: String::new(),
             ui_zoom: 1.,
             intel_open: true,
+            intel_bottom: false,
             show_overlay: true,
             close_to_tray: true,
             main_window: None,

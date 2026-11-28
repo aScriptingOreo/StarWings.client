@@ -1,7 +1,8 @@
 <script>
   import { untrack } from 'svelte';
-  import { call } from '../lib/store.svelte.js';
+  import { call, remembered, remember } from '../lib/store.svelte.js';
   import { WING_COLORS } from '../lib/hud.js';
+  import { typed } from '../lib/move.js';
 
   /** Rename, recolor and delete, for admins and ops. Delete takes a second click. */
   let { wing } = $props();
@@ -11,9 +12,12 @@
   let deleting = $state(false);
   const edit = (change) => call('org_action', { action: { type: 'editWing', wingId: wing.id, ...change } });
   let trimmed = $derived(name.trim());
+  // Open or shut is remembered per wing across restarts.
+  let open = $state(remembered(`manageWing:${untrack(() => wing.id)}`, false));
+  $effect(() => remember(`manageWing:${wing.id}`, open));
 </script>
 
-<details>
+<details bind:open data-typed in:typed|global out:typed|global>
   <summary>MANAGE WING</summary>
   <div class="row">
     <input bind:value={name} />

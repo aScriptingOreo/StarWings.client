@@ -173,6 +173,7 @@ export function mock() {
       gameLog: '',
       uiZoom: 1,
       intelOpen: true,
+      intelBottom: new URLSearchParams(location.search).has('intelBottom'),
       showOverlay: true,
       closeToTray: true,
     },

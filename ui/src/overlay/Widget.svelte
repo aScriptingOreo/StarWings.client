@@ -3,6 +3,7 @@
   import { app, setSettings } from '../lib/store.svelte.js';
   import { WIDGET_SCALE } from './widgets.js';
   import { strips } from './visor.js';
+  import { shown } from '../lib/move.js';
 
   /**
    * One overlay widget, placed by its saved layout. `x`/`y` run 0–1 and also pick the anchor:
@@ -97,7 +98,8 @@
       style:transform={part.matrix}
       style:clip-path={parts.length > 1 ? `inset(-4px ${Math.max(0, w - part.x1 - 0.5)}px -4px ${Math.max(0, part.x0 - 0.5)}px)` : null}
     >
-      <div style:zoom={layout.scale}>{@render children()}</div>
+      <!-- Keyed by widget: every visor strip copy wipes in at the same moment. -->
+      <div style:zoom={layout.scale} in:shown|global={{ key: id }}>{@render children()}</div>
     </div>
   {/each}
 </div>

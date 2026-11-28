@@ -61,6 +61,10 @@
   {/if}
   {@render slider('App zoom', 'uiZoom', 0.5, 2, 0.05)}
   <label class="check">
+    <input type="checkbox" checked={settings.intelBottom} onchange={(event) => setSettings({ intelBottom: event.currentTarget.checked })} />
+    Intel drawer under the wings (Org View) instead of on the right
+  </label>
+  <label class="check">
     <input type="checkbox" checked={settings.closeToTray} onchange={(event) => setSettings({ closeToTray: event.currentTarget.checked })} />
     Close to tray (the tray icon's menu quits)
   </label>
@@ -84,7 +88,7 @@
           {#each monitors as name}<option value={name}>{name}</option>{/each}
         </select>
       </label>
-      <p class="muted">The overlay covers the whole monitor and lets clicks through. Press the "Use the overlay" hotkey to click its widgets, Esc to hand the game back its focus. Hotkeys work while the game has focus; leave one empty to turn it off.</p>
+      <p class="muted">The overlay covers the whole monitor and lets clicks through. Press the "Use the overlay" hotkey to click its widgets, Esc to hand the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn't use. Leave one empty to turn it off.</p>
       {#each HOTKEYS as [key, label] (key)}
         <div class="slider">
           <span>{label}</span>

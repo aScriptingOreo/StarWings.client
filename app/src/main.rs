@@ -2,7 +2,7 @@
 
 //! StarWing desktop: Rust keeps the data (`core`), the Svelte front end in `ui/` draws it.
 
-mod mouse;
+mod hotkeys;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
@@ -255,20 +255,21 @@ fn fit_overlay(overlay: &WebviewWindow, name: Option<&str>) {
     }
 }
 
-/// Keys go to RegisterHotKey (the global-shortcut plugin); mouse buttons to `mouse`, whose
-/// hook is only installed once a mouse button is bound.
+/// On Windows keys and mouse buttons go to `hotkeys` (Raw Input, which also works while a game
+/// that blocks RegisterHotKey is in front; it starts once something is bound). Elsewhere keys go
+/// to RegisterHotKey (the global-shortcut plugin), as does anything `hotkeys` can't parse.
 fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
     let mut failed = Vec::new();
-    let mut buttons = Vec::new();
+    let mut raw = Vec::new();
     for (which, accelerator) in hotkeys.all() {
         let accelerator = accelerator.trim();
         if accelerator.is_empty() {
             continue;
         }
-        if let Some(binding) = mouse::parse(accelerator, which) {
-            buttons.push(binding);
+        if let Some(binding) = hotkeys::parse(accelerator, which) {
+            raw.push(binding);
             continue;
         }
         let registered = accelerator
@@ -283,7 +284,7 @@ fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
             failed.push(format!("\"{accelerator}\" ({error})"));
         }
     }
-    if let Err(error) = mouse::set(buttons, mouse_hotkey) {
+    if let Err(error) = hotkeys::set(raw, raw_hotkey) {
         failed.push(error.into());
     }
     if !failed.is_empty() {
@@ -295,7 +296,7 @@ fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
     }
 }
 
-fn mouse_hotkey(which: Hotkey) {
+fn raw_hotkey(which: Hotkey) {
     if let Some(app) = APP.get() {
         run_hotkey(app, which);
     }
@@ -363,7 +364,7 @@ fn run_hotkey(app: &AppHandle, which: Hotkey) {
 /// Settings is recording a hotkey: the app's own would swallow the input it needs to see.
 #[tauri::command]
 fn suspend_hotkeys(app: AppHandle, on: bool) {
-    mouse::pause(on);
+    hotkeys::pause(on);
     let (wayland, hotkeys) = {
         let state = app.state::<Shared>();
         let core = state.lock().expect("core lock");

@@ -3,6 +3,9 @@
   import { tick } from 'svelte';
   import { app, recall, keep } from '../lib/store.svelte.js';
 
+  /** `ondone`: the card is leaving (or never played), so the window can print in under its fade. */
+  let { ondone } = $props();
+
   const SHOW_MS = 1750;
   const OUT_MS = 350;
   const HOLD_MS = 100; // on screen after NOMINAL lands
@@ -71,6 +74,7 @@
     if (phase !== 'run' && phase !== 'wait') return;
     phase = 'out';
     keep('booted', true);
+    ondone?.();
     clearTimeout(timer);
     timer = setTimeout(() => (phase = 'gone'), OUT_MS);
   }
@@ -87,6 +91,7 @@
     start(Math.max(100, Number(ms) || SHOW_MS));
   };
   if (play) start(SHOW_MS);
+  else queueMicrotask(() => ondone?.()); // after mount, so the window is set up first
 </script>
 
 {#if phase !== 'gone'}

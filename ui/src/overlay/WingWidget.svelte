@@ -44,7 +44,7 @@
     {/if}
   </div>
   {#if view.settings.overlayDetailed}
-    <Cards {people} {background} column />
+    <Cards {people} {background} column appearing />
   {:else}
     {#each shipGroups(people) as group (group[0].key)}
       {#each group as person, position (person.key)}

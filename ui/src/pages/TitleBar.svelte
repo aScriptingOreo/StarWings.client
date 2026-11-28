@@ -139,6 +139,11 @@
     height: 1px;
     background: rgba(255, 153, 0, 0.5);
   }
+  /* Boxes trimmed to cap height, so centering lines up the glyphs of both sizes with the rule. */
+  .linked,
+  .clock {
+    text-box: trim-both cap alphabetic;
+  }
   .linked {
     font-size: 12px;
     white-space: nowrap;
@@ -160,7 +165,6 @@
     font-size: 14px;
     letter-spacing: 0.08em;
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 0 6px rgba(57, 255, 20, 0.45);
   }
   .buttons {
     display: flex;

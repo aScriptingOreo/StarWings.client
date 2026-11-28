@@ -161,6 +161,109 @@ a {
   background: transparent;
 }
 
+/*
+ * Status plate over a pilot card (Card.svelte, lib/fx.js `plate`/`dress`), NERV style: a solid
+ * sheet of diagonal stripes scrolling sideways behind a boxed status. The plate sits on top of
+ * the card and never moves; it only wipes. Three steps: a wipe shows the plate, it holds (stripes
+ * scrolling), a wipe swaps it for the card underneath. No gradients, glows or flicker.
+ * `.mode`: on foot / EVA / seated changed, labelled with the card's new state.
+ * `.drop`: a card leaving its list, which wipes out under the plate (lib/move.js), so the plate
+ * only wipes in. `.fold`: plates while a wing folds, wiped from lib/move.js.
+ */
+.plate {
+  position: absolute;
+  inset: -5px -8px;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+}
+.plate .sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--background);
+  box-shadow:
+    inset 0 0 0 1px var(--c),
+    inset 3px 0 0 var(--c);
+}
+/* One pattern period wider on each side, so a one-period scroll loops seamlessly. */
+.plate .stripes {
+  position: absolute;
+  top: 0;
+  left: -15px;
+  width: calc(100% + 30px);
+  height: 100%;
+  color: color-mix(in srgb, var(--c) 28%, transparent);
+  animation: plate-stripes 600ms linear 6; /* finite: plates never animate on once they're gone */
+}
+.plate .box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 18px 5px;
+  background: var(--background);
+  border: 1px solid var(--c);
+  color: var(--c);
+}
+.plate b {
+  font-size: 22px;
+  letter-spacing: 0.3em;
+  padding-left: 0.3em; /* balances the spacing after the last letter */
+}
+.plate small {
+  font-size: 12px;
+  letter-spacing: 0.4em;
+  padding-left: 0.4em;
+}
+.plate:not(.fold):is(.online, .ingame, .lost, .mode) .sheet {
+  animation:
+    plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both,
+    plate-wipe-out 350ms 1050ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+.plate.drop .sheet {
+  animation: plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+@keyframes plate-stripes {
+  to {
+    transform: translateX(14.142px); /* the 10 px pattern, rotated 45°, repeats every 10·√2 px across */
+  }
+}
+@keyframes plate-wipe-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes plate-wipe-out {
+  from {
+    clip-path: inset(0 0 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 100%);
+  }
+}
+
+/* "_" caret on a text line typing in or out (lib/fx.js `logIn`): only while a transition sets --caret. */
+[data-typed] {
+  position: relative;
+}
+[data-typed]::after {
+  content: var(--caret, none);
+  position: absolute;
+  left: var(--caret-x, 0);
+  bottom: 0;
+  line-height: 1;
+  color: var(--white);
+  pointer-events: none;
+}
+
 /* Windows "Show animations" off: cues still land, they just don't move. */
 @media (prefers-reduced-motion: reduce) {
   *,

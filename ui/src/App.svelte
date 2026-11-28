@@ -12,14 +12,23 @@
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
   import { app, call, recall, keep } from './lib/store.svelte.js';
-  import { hush } from './lib/move.js';
+  import { show } from './lib/move.js';
 
   const TABS = [
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
     ['settings', 'SETTINGS'],
   ];
-  let view = $derived(app.view);
+  // The window prints in (lib/move.js `show`) once the boot card is done and the first view is in.
+  let booted = $state(false);
+  let live = $state(false);
+  $effect(() => {
+    if (app.view && booted && !live) {
+      show();
+      live = true;
+    }
+  });
+  let view = $derived(live ? app.view : null);
   // `?tab=org` opens a tab directly (handy for previews).
   let tab = $state(new URLSearchParams(location.search).get('tab') ?? recall('tab', 'me'));
   $effect(() => keep('tab', tab));
@@ -39,8 +48,8 @@
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : []} bind:tab={() => tab, (next) => (hush(), (tab = next))} />
-    <div class="content">
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : []} bind:tab={() => tab, (next) => (show(), (tab = next))} />
+    <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
         {#if !view.session}
@@ -62,7 +71,7 @@
   </div>
   {#if view.telemetrySetup}<TelemetrySetup />{/if}
 {/if}
-<Boot />
+<Boot ondone={() => (booted = true)} />
 
 <style>
   .window {
@@ -76,6 +85,10 @@
     min-height: 0;
     display: flex;
     padding: 4px 10px 10px;
+  }
+  /* Intel docked under the page instead of on its right (settings.intelBottom). */
+  .stacked {
+    flex-direction: column;
   }
   main {
     flex: 1;

@@ -3,7 +3,7 @@
   import Tag from './Tag.svelte';
   import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
-  import { chronoCommand, seesOrg, serverNow } from '../lib/hud.js';
+  import { callsReady, chronoCommand, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
    * Wing and org chat. Nothing is stored: lines live in each client's memory until it quits.
@@ -42,6 +42,8 @@
   // unfinished command) takes the highlighted one, arrows move the highlight.
   let mayOrg = $derived(!wing?.local && seesOrg(app.view?.activeOrg?.role));
   let commands = $derived([
+    ['/ready', 'answer READY (no check running: call one, commanders and up)'],
+    ['/hold', 'answer NOT READY'],
     ['/c 90', 'arm a countdown (seconds, m:ss or h:mm:ss)'],
     ['/c go', 'start'],
     ['/c stop', 'pause'],
@@ -76,6 +78,24 @@
   function send() {
     const text = draft.trim();
     if (!text) return;
+    // "/ready", "/hold", or a plain "r" / "hold" answers the wing's ready check.
+    const vote = readyCommand(text);
+    if (vote) {
+      const org = app.view?.activeOrg;
+      const check = wing?.ready?.[org?.wingId];
+      const linked = wing?.comms && !wing.local;
+      if (linked && check && serverNow(wing) < check.deadline) {
+        call('comms', { command: { type: 'readyAnswer', ready: vote.ready } });
+      } else if (!vote.said) {
+        if (!(linked && vote.ready && callsReady(org?.role))) return tell('NO READY CHECK RUNNING');
+        call('comms', { command: { type: 'readyCall' } });
+      }
+      if (!vote.said) {
+        draft = '';
+        notice = null;
+        return;
+      }
+    }
     // "/c ..." drives the chronometer instead of chatting.
     const command = chronoCommand(text);
     if (command?.error) return suggestions.length ? complete() : tell(command.error);

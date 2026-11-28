@@ -1,9 +1,10 @@
 <script>
+  import { typed } from '../lib/move.js';
   /** Status lamp: a dot plus a short uppercase state. */
   let { label, value, color = 'var(--white)', children } = $props();
 </script>
 
-<div class="status">
+<div class="status" data-typed in:typed|global out:typed|global>
   <span class="dot" style:background={color}></span>
   <span class="label">{label}</span>
   <span class="value" style:color>{value}</span>

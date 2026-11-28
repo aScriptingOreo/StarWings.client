@@ -3,13 +3,22 @@
   import Widget from './overlay/Widget.svelte';
   import { WIDGETS } from './overlay/widgets.js';
   import { app, call } from './lib/store.svelte.js';
+  import { show } from './lib/move.js';
 
   /**
    * The overlay covers a whole monitor. Passive: click-through, widgets only. Interactive (the
    * hotkey): it takes the mouse and keyboard. Layout: widgets drag, hide and resize.
    * The Wayland companion window stacks the widgets instead and is always usable.
    */
-  let view = $derived(app.view);
+  // The HUD prints in (lib/move.js `show`) when the first view arrives.
+  let live = $state(false);
+  $effect(() => {
+    if (app.view && !live) {
+      show();
+      live = true;
+    }
+  });
+  let view = $derived(live ? app.view : null);
   let settings = $derived(view?.settings);
   let mode = $derived(view?.overlayMode ?? 'passive');
   let flow = $derived(Boolean(view?.wayland));

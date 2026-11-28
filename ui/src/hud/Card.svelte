@@ -11,7 +11,8 @@
   import ShipTags from './ShipTags.svelte';
   import Ping from './Ping.svelte';
   import { mode, state as cardState, health } from '../lib/hud.js';
-  import { change } from '../lib/fx.js';
+  import { change, dress, PLATES, MODE_KANJI } from '../lib/fx.js';
+  import { quiet } from '../lib/move.js';
 
   /** A pilot card: mode badge, state tag, gauges and readouts. `children` adds rows under them. */
   let { name, hud, status = 'OFFLINE', presence, background, children, id, wing } = $props();
@@ -22,26 +23,25 @@
   const near = (value, target) => value != null && Math.abs(value - target) > 0.05;
 
   // `id` turns on the change cues (see lib/fx.js); a new object replays the animation.
-  const CUES = {
-    online: ['LINK ESTABLISHED', 'var(--green)'],
-    ingame: ['IN GAME', 'var(--cyan)'],
-    lost: ['SIGNAL LOST', 'var(--red)'],
-    moved: ['REASSIGNED', 'var(--orange)'],
-  };
+  // Online, in game, offline and a mode change (on foot / EVA / seated) get a status plate
+  // (app.css `.plate`), a reassignment a lit frame.
   let inGame = $derived(Boolean(hud));
   let cue = $state(null);
   $effect(() => {
-    const kind = id && change(id, { status, inGame, wing });
-    if (kind) cue = { kind };
+    const kind = id && change(id, { status, inGame, wing, mode: mode(hud) });
+    // A fold or tab switch remounts cards: they get no stale news (a fold plays its own plates).
+    if (kind && !quiet()) cue = { kind };
   });
 </script>
 
 <Panel {accent} {background}>
   <div class="card">
     {#key cue}
-      {#if cue}
-        {@const [text, color] = CUES[cue.kind]}
-        <div class="cue {cue.kind}" style:--c={color}><span>{text}</span></div>
+      {#if cue?.kind === 'moved'}
+        <div class="cue" style:--c="var(--orange)"><span>REASSIGNED</span></div>
+      {:else if cue}
+        {@const [text, kanji, color] = cue.kind === 'mode' ? [label, MODE_KANJI[mode(hud)], accent] : PLATES[cue.kind]}
+        <div class="plate {cue.kind}" style:--c={color} use:dress={[text, kanji]}></div>
       {/if}
     {/key}
     <div class="side">
@@ -153,27 +153,14 @@
     flex-wrap: wrap;
     gap: 0 10px;
   }
-  /* Change cue: a scan sweeps the card, the edge lights up, a tag blinks in, all fade out. */
+  /* Reassigned: the frame lights orange and a tag holds, then both fade. Solid, no flicker. */
   .cue {
     position: absolute;
     inset: -5px -8px;
     z-index: 3;
     pointer-events: none;
-    overflow: hidden;
     animation: cue-edge 1600ms ease-out both;
-  }
-  .cue.moved {
-    animation-delay: 450ms; /* after the flight from the old wing (lib/move.js) */
-  }
-  .cue::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 40%;
-    background: linear-gradient(transparent, color-mix(in srgb, var(--c) 35%, transparent), transparent);
-    animation: cue-sweep 650ms ease-out both;
-    animation-delay: inherit;
+    animation-delay: 450ms; /* once the card has wiped in at its new spot (lib/move.js) */
   }
   .cue span {
     position: absolute;
@@ -185,39 +172,23 @@
     font-size: 12px;
     letter-spacing: 0.12em;
     clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
-    animation: cue-tag 1600ms linear both;
+    animation: cue-tag 1600ms ease-out both;
     animation-delay: inherit;
   }
   @keyframes cue-edge {
-    0% {
-      box-shadow:
-        inset 0 0 0 1px var(--c),
-        inset 0 0 28px color-mix(in srgb, var(--c) 45%, transparent);
-    }
-    100% {
-      box-shadow:
-        inset 0 0 0 1px transparent,
-        inset 0 0 28px transparent;
-    }
-  }
-  @keyframes cue-sweep {
     from {
-      top: -40%;
+      box-shadow: inset 0 0 0 1px var(--c);
     }
     to {
-      top: 100%;
+      box-shadow: inset 0 0 0 1px transparent;
     }
   }
   @keyframes cue-tag {
-    0%,
-    8%,
-    16% {
+    0% {
       opacity: 0;
     }
-    4%,
-    12%,
-    20%,
-    80% {
+    10%,
+    75% {
       opacity: 1;
     }
     100% {

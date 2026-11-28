@@ -10,7 +10,7 @@
   import Chrono from '../hud/Chrono.svelte';
   import Ready from '../hud/Ready.svelte';
   import { app, call, nameOf } from '../lib/store.svelte.js';
-  import { ROLE_LABELS, chronoSet, commsSource, seesOrg } from '../lib/hud.js';
+  import { ROLE_LABELS, callsReady, chronoSet, commsSource, seesOrg } from '../lib/hud.js';
 
   let view = $derived(app.view);
   let org = $derived(view.activeOrg);
@@ -57,7 +57,7 @@
       {#if !source.local && chronoSet(source.chronos?.org)}<Chrono wing={source} wingId="org" controls={seesOrg(org.role)} />{/if}
       <Chrono wing={source} wingId={source.chronoKey} controls />
       {#if !source.local}
-        <Ready wing={source} wingId={org.wingId} ownId={view.ownId} controls canCall={seesOrg(org.role) || org.role === 'commander'} />
+        <Ready wing={source} wingId={org.wingId} ownId={view.ownId} controls canCall={callsReady(org.role)} />
       {/if}
     </div>
   </Section>

@@ -4,10 +4,10 @@
   import Contracts from '../hud/Contracts.svelte';
   import Cards from '../hud/Cards.svelte';
   import WingBody from './WingBody.svelte';
-  import { arrive, leave } from '../lib/move.js';
+  import { arrive, leave, fold } from '../lib/move.js';
   import MemberControls from './MemberControls.svelte';
   import ManageWing from './ManageWing.svelte';
-  import { app, call, recall, keep } from '../lib/store.svelte.js';
+  import { app, call, remembered, remember } from '../lib/store.svelte.js';
   import { seesOrg, groupContracts } from '../lib/hud.js';
 
   /** Wings with live pilot cards, plus the management controls your role allows. */
@@ -16,10 +16,11 @@
   let wing = $derived(view.wing);
   let live = (memberId) => wing?.members.find((row) => row.memberId === memberId);
   let newWing = $state('');
-  let collapsed = $state(recall('collapsedWings', {}));
-  $effect(() => keep('collapsedWings', collapsed));
-  let unassignedTelemetry = $state(recall('unassignedTelemetry', true));
-  $effect(() => keep('unassignedTelemetry', unassignedTelemetry));
+  // Folds and switches are remembered across restarts.
+  let collapsed = $state(remembered('collapsedWings', {}));
+  $effect(() => remember('collapsedWings', collapsed));
+  let unassignedTelemetry = $state(remembered('unassignedTelemetry', true));
+  $effect(() => remember('unassignedTelemetry', unassignedTelemetry));
 
   /** Roster members as card people, with live telemetry where there is some. */
   const people = (members) =>
@@ -107,7 +108,7 @@
       title={group.title}
       accent={accent(group)}
       open={!collapsed[id]}
-      ontoggle={() => (collapsed[id] = !collapsed[id])}
+      ontoggle={() => (fold(), (collapsed[id] = !collapsed[id]))}
       actions={group.wing ? undefined : telemetrySwitch}
     >
       {#snippet stats()}
@@ -117,7 +118,7 @@
         {#if contracts}<span><span class="label">CONTRACTS</span> {contracts}</span>{/if}
       {/snippet}
       {#if group.wing}
-        <WingBody people={group.people} moving>
+        <WingBody people={group.people} moving id={group.wing.id}>
           {#snippet extra(person)}<MemberControls {details} member={person.member} />{/snippet}
         </WingBody>
         <Contracts people={group.people} />
@@ -128,7 +129,7 @@
         </Cards>
       {:else}
         {#each group.people as person (person.key)}
-          <div class="compact" in:arrive|global={{ key: person.key }} out:leave|global={{ key: person.key }}>
+          <div class="compact" data-typed in:arrive|global={{ key: person.key, caret: true }} out:leave|global={{ key: person.key, caret: true }}>
             <span class="dot" class:on={person.status === 'LINKED'}></span>
             <span class="name">{person.name}</span>
             <MemberControls {details} member={person.member} />

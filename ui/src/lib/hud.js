@@ -170,6 +170,21 @@ export function durationMs(text) {
  * Chat's chrono commands: "/c 90 [org]" arms a countdown (seconds, m:ss or h:mm:ss), "/c go|stop|reset|clear [org]".
  * Returns { action, ms, scope } or { error }, or null when the text isn't a /c command.
  */
+/** Who may call a wing ready check: commanders and up. */
+export const callsReady = (role) => seesOrg(role) || role === 'commander';
+
+/**
+ * A chat line that answers the ready check: "/ready" ("/r") or "/hold" ("/h"), or a whole line
+ * of just "r", "rdy", "ready" or "hold" (`said`: sent as chat too). `null` for anything else.
+ */
+export function readyCommand(text) {
+  const line = text.trim().toLowerCase();
+  const slash = { '/ready': true, '/r': true, '/hold': false, '/h': false }[line];
+  if (slash !== undefined) return { ready: slash, said: false };
+  const word = { r: true, rdy: true, ready: true, hold: false }[line];
+  return word === undefined ? null : { ready: word, said: true };
+}
+
 export function chronoCommand(text) {
   const match = /^\/c(?:\s+(.*))?$/i.exec(text.trim());
   if (!match) return null;

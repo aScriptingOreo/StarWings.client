@@ -55,6 +55,16 @@ export function keep(key, value) {
   sessionStorage.setItem(key, JSON.stringify(value));
 }
 
+/** Like `recall`/`keep`, but kept across app restarts (localStorage): what's folded, column widths. */
+export function remembered(key, fallback) {
+  const saved = localStorage.getItem(key);
+  return saved == null ? fallback : JSON.parse(saved);
+}
+
+export function remember(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
 /** Display name for a feed entry: a member, or you when the roster doesn't list them. */
 export function nameOf(wing, memberId) {
   return wing?.members.find((member) => member.memberId === memberId)?.displayName ?? 'YOU';

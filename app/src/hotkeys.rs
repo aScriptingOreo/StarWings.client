@@ -1,15 +1,28 @@
-//! Mouse hotkeys ("Alt+Mouse4"). RegisterHotKey, behind the global-shortcut plugin, only knows
-//! keys. Middle/side buttons come from Raw Input on a hidden message-only window instead of a
-//! global hook: tao already imports the Raw Input calls, so this adds nothing new to the exe's
-//! import table that antivirus heuristics could single out (a SetWindowsHookEx mouse hook would).
-//! Raw Input only observes: the game sees the click too, so bind a combination it doesn't use.
+//! Hotkeys through Raw Input on Windows: keys ("Ctrl+Shift+Y") and middle/side mouse buttons
+//! ("Alt+Mouse4"), seen on a hidden message-only window (RIDEV_INPUTSINK).
+//!
+//! Not RegisterHotKey (the global-shortcut plugin, still used elsewhere): games commonly register
+//! their own keyboard Raw Input with RIDEV_NOHOTKEYS, which turns every RegisterHotKey hotkey
+//! off while the game is in front, so keys did nothing in game while mouse buttons worked.
+//! Not a global hook either: tao already imports the Raw Input calls, so this adds nothing new
+//! to the exe's import table that antivirus heuristics could single out (SetWindowsHookEx would).
+//! Raw Input only observes: the game sees the press too, so bind a combination it doesn't use.
+//! Keys match by scan code, i.e. the physical key, like the KeyboardEvent.code names Settings
+//! records, whatever the keyboard layout.
 
 use crate::state::Hotkey;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Binding {
+pub enum Input {
     /// 3 middle, 4 back, 5 forward.
-    pub button: u8,
+    Mouse(u8),
+    /// Set 1 scan code; `e0` for the extended keys (arrows, Insert, NumpadEnter, ...).
+    Key { scan: u16, e0: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Binding {
+    pub input: Input,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -17,33 +30,164 @@ pub struct Binding {
     pub which: Hotkey,
 }
 
-/// `Some` for "Mouse3/4/5" with optional modifiers; keyboard accelerators give `None`.
+/// `Some` for a mouse button, or (Windows only) a key, with optional modifiers. `None` leaves
+/// the accelerator to the global-shortcut plugin.
 pub fn parse(accelerator: &str, which: Hotkey) -> Option<Binding> {
-    let mut binding = Binding {
-        button: 0,
-        ctrl: false,
-        alt: false,
-        shift: false,
-        win: false,
-        which,
-    };
+    let (mut ctrl, mut alt, mut shift, mut win) = (false, false, false, false);
+    let mut input = None;
     for part in accelerator
         .split('+')
         .map(|part| part.trim().to_ascii_lowercase())
     {
         match part.as_str() {
-            "ctrl" | "control" => binding.ctrl = true,
-            "alt" | "option" => binding.alt = true,
-            "shift" => binding.shift = true,
-            "super" | "win" | "meta" | "cmd" | "command" => binding.win = true,
-            "mouse3" => binding.button = 3,
-            "mouse4" => binding.button = 4,
-            "mouse5" => binding.button = 5,
-            _ => return None,
+            "ctrl" | "control" => ctrl = true,
+            "alt" | "option" => alt = true,
+            "shift" => shift = true,
+            "super" | "win" | "meta" | "cmd" | "command" => win = true,
+            name if input.is_none() => input = Some(named(name)?),
+            _ => return None, // two keys
         }
     }
-    (binding.button != 0).then_some(binding)
+    Some(Binding {
+        input: input?,
+        ctrl,
+        alt,
+        shift,
+        win,
+        which,
+    })
 }
+
+fn named(name: &str) -> Option<Input> {
+    match name {
+        "mouse3" => return Some(Input::Mouse(3)),
+        "mouse4" => return Some(Input::Mouse(4)),
+        "mouse5" => return Some(Input::Mouse(5)),
+        _ if !cfg!(windows) => return None,
+        _ => {}
+    }
+    // KeyboardEvent.code, with or without its Key/Digit prefix ("KeyY" and "Y" alike).
+    let name = name
+        .strip_prefix("key")
+        .filter(|rest| rest.len() == 1)
+        .or_else(|| name.strip_prefix("digit"))
+        .unwrap_or(name);
+    KEYS.iter()
+        .find(|(key, ..)| *key == name)
+        .map(|&(_, scan, e0)| Input::Key { scan, e0 })
+}
+
+/// KeyboardEvent.code names (lowercase, Key/Digit prefixes dropped) → Set 1 scan code, E0 flag.
+// ponytail: US-physical table of the keys people bind; add rows if someone needs another.
+const KEYS: &[(&str, u16, bool)] = &[
+    ("escape", 0x01, false),
+    ("1", 0x02, false),
+    ("2", 0x03, false),
+    ("3", 0x04, false),
+    ("4", 0x05, false),
+    ("5", 0x06, false),
+    ("6", 0x07, false),
+    ("7", 0x08, false),
+    ("8", 0x09, false),
+    ("9", 0x0A, false),
+    ("0", 0x0B, false),
+    ("minus", 0x0C, false),
+    ("equal", 0x0D, false),
+    ("backspace", 0x0E, false),
+    ("tab", 0x0F, false),
+    ("q", 0x10, false),
+    ("w", 0x11, false),
+    ("e", 0x12, false),
+    ("r", 0x13, false),
+    ("t", 0x14, false),
+    ("y", 0x15, false),
+    ("u", 0x16, false),
+    ("i", 0x17, false),
+    ("o", 0x18, false),
+    ("p", 0x19, false),
+    ("bracketleft", 0x1A, false),
+    ("bracketright", 0x1B, false),
+    ("enter", 0x1C, false),
+    ("a", 0x1E, false),
+    ("s", 0x1F, false),
+    ("d", 0x20, false),
+    ("f", 0x21, false),
+    ("g", 0x22, false),
+    ("h", 0x23, false),
+    ("j", 0x24, false),
+    ("k", 0x25, false),
+    ("l", 0x26, false),
+    ("semicolon", 0x27, false),
+    ("quote", 0x28, false),
+    ("backquote", 0x29, false),
+    ("backslash", 0x2B, false),
+    ("z", 0x2C, false),
+    ("x", 0x2D, false),
+    ("c", 0x2E, false),
+    ("v", 0x2F, false),
+    ("b", 0x30, false),
+    ("n", 0x31, false),
+    ("m", 0x32, false),
+    ("comma", 0x33, false),
+    ("period", 0x34, false),
+    ("slash", 0x35, false),
+    ("numpadmultiply", 0x37, false),
+    ("space", 0x39, false),
+    ("capslock", 0x3A, false),
+    ("f1", 0x3B, false),
+    ("f2", 0x3C, false),
+    ("f3", 0x3D, false),
+    ("f4", 0x3E, false),
+    ("f5", 0x3F, false),
+    ("f6", 0x40, false),
+    ("f7", 0x41, false),
+    ("f8", 0x42, false),
+    ("f9", 0x43, false),
+    ("f10", 0x44, false),
+    ("scrolllock", 0x46, false),
+    ("numpad7", 0x47, false),
+    ("numpad8", 0x48, false),
+    ("numpad9", 0x49, false),
+    ("numpadsubtract", 0x4A, false),
+    ("numpad4", 0x4B, false),
+    ("numpad5", 0x4C, false),
+    ("numpad6", 0x4D, false),
+    ("numpadadd", 0x4E, false),
+    ("numpad1", 0x4F, false),
+    ("numpad2", 0x50, false),
+    ("numpad3", 0x51, false),
+    ("numpad0", 0x52, false),
+    ("numpaddecimal", 0x53, false),
+    ("intlbackslash", 0x56, false),
+    ("f11", 0x57, false),
+    ("f12", 0x58, false),
+    ("f13", 0x64, false),
+    ("f14", 0x65, false),
+    ("f15", 0x66, false),
+    ("f16", 0x67, false),
+    ("f17", 0x68, false),
+    ("f18", 0x69, false),
+    ("f19", 0x6A, false),
+    ("f20", 0x6B, false),
+    ("f21", 0x6C, false),
+    ("f22", 0x6D, false),
+    ("f23", 0x6E, false),
+    ("f24", 0x76, false),
+    ("numpadenter", 0x1C, true),
+    ("numpaddivide", 0x35, true),
+    ("printscreen", 0x37, true),
+    ("home", 0x47, true),
+    ("arrowup", 0x48, true),
+    ("pageup", 0x49, true),
+    ("arrowleft", 0x4B, true),
+    ("arrowright", 0x4D, true),
+    ("end", 0x4F, true),
+    ("arrowdown", 0x50, true),
+    ("pagedown", 0x51, true),
+    ("insert", 0x52, true),
+    ("delete", 0x53, true),
+    ("contextmenu", 0x5D, true),
+];
 
 #[cfg(windows)]
 pub use raw::{pause, set};
@@ -62,7 +206,7 @@ pub fn pause(_paused: bool) {}
 
 #[cfg(windows)]
 mod raw {
-    use super::Binding;
+    use super::{Binding, Input};
     use crate::state::Hotkey;
     use std::sync::{
         Mutex, OnceLock,
@@ -78,7 +222,7 @@ mod raw {
                     GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
                 },
                 RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK,
-                RIM_TYPEMOUSE, RegisterRawInputDevices,
+                RIM_TYPEKEYBOARD, RIM_TYPEMOUSE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
@@ -89,17 +233,22 @@ mod raw {
 
     /// RAWMOUSE.usButtonFlags bits for the buttons we bind.
     const BUTTONS: [(u16, u8); 3] = [(0x0010, 3), (0x0040, 4), (0x0100, 5)];
+    /// RAWKEYBOARD.Flags bits.
+    const KEY_BREAK: u16 = 1;
+    const KEY_E0: u16 = 2;
 
     // ponytail: process-wide statics; a window procedure gets no context pointer.
     static BINDINGS: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
     static ON_PRESS: OnceLock<fn(Hotkey)> = OnceLock::new();
     static PAUSED: AtomicBool = AtomicBool::new(false);
     static STARTED: OnceLock<()> = OnceLock::new();
+    /// Keys held down, so auto-repeat fires a hotkey once per press.
+    static DOWN: Mutex<Vec<Input>> = Mutex::new(Vec::new());
 
     /// Replaces the bindings; starts listening the first time there are any.
     pub fn set(bindings: Vec<Binding>, on_press: fn(Hotkey)) -> Result<(), &'static str> {
         let any = !bindings.is_empty();
-        *BINDINGS.lock().expect("mouse bindings") = bindings;
+        *BINDINGS.lock().expect("hotkey bindings") = bindings;
         let _ = ON_PRESS.set(on_press);
         if any {
             STARTED.get_or_init(|| {
@@ -115,9 +264,9 @@ mod raw {
     }
 
     fn run() {
-        let class: Vec<u16> = "StarWingMouse\0".encode_utf16().collect();
-        // SAFETY: a message-only window that receives mouse Raw Input from anywhere
-        // (RIDEV_INPUTSINK), with its message loop on this thread.
+        let class: Vec<u16> = "StarWingHotkeys\0".encode_utf16().collect();
+        // SAFETY: a message-only window that receives mouse and keyboard Raw Input from
+        // anywhere (RIDEV_INPUTSINK), with its message loop on this thread.
         unsafe {
             let module = GetModuleHandleW(std::ptr::null());
             let mut window_class: WNDCLASSW = std::mem::zeroed();
@@ -139,16 +288,21 @@ mod raw {
                 module,
                 std::ptr::null(),
             );
-            let device = RAWINPUTDEVICE {
+            let device = |usage| RAWINPUTDEVICE {
                 usUsagePage: 0x01, // generic desktop
-                usUsage: 0x02,     // mouse
+                usUsage: usage,
                 dwFlags: RIDEV_INPUTSINK,
                 hwndTarget: window,
             };
+            let devices = [device(0x02), device(0x06)]; // mouse, keyboard
             if window.is_null()
-                || RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) == 0
+                || RegisterRawInputDevices(
+                    devices.as_ptr(),
+                    devices.len() as u32,
+                    size_of::<RAWINPUTDEVICE>() as u32,
+                ) == 0
             {
-                eprintln!("mouse hotkeys: Raw Input registration failed");
+                eprintln!("hotkeys: Raw Input registration failed");
                 return;
             }
             let mut message: MSG = std::mem::zeroed();
@@ -167,7 +321,7 @@ mod raw {
         if message == WM_INPUT && !PAUSED.load(Ordering::Relaxed) {
             let mut input: RAWINPUT = unsafe { std::mem::zeroed() };
             let mut size = size_of::<RAWINPUT>() as u32;
-            // SAFETY: lparam is the HRAWINPUT of this WM_INPUT; mouse input fits RAWINPUT.
+            // SAFETY: lparam is the HRAWINPUT of this WM_INPUT; mouse and keyboard input fit RAWINPUT.
             let read = unsafe {
                 GetRawInputData(
                     lparam as _,
@@ -177,13 +331,9 @@ mod raw {
                     size_of::<RAWINPUTHEADER>() as u32,
                 )
             };
-            if read != u32::MAX && input.header.dwType == RIM_TYPEMOUSE {
-                // usButtonFlags is the low half of ulButtons.
-                // SAFETY: dwType says the union holds mouse data.
-                let flags = unsafe { input.data.mouse.Anonymous.ulButtons } as u16;
-                for (bit, button) in BUTTONS {
-                    if flags & bit != 0
-                        && let Some(which) = matching(button)
+            if read != u32::MAX {
+                for pressed in pressed(&input) {
+                    if let Some(which) = matching(pressed)
                         && let Some(&on_press) = ON_PRESS.get()
                     {
                         std::thread::spawn(move || on_press(which));
@@ -195,13 +345,49 @@ mod raw {
         unsafe { DefWindowProcW(window, message, wparam, lparam) }
     }
 
+    /// Buttons and keys that just went down in this input (key auto-repeat left out).
+    fn pressed(input: &RAWINPUT) -> Vec<Input> {
+        if input.header.dwType == RIM_TYPEMOUSE {
+            // usButtonFlags is the low half of ulButtons.
+            // SAFETY: dwType says the union holds mouse data.
+            let flags = unsafe { input.data.mouse.Anonymous.ulButtons } as u16;
+            return BUTTONS
+                .iter()
+                .filter(|(bit, _)| flags & bit != 0)
+                .map(|&(_, button)| Input::Mouse(button))
+                .collect();
+        }
+        if input.header.dwType != RIM_TYPEKEYBOARD {
+            return Vec::new();
+        }
+        // SAFETY: dwType says the union holds keyboard data.
+        let keyboard = unsafe { input.data.keyboard };
+        if keyboard.MakeCode == 0 || keyboard.MakeCode == 0xFF {
+            return Vec::new(); // fake keys some drivers send alongside real ones
+        }
+        let key = Input::Key {
+            scan: keyboard.MakeCode,
+            e0: keyboard.Flags & KEY_E0 != 0,
+        };
+        let mut down = DOWN.lock().expect("keys down");
+        if keyboard.Flags & KEY_BREAK != 0 {
+            down.retain(|held| *held != key);
+            Vec::new()
+        } else if down.contains(&key) {
+            Vec::new() // auto-repeat
+        } else {
+            down.push(key);
+            vec![key]
+        }
+    }
+
     fn held(key: u16) -> bool {
         // SAFETY: plain Win32 query.
         let state = unsafe { GetAsyncKeyState(key as i32) };
         state as u16 & 0x8000 != 0
     }
 
-    fn matching(button: u8) -> Option<Hotkey> {
+    fn matching(input: Input) -> Option<Hotkey> {
         let (ctrl, alt, shift) = (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT));
         let win = held(VK_LWIN) || held(VK_RWIN);
         BINDINGS
@@ -209,7 +395,7 @@ mod raw {
             .ok()?
             .iter()
             .find(|binding| {
-                binding.button == button
+                binding.input == input
                     && (binding.ctrl, binding.alt, binding.shift, binding.win)
                         == (ctrl, alt, shift, win)
             })
@@ -222,19 +408,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mouse_accelerators_parse_and_keyboard_ones_do_not() {
+    fn mouse_accelerators_parse() {
         let binding = parse("Alt+Mouse4", Hotkey::Chat).unwrap();
         assert_eq!(
-            (binding.button, binding.alt, binding.ctrl),
-            (4, true, false)
+            (binding.input, binding.alt, binding.ctrl),
+            (Input::Mouse(4), true, false)
         );
         assert_eq!(
-            parse("ctrl+shift+mouse5", Hotkey::Interact).unwrap().button,
-            5
+            parse("ctrl+shift+mouse5", Hotkey::Interact).unwrap().input,
+            Input::Mouse(5)
         );
-        assert_eq!(parse("Mouse3", Hotkey::ReadyYes).unwrap().button, 3);
-        assert!(parse("Ctrl+Shift+Space", Hotkey::Interact).is_none());
+        assert_eq!(
+            parse("Mouse3", Hotkey::ReadyYes).unwrap().input,
+            Input::Mouse(3)
+        );
         assert!(parse("Alt", Hotkey::Interact).is_none());
         assert!(parse("Mouse1", Hotkey::Interact).is_none());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn key_accelerators_parse_to_scan_codes() {
+        let binding = parse("Ctrl+Shift+Space", Hotkey::Interact).unwrap();
+        assert_eq!(
+            (binding.input, binding.ctrl, binding.shift, binding.alt),
+            (
+                Input::Key {
+                    scan: 0x39,
+                    e0: false
+                },
+                true,
+                true,
+                false
+            )
+        );
+        // Recorded names drop KeyboardEvent.code's Key/Digit prefixes; both forms work.
+        assert_eq!(
+            parse("Alt+Y", Hotkey::Chat),
+            parse("Alt+KeyY", Hotkey::Chat)
+        );
+        assert_eq!(parse("F5", Hotkey::Chat), parse("f5", Hotkey::Chat));
+        assert_eq!(
+            parse("Ctrl+5", Hotkey::Chat).unwrap().input,
+            parse("Ctrl+Digit5", Hotkey::Chat).unwrap().input
+        );
+        assert_eq!(
+            parse("ArrowUp", Hotkey::Chat).unwrap().input,
+            Input::Key {
+                scan: 0x48,
+                e0: true
+            }
+        );
+        assert!(parse("Ctrl+Y+U", Hotkey::Chat).is_none());
+        assert!(parse("Ctrl+NoSuchKey", Hotkey::Chat).is_none());
     }
 }

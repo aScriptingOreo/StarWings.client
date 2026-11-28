@@ -1,6 +1,7 @@
 <script>
   import Panel from './Panel.svelte';
   import Tag from './Tag.svelte';
+  import { typed, unfold } from '../lib/move.js';
 
   /**
    * Titled panel for the main window; `actions` sits at the right end of the title line.
@@ -12,7 +13,7 @@
 
 <div class="section">
   <Panel {accent}>
-    <div class="title" class:closed={!open} style:--accent={accent}>
+    <div class="title" class:closed={!open} style:--accent={accent} data-typed in:typed|global>
       <Tag text={title} color={accent} size={13} />
       {#if ontoggle}
         <button class="chevron" class:open title={open ? 'Collapse' : 'Expand'} onclick={ontoggle}>
@@ -23,7 +24,9 @@
       {#if stats}<span class="stats">{@render stats()}</span><span class="line short"></span>{/if}
       {#if actions}{@render actions()}{/if}
     </div>
-    {#if open}{@render children()}{/if}
+    <!-- The body travels open when its page comes on screen or it unfolds, and shut when it folds
+      (out is local, so a page going away never waits for it). -->
+    {#if open}<div in:unfold|global out:unfold>{@render children()}</div>{/if}
   </Panel>
 </div>
 
