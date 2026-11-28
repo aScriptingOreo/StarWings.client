@@ -22,6 +22,7 @@ const OVERLAY_HOME: [i32; 2] = [40, 40];
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let core = Core::new(&handle);
@@ -42,6 +43,14 @@ fn main() {
             restore_main(&handle, settings.main_window);
             apply_windows(&handle, None, &settings);
             tray(&handle)?;
+            if !cfg!(debug_assertions) {
+                let handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = update(&handle).await {
+                        eprintln!("update check failed: {error}");
+                    }
+                });
+            }
             std::thread::spawn(move || ticker(handle));
             Ok(())
         })
@@ -93,6 +102,18 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("run StarWing");
+}
+
+/// Installs a newer GitHub release, if there is one, and restarts into it. On Windows the
+/// installer closes this process itself.
+// ponytail: silent at startup; add a "restart to update" prompt if mid-session restarts annoy.
+async fn update(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
+    use tauri_plugin_updater::UpdaterExt;
+    if let Some(update) = app.updater()?.check().await? {
+        update.download_and_install(|_, _| {}, || {}).await?;
+        app.restart();
+    }
+    Ok(())
 }
 
 /// Pushes the snapshot to every window when it changes; saves settings now and then.

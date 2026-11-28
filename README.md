@@ -44,3 +44,9 @@ npm run build                     # target/release/starwing(.exe) plus an instal
 ```
 
 The tests use a local fake telemetry service. GitHub Actions builds the Windows EXE and installer and the Linux AppImage as workflow artifacts. Set the optional build-time `STARWING_SERVER` to change the default service URL.
+
+## Releases and updates
+
+Push a version tag to release: `git tag v0.2.0 && git push origin v0.2.0`. The tag is the version (no file to bump). CI builds the signed NSIS installer and AppImage, publishes them as a GitHub release with a `latest.json` update manifest, then deletes all but the two newest releases and workflow artifacts.
+
+Release builds (installer or AppImage) check `releases/latest/download/latest.json` at startup, install a newer version and restart. The portable `StarWing.exe` doesn't update itself. Bundles are signed with the key in the `TAURI_SIGNING_PRIVATE_KEY` repo secret (no password); its public half is `plugins.updater.pubkey` in `app/tauri.conf.json`. Lose the private key and installed apps can't update any more, so keep a copy somewhere safe.
