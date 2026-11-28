@@ -52,3 +52,8 @@ Push a version tag to release: `git tag v0.2.0 && git push origin v0.2.0`. The t
 Tag builds check `releases/latest/download/latest.json` at startup, install a newer version and restart (`STARWING_UPDATES` set at compile time; local and branch builds never update themselves). The portable `StarWing.exe` doesn't update itself.
 
 Every bundle is signed: once the updater is configured, Tauri won't bundle without the private key. The key pair lives in `.keys/` (git-ignored, never commit it) and `npm run build` (`build.mjs`) signs with it; CI uses the same key from the `TAURI_SIGNING_PRIVATE_KEY` repo secret (no password). The public half is `plugins.updater.pubkey` in `app/tauri.conf.json`. Lose the private key and installed apps can't update any more, so keep a copy somewhere safe.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): use, fork, modify and share StarWing for any noncommercial purpose. Selling it or using it commercially is not allowed. Keep the `Required Notice:` line and the license with any copy you pass on. The bundled Barlow Condensed font keeps its own SIL Open Font License.
+

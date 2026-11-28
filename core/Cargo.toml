@@ -4,6 +4,7 @@ description = "StarWing's data side: game feed, Game.log, account API and the wi
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 futures-util = { version = "0.3", features = ["sink"] }
