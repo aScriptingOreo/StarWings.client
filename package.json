@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "node build.mjs",
     "vite": "vite",
     "vite:build": "vite build",
     "check": "svelte-check --workspace ui"

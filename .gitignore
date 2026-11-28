@@ -4,6 +4,11 @@
 .env
 .env.*
 !.env.example
-/node_modules/
+node_modules/
 /ui/dist/
 /app/gen/
+
+# Updater signing keys. Never commit: anyone with the private key can push updates to every install.
+/.keys/
+*.key
+*.key.pub

@@ -50,14 +50,14 @@ jobs:
       - name: Build the Tauri app
         shell: bash
         env:
-          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # Every bundle is signed: with the updater configured, Tauri won't build without the key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           args="--bundles ${{ runner.os == 'Windows' && 'nsis' || 'appimage' }}"
           if [[ $GITHUB_REF == refs/tags/v* ]]; then
-            # The tag is the version; the updater checks the bundle's signature against tauri.conf.json's pubkey.
-            # Tauri signs whenever the key variable exists, so only release builds get it.
-            TAURI_SIGNING_PRIVATE_KEY="$SIGNING_KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-              npx tauri build $args --config "{\"version\":\"${GITHUB_REF_NAME#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+            # The tag is the version, and only release builds check for updates (`update()` in main.rs).
+            STARWING_UPDATES=1 npx tauri build $args --config "{\"version\":\"${GITHUB_REF_NAME#v}\"}"
           else
             npx tauri build $args
           fi

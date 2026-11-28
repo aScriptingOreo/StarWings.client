@@ -43,7 +43,8 @@ fn main() {
             restore_main(&handle, settings.main_window);
             apply_windows(&handle, None, &settings);
             tray(&handle)?;
-            if !cfg!(debug_assertions) {
+            // Only tag builds (CI sets this) update themselves, so local builds stay put.
+            if option_env!("STARWING_UPDATES").is_some() {
                 let handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(error) = update(&handle).await {
