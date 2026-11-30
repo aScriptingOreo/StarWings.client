@@ -14,7 +14,8 @@
   import TelemetrySetup from './pages/TelemetrySetup.svelte';
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
-  import { app, call, recall, keep } from './lib/store.svelte.js';
+  import Scanning from './hud/Scanning.svelte';
+  import { app, call, remembered, remember } from './lib/store.svelte.js';
   import { show } from './lib/move.js';
 
   const TABS = [
@@ -30,33 +31,42 @@
     ['tools', 'TOOLS'],
     ['missions', 'MISSIONS'],
   ];
-  // The window prints in (lib/move.js `show`) once the boot card is done and the first view is in.
+  // The window prints in (lib/move.js `show`) once the boot card is done and the saved session is
+  // back (`restoring`), so it opens straight on the remembered tab, ORG VIEW included. A slow
+  // server gets RESTORE_WAIT after the boot card before the window opens anyway.
+  const RESTORE_WAIT = 4000;
   let booted = $state(false);
   let live = $state(false);
+  let waited = $state(false);
   $effect(() => {
-    if (app.view && booted && !live) {
+    if (!booted) return;
+    const timer = setTimeout(() => (waited = true), RESTORE_WAIT);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    if (app.view && booted && (!app.view.restoring || waited) && !live) {
       show();
       live = true;
     }
   });
   let view = $derived(live ? app.view : null);
-  // `?tab=org` opens a tab directly (handy for previews).
-  let tab = $state(new URLSearchParams(location.search).get('tab') ?? recall('tab', 'me'));
-  $effect(() => keep('tab', tab));
+  // The tab you last picked, remembered across restarts. `?tab=org` opens one directly (previews).
+  let picked = $state(new URLSearchParams(location.search).get('tab') ?? remembered('tab', 'me'));
+  $effect(() => remember('tab', picked));
   // Other pages can send you to a tab (a contract line → its mission, lib/missions.svelte.js).
   $effect(() => {
     if (!jump.tab) return;
     show();
-    tab = jump.tab;
+    picked = jump.tab;
     jump.tab = null;
   });
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
+  // Without an org only ME (the org picker), TOOLS and MISSIONS exist. A tab that needs the org
+  // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
+  let tab = $derived(inOrg || picked === 'tools' || picked === 'missions' ? picked : 'me');
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
-  // Without an org only ME (the org picker), TOOLS and MISSIONS exist; the org and settings tabs reload the roster.
-  $effect(() => {
-    if (view && !inOrg && tab !== 'tools' && tab !== 'missions') tab = 'me';
-  });
+  // The org and settings tabs reload the roster.
   // Ctrl+R fetches game data again instead of reloading the window.
   function keydown(event) {
     if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'r') {
@@ -75,7 +85,7 @@
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (tab = next))} />
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
     <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
@@ -101,10 +111,18 @@
     </div>
   </div>
   {#if view.telemetrySetup}<TelemetrySetup />{/if}
+{:else if booted}
+  <!-- Boot card done, saved session still coming back: a status plate instead of a blank window. -->
+  <div class="restoring" data-tauri-drag-region><Scanning text="RESTORING" small="復元中" /></div>
 {/if}
 <Boot ondone={() => (booted = true)} />
 
 <style>
+  .restoring {
+    height: 100vh;
+    padding-top: calc(50vh - 60px);
+    box-sizing: border-box;
+  }
   .window {
     height: 100vh;
     display: flex;

@@ -3,7 +3,7 @@
   import Status from '../hud/Status.svelte';
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
-  import { app, call, openUrl, setSettings } from '../lib/store.svelte.js';
+  import { app, appVersion, call, openUrl, setSettings } from '../lib/store.svelte.js';
   import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
 
   let view = $derived(app.view);
@@ -28,6 +28,9 @@
     }
     setSettings({ hotkeys });
   }
+
+  let version = $state('');
+  appVersion().then((value) => (version = value));
 </script>
 
 {#snippet slider(label, key, min, max, step = 0.01)}
@@ -150,6 +153,11 @@
   </Section>
   <Pilot />
 {/if}
+
+<Section title="ABOUT">
+  <!-- Quote this in bug reports: it's the release tag (lib/store.svelte.js `appVersion`). -->
+  <Status label="VERSION" value={version ? `StarWing ${version}` : '–'} />
+</Section>
 
 <style>
   .path {

@@ -31,6 +31,9 @@ export function call(command, args = {}) {
   return invoke(command, args).catch((error) => console.error(command, error));
 }
 
+/** This build's version, e.g. `0.1.3` (`0.1.3 dev` for local builds); `preview` in the browser. */
+export const appVersion = () => (inTauri ? invoke('app_version') : Promise.resolve('preview'));
+
 export function setSettings(patch) {
   const settings = { ...app.view.settings, ...patch };
   if (!inTauri) app.view.settings = settings;

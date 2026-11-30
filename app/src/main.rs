@@ -125,6 +125,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            app_version,
             sign_in,
             cancel_sign_in,
             sign_out,
@@ -689,6 +690,18 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
 #[tauri::command]
 fn sync_data(app: AppHandle) {
     with_core(&app, Core::refresh_data);
+}
+
+/// The app's version, shown in SETTINGS: the release tag on CI builds (`tauri build --config`),
+/// marked "dev" on builds that don't self-update.
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    let version = app.package_info().version.to_string();
+    if option_env!("STARWING_UPDATES").is_some() {
+        version
+    } else {
+        format!("{version} dev")
+    }
 }
 
 /// The title bar's close button.

@@ -92,6 +92,7 @@ export function mock() {
     server: 'https://starwing.dev',
     origin: 'https://starwing.dev/',
     busy: false,
+    restoring: new URLSearchParams(location.search).has('restoring'),
     pairing: null,
     message: null,
     session: {

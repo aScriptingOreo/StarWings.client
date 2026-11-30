@@ -224,6 +224,8 @@ enum AccountEvent {
     Org(Option<OrgDetails>),
     Expired,
     Error(String),
+    /// Startup found no saved session.
+    NoSession,
 }
 
 struct Live {
@@ -249,6 +251,9 @@ pub struct Core {
     pairing: Option<(String, Url)>,
     pub message: Option<String>,
     account_task: Option<JoinHandle<()>>,
+    /// The saved session is being restored at startup and its result isn't applied yet: the
+    /// window waits for it, so it opens straight on the remembered tab.
+    restoring: bool,
     events: mpsc::Receiver<AccountEvent>,
     notify: mpsc::Sender<AccountEvent>,
     game: watch::Receiver<game::GameState>,
@@ -316,6 +321,7 @@ impl Core {
             pairing: None,
             message: None,
             account_task: None,
+            restoring: false,
             events,
             notify,
             game,
@@ -364,6 +370,7 @@ impl Core {
             return;
         };
         self.api = Some(api.clone());
+        self.restoring = true;
         let notify = self.notify.clone();
         self.account_task = Some(self.runtime.spawn(async move {
             let reader = api.clone();
@@ -371,15 +378,17 @@ impl Core {
                 .await
                 .ok()
                 .flatten();
-            if let Some(token) = token {
-                // Game data at startup, next to (not after) the profile and Discord joins.
-                tokio::spawn(sync_data(api.clone(), token.clone()));
-                let event = match api.profile(&token).await {
-                    Ok(profile) => AccountEvent::SignedIn(token, profile),
-                    Err(error) => profile_error(error),
-                };
-                let _ = notify.send(event);
-            }
+            let Some(token) = token else {
+                let _ = notify.send(AccountEvent::NoSession);
+                return;
+            };
+            // Game data at startup, next to (not after) the profile and Discord joins.
+            tokio::spawn(sync_data(api.clone(), token.clone()));
+            let event = match api.profile(&token).await {
+                Ok(profile) => AccountEvent::SignedIn(token, profile),
+                Err(error) => profile_error(error),
+            };
+            let _ = notify.send(event);
         }));
     }
 
@@ -453,6 +462,7 @@ impl Core {
     }
 
     pub fn abort_account(&mut self) {
+        self.restoring = false;
         if let Some(task) = self.account_task.take() {
             task.abort();
         }
@@ -485,7 +495,10 @@ impl Core {
     /// Applies finished account work and reacts to the wing link. Called every tick.
     pub fn tick(&mut self) {
         while let Ok(event) = self.events.try_recv() {
+            // Whatever the restore task sends first is its result.
+            self.restoring = false;
             match event {
+                AccountEvent::NoSession => {}
                 AccountEvent::Pairing(code, url) => self.pairing = Some((code, url)),
                 AccountEvent::SignedIn(token, profile) => {
                     self.pairing = None;
@@ -803,6 +816,7 @@ impl Core {
             server: self.settings.server.clone(),
             origin: self.origin(),
             busy: self.account_busy(),
+            restoring: self.restoring,
             pairing: self.pairing.as_ref().map(|(code, url)| PairingView {
                 code: code.clone(),
                 url: url.to_string(),
@@ -887,6 +901,7 @@ pub struct View {
     server: String,
     origin: Option<String>,
     busy: bool,
+    restoring: bool,
     pairing: Option<PairingView>,
     message: Option<String>,
     session: Option<SessionView>,
