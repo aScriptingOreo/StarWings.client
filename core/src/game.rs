@@ -725,6 +725,9 @@ impl GameState {
 }
 
 fn model(raw: &str) -> Option<String> {
+    if let Some(name) = crate::strings::class_name(raw) {
+        return short_label(name);
+    }
     let (_, name) = raw.split_once('_').unwrap_or(("", raw));
     short_label(&name.replace('_', " "))
 }

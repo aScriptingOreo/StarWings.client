@@ -1,16 +1,32 @@
 //! Display names for the location codes Game.log writes. The table comes from the game's
 //! StarMapObject records and English localization (`scripts/locations.py`); the log uses
-//! several other naming shapes, mapped onto those records here.
+//! several other naming shapes, mapped onto those records here. Rows are
+//! `code<TAB>name` or `code<TAB>key<TAB>name`; with a key, the downloaded game strings
+//! (`strings`) win over the stored English name.
 use std::{collections::HashMap, sync::OnceLock};
 
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static TABLE: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+type Table = HashMap<&'static str, (&'static str, &'static str)>;
+
+fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
         include_str!("../../assets/locations.tsv")
             .lines()
-            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|line| {
+                let mut columns = line.split('\t');
+                let code = columns.next()?;
+                let (key, name) = match (columns.next()?, columns.next()) {
+                    (key, Some(name)) => (key, name),
+                    (name, None) => ("", name),
+                };
+                Some((code, (key, name)))
+            })
             .collect()
     })
+}
+
+fn display(&(key, name): &(&str, &'static str)) -> String {
+    crate::strings::get(key).unwrap_or(name).to_string()
 }
 
 /// Rest stop and jump point shorthands in station exterior names.
@@ -103,18 +119,18 @@ fn candidates(code: &str) -> Vec<String> {
 pub fn name(code: &str) -> String {
     let table = table();
     for candidate in candidates(code) {
-        if let Some(name) = table.get(candidate.as_str()) {
-            return (*name).to_string();
+        if let Some(row) = table.get(candidate.as_str()) {
+            return display(row);
         }
         // `nyx_levski` for `levski`: the shortest record ending in the name, so
         // `hospital_nyx_levski` doesn't win.
         let ending = format!("_{candidate}");
-        if let Some((_, name)) = table
+        if let Some((_, row)) = table
             .iter()
-            .filter(|(key, _)| key.ends_with(&ending))
-            .min_by_key(|(key, _)| key.len())
+            .filter(|(code, _)| code.ends_with(&ending))
+            .min_by_key(|(code, _)| code.len())
         {
-            return (*name).to_string();
+            return display(row);
         }
     }
     let lower = code.to_lowercase();

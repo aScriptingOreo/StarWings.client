@@ -68,7 +68,7 @@ const actor = (extra) => ({
 });
 
 const presence = (place, extra = {}) => ({ shard: 'pub_use1b_13165946_110', armistice: false, place, qt: null, ping: 165, ...extra });
-const missions = [{ id: 'm1', title: 'Orange lvl. contract: protect fuel tanks', objective: 'Rendezvous with ship' }];
+const missions = [{ id: 'm1', title: 'Yellow Level Contract: Routine Patrol <EM4>[100 Rep] [BP]*</EM4>', objective: 'Rendezvous with ship' }];
 const event = (kind, text, minutes, who = null) => ({
   at: new Date(Date.now() - minutes * 60_000).toISOString(),
   key: `${kind}-${minutes}`,
@@ -120,7 +120,7 @@ export function mock() {
       orgView: true,
       members: [
         member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', shipId: 'Drake_Corsair_2', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38 }) }),
+        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', shipId: 'Drake_Corsair_2', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38 }), stale: new URLSearchParams(location.search).has('stale') }),
         member('gunner', 'Remlco', ship({ role: 'Gunner', crewHealth: 64 }), 'Crusader'),
         member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', presence: presence('Port Olisar', { ping: 245 }) }),
         member('idle', 'Meistermind', null, null, { wingId: null }),
@@ -166,7 +166,7 @@ export function mock() {
         ready: { on: true, x: 0.5, y: 0.3, scale: 1 },
       },
       hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N' },
-      hudBackgroundTransparency: 0.2,
+      hudBackgroundTransparency: Number(new URLSearchParams(location.search).get('clear') ?? 0.2),
       telemetrySetupSeen: true,
       visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
       overlayDetailed: false,
@@ -184,6 +184,13 @@ export function mock() {
     telemetrySupported: true,
     wayland: false,
     linux: false,
+    dataBuild: 'sc-alpha-4.10.0.13220821',
+    dataVersion: 1,
+    dataSyncing: false,
+    strings: {
+      build: 'SC LIVE Build (release-2026-11-12-2c6c06f)',
+      pending: new URLSearchParams(location.search).has('stringsPending') ? 'SC LIVE Build (release-2026-11-28-0a1b2c3)' : null,
+    },
   };
   // `?member`: a plain member still waiting for a wing (no roster, no live link).
   if (new URLSearchParams(location.search).has('member')) {

@@ -37,6 +37,17 @@ export function setSettings(patch) {
   return call('set_settings', { settings });
 }
 
+/** A TOOLS data file (`mining`) or null before the first sync; the preview uses a small sample. */
+export async function gameData(file) {
+  if (inTauri) return (await call('game_data', { file })) ?? null;
+  const samples = {
+    mining: () => import('./mock-mining.json'),
+    crafting: () => import('./mock-crafting.json'),
+    missions: () => import('./mock-missions.json'),
+  };
+  return (await samples[file]?.())?.default ?? null;
+}
+
 export function openUrl(url) {
   if (inTauri) call('open_url', { url });
   else window.open(url, '_blank');

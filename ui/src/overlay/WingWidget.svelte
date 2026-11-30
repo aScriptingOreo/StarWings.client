@@ -26,7 +26,7 @@
       for (const member of wing.members) {
         if (member.memberId === view.ownId || !member.connected || !member.hud) continue;
         if (wing.orgView && member.wingId !== org?.wingId) continue;
-        people.push({ key: member.memberId, name: member.displayName, hud: member.hud, status: '', presence: member.presence });
+        people.push({ key: member.memberId, name: member.displayName, hud: member.hud, status: '', presence: member.presence, stale: member.stale });
       }
     }
     return people;
@@ -50,7 +50,7 @@
       {#each group as person, position (person.key)}
         <!-- Your own row never warns about your own shard. -->
         <Row name={person.name} hud={person.hud} presence={person.presence} {background}
-          myShard={person.key === 'you' ? null : view.local.presence.shard} crew={position > 0} />
+          myShard={person.key === 'you' ? null : view.local.presence.shard} crew={position > 0} stale={person.stale} />
       {/each}
     {/each}
   {/if}

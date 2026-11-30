@@ -1,16 +1,17 @@
 <script>
   import Panel from './Panel.svelte';
   import Badge from './Badge.svelte';
-  import Strip from './Strip.svelte';
   import Tag from './Tag.svelte';
   import Bar from './Bar.svelte';
   import Readout from './Readout.svelte';
   import NameLine from './NameLine.svelte';
   import Ping from './Ping.svelte';
-  import { mode, state, health } from '../lib/hud.js';
+  import Glyph from './Glyph.svelte';
+  import { mode, state, health, level, fixed, GREY } from '../lib/hud.js';
+  import { plain } from '../lib/markup.js';
 
-  /** Compact overlay panel: badge over a health strip; name, state and place, then vitals. */
-  let { name, hud, presence, myShard, background, crew = false } = $props();
+  /** Compact overlay panel: badge ringed by health, the number under it; name, state and place, then vitals. */
+  let { name, hud, presence, myShard, background, crew = false, stale = false } = $props();
 
   let [label, accent] = $derived(state(hud, ''));
 </script>
@@ -19,8 +20,9 @@
   <div class="row">
     {#if crew}<span class="arrow">↳</span>{/if}
     <div class="side">
-      <Badge mode={mode(hud)} size={0.8} />
-      <Strip value={health(hud)} width={30} />
+      <Badge mode={mode(hud)} size={0.8} health={health(hud)} />
+      <span class="hp" style:color={health(hud) == null ? GREY : level(health(hud))}>{fixed(health(hud))}</span>
+      {#if stale}<span title="Connection problem: showing their last known state"><Glyph kind="UNPLUGGED" size={15} /></span>{/if}
       {#if presence?.ping != null}<Ping ms={presence.ping} />{/if}
     </div>
     <div class="body">
@@ -35,10 +37,10 @@
           {#if hud.thirst != null}<Bar label="WATER" value={hud.thirst} />{/if}
         {:else if hud?.type === 'Ship' && !crew}
           {#if hud.hull != null}<Bar label="HULL" value={hud.hull} />{/if}
-          {#if hud.shields != null}<Bar label="SHD" value={hud.shields} />{/if}
+          <!-- {#if hud.shields != null}<Bar label="SHD" value={hud.shields} />{/if} shields read wrong for now -->
           {#if hud.quantum != null}<Bar label="QT" value={hud.quantum} />{/if}
         {/if}
-        {#if presence?.qt}<Readout label="QT" value={presence.qt.toUpperCase()} color="var(--cyan)" />{/if}
+        {#if presence?.qt}<Readout label="QT" value={plain(presence.qt).toUpperCase()} color="var(--cyan)" />{/if}
       </div>
     </div>
   </div>
@@ -53,6 +55,11 @@
   .arrow {
     color: var(--orange);
     font-size: 14px;
+  }
+  .hp {
+    margin-top: -2px;
+    font-size: 13px;
+    line-height: 1;
   }
   .side {
     display: flex;

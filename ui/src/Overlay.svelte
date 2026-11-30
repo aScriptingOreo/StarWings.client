@@ -61,11 +61,11 @@
         <button onclick={() => setMode('passive')}>Close</button>
       </div>
     {/if}
-    {#each WIDGETS as { id, label, component: Component } (id)}
+    {#each WIDGETS as { id, label, component: Component, update, hold } (id)}
       {@const layout = settings.overlayWidgets?.[id]}
       <!-- Chat mode opens the chat box even when the widget is hidden. -->
       {#if layout && (layout.on || (mode === 'layout' && !flow) || (mode === 'chat' && id === 'chat'))}
-        <Widget {id} {label} {layout} {mode} {flow}>
+        <Widget {id} {label} {layout} {mode} {flow} {update} {hold}>
           <Component {background} {mode} {layout} />
         </Widget>
       {/if}

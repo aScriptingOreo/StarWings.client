@@ -1,0 +1,290 @@
+<script>
+  import Section from '../hud/Section.svelte';
+  import NoData from './NoData.svelte';
+  import Search from '../hud/Search.svelte';
+  import Scanning from '../hud/Scanning.svelte';
+  import { revealer } from '../lib/reveal.svelte.js';
+  import { app, gameData, remembered, remember } from '../lib/store.svelte.js';
+  import { applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
+
+  // Blueprints from the game files (crafting.json); the math lives in lib/crafting.js.
+  let data = $state(null);
+  let build = $derived(app.view.dataVersion); // bumped by every sync that wrote files
+  $effect(() => {
+    build;
+    gameData('crafting')
+      .then((pack) => (data = pack))
+      .catch((error) => console.error('game_data', error));
+  });
+
+  // `?blueprint=<id>` picks one (previews).
+  let id = $state(new URLSearchParams(location.search).get('blueprint') ?? remembered('craftBlueprint', ''));
+  $effect(() => remember('craftBlueprint', id));
+
+  // Same item name twice (paint variants share names): the category tells them apart.
+  // Also found by category, any material it takes and any stat quality moves ("quantainium", "damage").
+  let items = $derived.by(() => {
+    const blueprints = data?.blueprints ?? [];
+    const count = {};
+    for (const { text } of blueprints) count[text.name] = (count[text.name] ?? 0) + 1;
+    return blueprints.map(({ id, text, category, cost }) => ({
+      id,
+      name: count[text.name] > 1 ? `${text.name} · ${category}` : text.name,
+      kind: category,
+      terms: [...new Set([category, ...termsOf(cost)])],
+    }));
+  });
+  /** Material and stat names anywhere in a recipe tree. */
+  function termsOf(node) {
+    if (node.kind) return [node.text.name];
+    return [...node.modifiers.map((m) => name(m.property)), ...node.options.flatMap(termsOf)];
+  }
+  let blueprint = $derived(data?.blueprints.find((entry) => entry.id === id));
+
+  // Typed qualities per blueprint, by material path (lib/crafting.js); unset means 500.
+  let typed = $state({});
+  let qualities = $derived(typed[id] ?? {});
+  const setQuality = (path, value) => (typed[id] = { ...qualities, [path]: value });
+  let out = $derived(blueprint && craft(blueprint.cost, qualities));
+  let sum = $derived(out ? totals(out.materials) : []);
+  let choice = $derived(blueprint && hasChoice(blueprint.cost));
+  // Every stat at quality 0 and 1000 everywhere: the ends of its quality bar.
+  let worst = $derived(blueprint && craft(blueprint.cost, everywhere(blueprint.cost, 0)));
+  let best = $derived(blueprint && craft(blueprint.cost, everywhere(blueprint.cost, 1000)));
+  // Enter or a pick re-prints the tables below (lib/move.js `show`).
+  const reveal = revealer(350);
+  const replay = () => reveal.run();
+  // Hovering a material lights the stats its slot drives (and back).
+  let lit = $state(null);
+
+  /** One stat's row: base, crafted value and where it sits between quality 0 and 1000. */
+  function row(stat) {
+    const base = blueprint.base?.[stat.property];
+    const at = (outcome) => outcome.result.find((r) => r.property === stat.property && r.kind === stat.kind);
+    const [low, high] = [at(worst), at(best)];
+    const span = high.value - low.value;
+    return {
+      base,
+      crafted: applied(base, stat),
+      low: applied(base, low),
+      high: applied(base, high),
+      lowChange: low,
+      highChange: high,
+      position: span ? ((stat.value - low.value) / span) * 100 : 50,
+      slots: out.slots.filter((slot) => slot.effects.some((e) => e.property === stat.property && e.kind === stat.kind)),
+    };
+  }
+  /** A value in the property's unit: `585.72 Mm/s`, `40 %`. */
+  function value(property, number) {
+    if (number == null) return '–';
+    const { unit = '', scale = 1 } = data.properties[property] ?? {};
+    const shown = number * scale;
+    const digits = Math.abs(shown) >= 100 ? 0 : Math.abs(shown) >= 10 ? 1 : 2;
+    return `${shown.toLocaleString('en-US', { maximumFractionDigits: digits })} ${blueprint.units?.[property] ?? unit}`.trim();
+  }
+  const affects = (slotPath) => out.slots.find((slot) => slot.path === slotPath)?.effects.map((e) => name(e.property)).join(', ') ?? '';
+
+  function setAll(value) {
+    typed[id] = Object.fromEntries(out.materials.map((material) => [material.path, value]));
+  }
+  function hasChoice(node) {
+    return !node.kind && (node.count < node.options.length || node.options.some(hasChoice));
+  }
+  const clampQuality = (value) => Math.max(0, Math.min(1000, Math.round(Number(value) || 0)));
+  const name = (property) => data.properties[property]?.text.name ?? property;
+  const amount = (material) => (material.kind === 'resource' ? `${+material.quantity.toFixed(3)} SCU` : `× ${+material.quantity.toFixed(2)}`);
+  const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+  /** `×1.075` → `+7.5%`; whole-number steps as `+1`. */
+  function change({ kind, value }) {
+    if (kind === 'add') return value > 0 ? `+${value}` : `${value}`;
+    const percent = +((value - 1) * 100).toFixed(1);
+    return percent > 0 ? `+${percent}%` : `${percent}%`;
+  }
+</script>
+
+{#if !data}
+  <NoData />
+{:else}
+  <Section title="CRAFTING">
+    <Search {items} bind:value={id} onenter={replay} placeholder="Item, material or stat, e.g. gallant" />
+    {#if blueprint}
+      <p class="dim">{blueprint.category} · {time(blueprint.seconds)} to craft</p>
+    {/if}
+  </Section>
+
+  {#if reveal.busy}
+    <Scanning height={90} />
+  {:else}
+  {#key reveal.round}
+  {#if blueprint && out}
+    <Section title="MATERIALS">
+      <table>
+        <thead>
+          <tr><th>SLOT</th><th>MATERIAL</th><th>AMOUNT</th><th>MIN QUALITY</th><th>QUALITY</th><th>AFFECTS</th></tr>
+        </thead>
+        <tbody>
+          {#each out.materials as material (material.path)}
+            <tr class:lit={lit === material.slotPath} onmouseenter={() => (lit = material.slotPath)} onmouseleave={() => (lit = null)}>
+              <td class="dim">{material.slot?.name ?? ''}</td>
+              <td>{material.text.name}</td>
+              <td>{amount(material)}</td>
+              <td class="dim">{material.minQuality || '–'}</td>
+              <td>
+                <input class="quality" class:low={material.quality < material.minQuality} type="number" min="0" max="1000" step="1"
+                  value={material.quality} onchange={(event) => setQuality(material.path, clampQuality(event.currentTarget.value))} />
+              </td>
+              <td class="dim">{affects(material.slotPath)}</td>
+            </tr>
+          {/each}
+          <tr>
+            <td></td><td class="dim">All materials</td><td></td><td></td>
+            <td><input class="quality" type="number" min="0" max="1000" step="1" placeholder={String(DEFAULT_QUALITY)}
+              onchange={(event) => setAll(clampQuality(event.currentTarget.value))} /></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+      {#if choice}<p class="dim">This recipe lets you pick materials in a slot; the first ones are shown.</p>{/if}
+      {#if sum.length < out.materials.length}
+        <p class="total"><span class="label">TOTAL</span>
+          {#each sum as material}<span>{material.text.name} {amount(material)}</span>{/each}
+        </p>
+      {/if}
+    </Section>
+
+    <Section title="RESULT">
+      <table>
+        <thead><tr><th>STAT</th><th>BASE</th><th>CRAFTED</th><th>CHANGE</th><th class="bar">QUALITY 0 ⟶ 1000</th></tr></thead>
+        <tbody>
+          {#each out.result as stat (stat.property + stat.kind)}
+            {@const info = row(stat)}
+            <tr class:lit={info.slots.some((slot) => slot.path === lit)}>
+              <td>
+                {name(stat.property)}
+                <div class="from">
+                  {#each info.slots as slot (slot.path)}
+                    {@const effect = slot.effects.find((e) => e.property === stat.property && e.kind === stat.kind)}
+                    <span role="note" onmouseenter={() => (lit = slot.path)} onmouseleave={() => (lit = null)}>{slot.text.name} @ {Math.round(slot.quality)}: {change(effect)}</span>
+                  {/each}
+                </div>
+              </td>
+              <td class="dim">{value(stat.property, info.base)}</td>
+              <td class="crafted">{info.base == null ? '–' : value(stat.property, info.crafted)}</td>
+              <td class="value">{change(stat)}</td>
+              <td class="bar">
+                <div class="scale">
+                  <span class="end">{info.base == null ? change(info.lowChange) : value(stat.property, info.low)}</span>
+                  <span class="track"><span class="mark" style:left="{info.position}%"></span></span>
+                  <span class="end">{info.base == null ? change(info.highChange) : value(stat.property, info.high)}</span>
+                </div>
+              </td>
+            </tr>
+          {:else}
+            <tr><td class="dim" colspan="5">Quality doesn't change this item's stats.</td></tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="dim">Base is the item's own stat. The bar runs from every material at quality 0 to every material at 1000; the mark is your mix. Hover a material or slot to see what it drives. Recoil has no single base number, so the game (and this page) shows it as a change only.</p>
+    </Section>
+  {/if}
+  {/key}
+    {/if}
+{/if}
+
+<style>
+  .label {
+    color: var(--orange);
+    font-size: 13px;
+  }
+  .dim {
+    color: var(--grey);
+  }
+  .value {
+    color: var(--amber);
+  }
+  .quality {
+    width: 80px;
+    padding: 1px 6px;
+  }
+  .quality.low {
+    border-color: var(--red);
+    color: var(--red);
+  }
+  .total {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+  }
+  .from {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    color: var(--grey);
+    font-size: 12px;
+  }
+  .from span {
+    cursor: default;
+  }
+  .crafted {
+    color: var(--white);
+  }
+  tr.lit td {
+    background: rgba(255, 196, 0, 0.12);
+  }
+  tr.lit td:first-child {
+    box-shadow: inset 2px 0 var(--amber);
+  }
+  th.bar,
+  td.bar {
+    width: 330px;
+  }
+  .scale {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .end {
+    width: 74px;
+    color: var(--grey);
+    white-space: nowrap;
+  }
+  .end:last-child {
+    text-align: right;
+  }
+  /* Quality axis: solid track, a square mark at the current mix (no gradients). */
+  .track {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    background: var(--off);
+  }
+  .mark {
+    position: absolute;
+    top: -3px;
+    width: 4px;
+    height: 12px;
+    margin-left: -2px;
+    background: var(--amber);
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 14px;
+  }
+  th {
+    color: var(--orange);
+    font-size: 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+    padding: 2px 8px 2px 0;
+  }
+  td {
+    padding: 2px 8px 2px 0;
+    border-bottom: 1px solid rgba(255, 153, 0, 0.08);
+  }
+  p {
+    margin: 4px 0;
+    font-size: 13px;
+  }
+</style>

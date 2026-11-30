@@ -1,4 +1,5 @@
 <script>
+  import Tabs from '../hud/Tabs.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Tag from '../hud/Tag.svelte';
   import { call, inTauri } from '../lib/store.svelte.js';
@@ -28,12 +29,7 @@
   <span class="brand"><Tag text="STARWING" color="var(--orange)" size={15} /></span>
   {#if title}<span class="title brand">{title.toUpperCase()}</span>{/if}
   {#if tabs.length}
-    <!-- Slanted edges interlock, so neighbours share a diagonal 2 px apart. -->
-    <div class="tabs">
-      {#each tabs as [id, label]}
-        <button class="tab" class:selected={tab === id} onclick={() => (tab = id)}>{label}</button>
-      {/each}
-    </div>
+    <Tabs {tabs} bind:tab />
   {/if}
   <div class="drag" data-tauri-drag-region>
     <span class="line" data-tauri-drag-region></span>
@@ -80,51 +76,6 @@
     font-size: 15px;
     color: var(--orange);
     white-space: nowrap;
-  }
-  .tabs {
-    display: flex;
-    margin-left: 2px;
-  }
-  .tab + .tab {
-    margin-left: -6px;
-  }
-  .tab {
-    font-size: 15px;
-    padding: 1px 18px;
-    background: transparent;
-    border: none;
-    color: var(--amber);
-    position: relative;
-    isolation: isolate;
-  }
-  .tab::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--orange);
-    clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
-  }
-  .tab::after {
-    content: '';
-    position: absolute;
-    inset: 1px 1.4px;
-    z-index: -1;
-    background: var(--background);
-    clip-path: polygon(7.4px 0, 100% 0, calc(100% - 7.4px) 100%, 0 100%);
-  }
-  .tab:hover::after {
-    background: #402600;
-  }
-  .tab.selected {
-    color: #000;
-  }
-  .tab.selected::after {
-    background: var(--orange);
-  }
-  .tab:hover,
-  .tab:active {
-    background: transparent;
   }
   .drag {
     flex: 1;

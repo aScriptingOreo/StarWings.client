@@ -12,20 +12,36 @@ const last = new Map();
 /**
  * What changed for this pilot since a card last showed them:
  * 'lost' | 'moved' | 'ingame' | 'mode' (on foot / EVA / seated, lib/hud.js `mode`) | 'online'
- * | null (first sight, or nothing worth a cue).
+ * | 'hurt' | 'healed' (`health`, 0–100) | null (first sight, or nothing worth a cue).
  * `wing` is compared only when both sides know it (the org view does, other views don't).
  */
 export function change(id, now) {
   const before = last.get(id);
+  const at = performance.now();
   // The overlay draws each widget as up to 24 copies (visor strips) whose cards all ask at once:
   // the same state asked again within a moment is the same change, so every copy gets the cue.
   // ponytail: time window, not a per-flush token; fine while copies render in one frame.
-  const same = before && ['status', 'inGame', 'wing', 'mode'].every((k) => before[k] === now[k]);
-  if (same && performance.now() - before.at < 50) return before.cue;
-  const cue = before ? cueFor(before, now) : null;
-  last.set(id, { ...now, cue, at: performance.now() });
+  const same = before && ['status', 'inGame', 'wing', 'mode', 'health'].every((k) => before[k] === now[k]);
+  if (same && at - before.at < 50) return before.cue;
+  let cue = before ? cueFor(before, now) : null;
+  // Health is measured from the last value that got a plate (or first sight), so a slow drain
+  // still shows; health plates then rest HEALTH_REST, so a firefight doesn't bury the card in plates.
+  let { ref = now.health, rest = 0 } = before ?? {};
+  if (cue) ref = now.health; // a status plate already covers whatever happened to health
+  else if (now.inGame && ref != null && now.health != null && Math.abs(now.health - ref) >= HEALTH_STEP) {
+    const kind = now.health < ref ? 'hurt' : 'healed';
+    if (at >= rest) {
+      cue = kind;
+      rest = at + HEALTH_REST;
+    }
+    ref = now.health;
+  }
+  if (!now.inGame || now.health == null) ref = now.health;
+  last.set(id, { ...now, cue, at, ref, rest });
   return cue;
 }
+const HEALTH_STEP = 2; // points: rounding jitter stays quiet
+const HEALTH_REST = 5000; // ms between two health plates (DAMAGED or HEALED)
 
 function cueFor(before, { status, inGame, wing, mode }) {
   if (status === 'OFFLINE' && before.status !== 'OFFLINE') return 'lost';
@@ -44,6 +60,11 @@ export const PLATES = {
   online: ['ONLINE', '接続', 'var(--green)'],
   ingame: ['IN GAME', '出撃', 'var(--cyan)'],
   lost: ['OFFLINE', '切断', 'var(--red)'],
+  hurt: ['DAMAGED', '被弾', 'var(--red)'],
+  healed: ['HEALED', '回復', 'var(--green)'],
+  // Mission cards revealing (pages/Missions.svelte).
+  contract: ['CONTRACT', '契約', 'var(--orange)'],
+  blueprint: ['BLUEPRINT', '設計図', 'var(--amber)'],
 };
 
 let stripes = 0;

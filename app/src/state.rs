@@ -63,6 +63,10 @@ pub struct WidgetLayout {
     pub x: f64,
     pub y: f64,
     pub scale: f64,
+    /// "Only on update": shown for a while after something changes. Unset = the widget's own
+    /// default (`updates` in ui/src/overlay/widgets.js), so older settings files keep their behavior.
+    #[serde(default, rename = "onUpdate", skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<bool>,
 }
 
 /// Global shortcuts, as accelerator strings ("Ctrl+Shift+Space"). Empty turns one off.
@@ -176,6 +180,7 @@ impl Settings {
                     x,
                     y,
                     scale: 1.,
+                    on_update: None,
                 });
         }
         for widget in self.overlay_widgets.values_mut() {
@@ -253,6 +258,8 @@ pub struct Core {
     live: Option<Live>,
     /// The last wing view before an access change, shown until the new link has a roster.
     held: Option<(WingView, std::time::Instant)>,
+    /// Each wingmate's last row with a link (and telemetry, if they had it), and when they lost it.
+    steady: std::sync::Mutex<Kept>,
     org: Option<OrgDetails>,
     org_task: Option<JoinHandle<()>>,
     /// Last profile poll while there's no live link (see `tick`).
@@ -264,6 +271,10 @@ pub struct Core {
 const PROFILE_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a wing view stays on screen across an access change (profile fetch + reconnect).
 const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a wingmate who lost their link or their telemetry keeps their last card, marked
+/// `stale` (a cable icon on the card), before it shows them offline or out of the game. Rides on
+/// top of the server's own 3 s grace, so short drops never print OFFLINE / IN GAME plates.
+const STEADY: std::time::Duration = std::time::Duration::from_secs(7);
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("settings.json"))
@@ -313,6 +324,7 @@ impl Core {
             telemetry_setup,
             live: None,
             held: None,
+            steady: Default::default(),
             org: None,
             org_task: None,
             profile_polled: std::time::Instant::now(),
@@ -360,6 +372,8 @@ impl Core {
                 .ok()
                 .flatten();
             if let Some(token) = token {
+                // Game data at startup, next to (not after) the profile and Discord joins.
+                tokio::spawn(sync_data(api.clone(), token.clone()));
                 let event = match api.profile(&token).await {
                     Ok(profile) => AccountEvent::SignedIn(token, profile),
                     Err(error) => profile_error(error),
@@ -367,6 +381,31 @@ impl Core {
                 let _ = notify.send(event);
             }
         }));
+    }
+
+    /// Ctrl+R: fetch game data again with the current (or saved) session.
+    pub fn refresh_data(&mut self) {
+        let Ok(api) = self
+            .api
+            .clone()
+            .map_or_else(|| Api::new(&self.settings.server), Ok)
+        else {
+            return;
+        };
+        let token = self.session.as_ref().map(|session| session.token.clone());
+        self.runtime.spawn(async move {
+            let reader = api.clone();
+            let token = match token {
+                Some(token) => Some(token),
+                None => tokio::task::spawn_blocking(move || reader.load_token())
+                    .await
+                    .ok()
+                    .flatten(),
+            };
+            if let Some(token) = token {
+                sync_data(api, token).await;
+            }
+        });
     }
 
     pub fn begin_signin(&mut self, server: String) {
@@ -735,7 +774,13 @@ impl Core {
         };
         let wing = wing.map(|view| {
             let view = view.with_own(own_id.as_deref(), game_hud(&self.game), &intel);
-            WingState::from(&view)
+            let mut state = WingState::from(&view);
+            let mut kept = self
+                .steady
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            steady(&mut kept, &mut state.members, std::time::Instant::now());
+            state
         });
         // Pushed wing names and colors win over what the last profile/roster fetch said.
         let pushed = wing
@@ -790,6 +835,13 @@ impl Core {
             telemetry_supported: setup::SUPPORTED,
             wayland: self.wayland,
             linux: cfg!(target_os = "linux"),
+            strings: StringsView {
+                build: starwing_core::strings::build(),
+                pending: starwing_core::strings::pending(),
+            },
+            data_build: starwing_core::datapack::build(),
+            data_version: starwing_core::datapack::version(),
+            data_syncing: starwing_core::datapack::syncing(),
         }
     }
 }
@@ -807,10 +859,18 @@ async fn link_desktop(api: Api, notify: &mpsc::Sender<AccountEvent>) -> Result<(
     ));
     let token = api.wait_for_pairing(link).await?;
     let profile = api.profile(&token).await?;
-    let (credentials, saved) = (api, token.clone());
+    let (credentials, saved) = (api.clone(), token.clone());
     let _ = tokio::task::spawn_blocking(move || credentials.save_token(&saved)).await;
+    // A first sign-in has no game data yet: fetch it now rather than at the next start.
+    tokio::spawn(sync_data(api, token.clone()));
     let _ = notify.send(AccountEvent::SignedIn(token, profile));
     Ok(())
+}
+
+async fn sync_data(api: Api, token: String) {
+    if let Err(error) = starwing_core::datapack::sync(&api, &token).await {
+        eprintln!("game data sync failed: {error}");
+    }
 }
 
 fn profile_error(error: ApiError) -> AccountEvent {
@@ -844,6 +904,19 @@ pub struct View {
     telemetry_supported: bool,
     wayland: bool,
     linux: bool,
+    /// StarStrings build in use, and a newer one waiting for a restart.
+    strings: StringsView,
+    /// Game build of the saved TOOLS data; the front end reloads it when this changes.
+    data_build: Option<String>,
+    /// Bumped by every sync that wrote files; pages reload their data on it.
+    data_version: u64,
+    data_syncing: bool,
+}
+
+#[derive(Serialize)]
+struct StringsView {
+    build: Option<&'static str>,
+    pending: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -870,7 +943,7 @@ struct LocalView {
 }
 
 /// Game.log presence with place codes already turned into names.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PresenceView {
     shard: Option<String>,
@@ -915,7 +988,40 @@ struct SoloView {
     chat: Vec<ChatLine>,
 }
 
-#[derive(Serialize)]
+type Kept = BTreeMap<String, (MemberView, Option<std::time::Instant>)>;
+
+/// Rows that just lost their link or telemetry show their last good state for STEADY, marked
+/// `stale`; after that the real row (offline, out of game) goes through. `kept` holds each
+/// wingmate's last row with a link and when they lost it.
+fn steady(kept: &mut Kept, members: &mut [MemberView], now: std::time::Instant) {
+    for row in members.iter_mut() {
+        let lost = kept.get(&row.member_id).is_some_and(|(good, _)| {
+            (good.connected && !row.connected) || (good.hud.is_some() && row.hud.is_none())
+        });
+        if !lost {
+            if row.connected {
+                kept.insert(row.member_id.clone(), (row.clone(), None));
+            } else {
+                kept.remove(&row.member_id);
+            }
+            continue;
+        }
+        let (good, since) = kept.get_mut(&row.member_id).expect("checked above");
+        let since = *since.get_or_insert(now);
+        if now.duration_since(since) < STEADY {
+            *row = MemberView {
+                stale: true,
+                ..good.clone()
+            };
+        } else {
+            kept.remove(&row.member_id);
+        }
+    }
+    // Rows that left the roster altogether start fresh if they come back.
+    kept.retain(|id, _| members.iter().any(|row| &row.member_id == id));
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MemberView {
     member_id: String,
@@ -925,6 +1031,8 @@ struct MemberView {
     hud: Option<std::sync::Arc<HudTelemetry>>,
     presence: Option<PresenceView>,
     missions: Vec<Mission>,
+    /// Showing the last good state while their link or telemetry is out (`Core::steady`).
+    stale: bool,
 }
 
 #[derive(Serialize)]
@@ -956,6 +1064,7 @@ impl From<&WingView> for WingState {
                     hud: member.hud(),
                     presence: member.presence.as_ref().map(PresenceView::from),
                     missions: member.missions().to_vec(),
+                    stale: false,
                 })
                 .collect(),
             feed: view
@@ -967,5 +1076,70 @@ impl From<&WingView> for WingState {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn row(connected: bool, in_game: bool) -> MemberView {
+        MemberView {
+            member_id: "kilo".into(),
+            display_name: "Kilo".into(),
+            wing_id: None,
+            connected,
+            hud: in_game.then(|| std::sync::Arc::new(HudTelemetry::Actor(Default::default()))),
+            presence: None,
+            missions: Vec::new(),
+            stale: false,
+        }
+    }
+
+    /// One tick of `steady` at `at`; returns (connected, in game, stale) as shown.
+    fn tick(kept: &mut Kept, shown: MemberView, at: Instant) -> (bool, bool, bool) {
+        let mut members = [shown];
+        steady(kept, &mut members, at);
+        let [row] = members;
+        (row.connected, row.hud.is_some(), row.stale)
+    }
+
+    #[test]
+    fn steady_holds_lost_rows_for_a_while() {
+        let start = Instant::now();
+        let mut kept = Kept::new();
+        assert_eq!(tick(&mut kept, row(true, true), start), (true, true, false));
+        // Telemetry drops: the last card stays, marked stale, until STEADY has passed.
+        assert_eq!(
+            tick(&mut kept, row(true, false), start + Duration::from_secs(1)),
+            (true, true, true)
+        );
+        assert_eq!(
+            tick(&mut kept, row(false, false), start + Duration::from_secs(6)),
+            (true, true, true)
+        );
+        assert_eq!(
+            tick(&mut kept, row(false, false), start + Duration::from_secs(9)),
+            (false, false, false)
+        );
+        // Back in time: no hold, no stale.
+        assert_eq!(
+            tick(&mut kept, row(true, true), start + Duration::from_secs(10)),
+            (true, true, false)
+        );
+        assert_eq!(
+            tick(&mut kept, row(true, false), start + Duration::from_secs(11)),
+            (true, true, true)
+        );
+        assert_eq!(
+            tick(&mut kept, row(true, true), start + Duration::from_secs(12)),
+            (true, true, false)
+        );
+        // A later drop is held again.
+        assert_eq!(
+            tick(&mut kept, row(true, false), start + Duration::from_secs(30)),
+            (true, true, true)
+        );
     }
 }

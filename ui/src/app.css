@@ -220,13 +220,17 @@ a {
   letter-spacing: 0.4em;
   padding-left: 0.4em;
 }
-.plate:not(.fold):is(.online, .ingame, .lost, .mode) .sheet {
+.plate:not(.fold):is(.online, .ingame, .lost, .mode, .hurt, .healed) .sheet {
   animation:
     plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both,
     plate-wipe-out 350ms 1050ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
 }
 .plate.drop .sheet {
   animation: plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+/* hud/Scanning.svelte: only wipes in; the results replace it. */
+.plate.searching .sheet {
+  animation: plate-wipe-in 250ms cubic-bezier(0.33, 1, 0.68, 1) both;
 }
 @keyframes plate-stripes {
   to {

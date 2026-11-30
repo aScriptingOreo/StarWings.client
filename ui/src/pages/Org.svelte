@@ -35,6 +35,7 @@
         status: row?.connected ? 'LINKED' : 'OFFLINE',
         presence: row?.presence,
         missions: row?.connected ? row.missions : [],
+        stale: Boolean(row?.stale),
       };
     });
 
@@ -57,6 +58,7 @@
       status: row.connected ? 'LINKED' : 'OFFLINE',
       presence: row.presence,
       missions: row.connected ? row.missions : [],
+      stale: Boolean(row.stale),
     })),
   );
 </script>

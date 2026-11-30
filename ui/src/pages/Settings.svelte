@@ -4,7 +4,7 @@
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
   import { app, call, openUrl, setSettings } from '../lib/store.svelte.js';
-  import { WIDGETS } from '../overlay/widgets.js';
+  import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
 
   let view = $derived(app.view);
   let settings = $derived(view.settings);
@@ -101,14 +101,23 @@
     {/if}
     <div class="wrap">
       <span class="label">WIDGETS</span>
-      {#each WIDGETS as { id, label } (id)}
+      {#each WIDGETS as { id, label, update } (id)}
         {@const layout = settings.overlayWidgets?.[id]}
+        {@const set = (patch) => setSettings({ overlayWidgets: { ...settings.overlayWidgets, [id]: { ...layout, ...patch } } })}
         {#if layout}
-          <label class="check">
-            <input type="checkbox" checked={layout.on}
-              onchange={(event) => setSettings({ overlayWidgets: { ...settings.overlayWidgets, [id]: { ...layout, on: event.currentTarget.checked } } })} />
-            {label}
-          </label>
+          <span class="widget">
+            <label class="check">
+              <input type="checkbox" checked={layout.on} onchange={(event) => set({ on: event.currentTarget.checked })} />
+              {label}
+            </label>
+            {#if update}
+              <!-- Always on, or only for a while after something changes (overlay/widgets.js). -->
+              <button class="mode" disabled={!layout.on} onclick={() => set({ onUpdate: !updatesOnly(layout, id) })}
+                title="Always on, or only for a while after something changes">
+                {updatesOnly(layout, id) ? 'ON UPDATE' : 'ALWAYS'}
+              </button>
+            {/if}
+          </span>
         {/if}
       {/each}
     </div>
@@ -116,6 +125,18 @@
 {/snippet}
 
 <Section title={view.wayland ? 'COMPANION' : 'OVERLAY'}>{@render overlayControls()}</Section>
+
+<Section title="GAME STRINGS">
+  <p>
+    Ship, item and place names come from
+    <button class="link" onclick={() => openUrl('https://github.com/MrKraken/StarStrings')}>StarStrings by MrKraken</button>,
+    checked for updates at every start. StarWing only reads them; your game files stay as they are.
+  </p>
+  <Status label="BUILD" value={view.strings?.build ?? 'Not downloaded yet'} />
+  {#if view.strings?.pending}
+    <p class="notice">New strings downloaded ({view.strings.pending}). Restart StarWing to use them.</p>
+  {/if}
+</Section>
 
 {#if view.session}
   <Section title="ACCOUNT">
@@ -157,7 +178,25 @@
     gap: 6px;
     margin: 4px 0;
   }
+  .widget {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mode {
+    padding: 0 7px;
+    font-size: 12px;
+  }
   p {
     margin: 2px 0 4px;
+  }
+  .notice {
+    color: var(--amber);
+  }
+  .link {
+    all: unset;
+    color: var(--amber);
+    text-decoration: underline;
+    cursor: pointer;
   }
 </style>

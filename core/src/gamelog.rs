@@ -315,7 +315,7 @@ impl Parser {
         let me = self.intel.presence.geid.clone();
         let me = me.as_deref();
         let mine = me.is_some() && (Some(owner) == me || driver == me);
-        let ship = pretty(class);
+        let ship = crate::strings::class_name(class).map_or_else(|| pretty(class), str::to_string);
         let wreck = if level == "1" {
             "disabled"
         } else {

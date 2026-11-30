@@ -6,7 +6,7 @@ mod hotkeys;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
-use starwing_core::{auth::OrgAction, live::Command, setup};
+use starwing_core::{auth::OrgAction, datapack, live::Command, setup, strings};
 use std::{sync::Mutex, time::Duration};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Window,
@@ -40,6 +40,18 @@ fn main() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
+            // Before `Core::new`: the Game.log reader names places with these.
+            if let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("strings")) {
+                strings::init(&dir);
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = strings::update(&dir).await {
+                        eprintln!("game strings update failed: {error}");
+                    }
+                });
+            }
+            if let Ok(dir) = app.path().app_data_dir() {
+                datapack::init(dir.join("data"));
+            }
             let core = Core::new(&handle);
             let settings = core.settings.clone();
             let wayland = core.wayland;
@@ -130,6 +142,8 @@ fn main() {
             close_telemetry_setup,
             open_telemetry_setup,
             open_url,
+            game_data,
+            sync_data,
             close_window,
             quit,
         ])
@@ -660,6 +674,21 @@ fn open_url(url: String) {
     if url.starts_with("https://") || url.starts_with("http://") {
         let _ = open::that_detached(url);
     }
+}
+
+/// A saved TOOLS data file (`mining`), names in the current game strings; null before the first sync.
+#[tauri::command]
+async fn game_data(file: String) -> Option<serde_json::Value> {
+    tauri::async_runtime::spawn_blocking(move || datapack::read(&file))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Ctrl+R in the main window: fetch game data again.
+#[tauri::command]
+fn sync_data(app: AppHandle) {
+    with_core(&app, Core::refresh_data);
 }
 
 /// The title bar's close button.

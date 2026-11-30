@@ -1,5 +1,6 @@
 <script>
   import Tag from './Tag.svelte';
+  import { plain } from '../lib/markup.js';
 
   /** A heading line: `children` (name, state) then, pinned right, where they are. */
   let { presence, myShard = null, children } = $props();
@@ -11,7 +12,7 @@
   <div class="left">{@render children()}</div>
   <div class="right">
     {#if elsewhere}<Tag text="OTHER SHARD" color="var(--red)" />{/if}
-    {#if presence?.place}<span class="place">{presence.place.toUpperCase()}</span>{/if}
+    {#if presence?.place}<span class="place">{plain(presence.place).toUpperCase()}</span>{/if}
     {#if presence?.armistice}<Tag text="ARMS" color="var(--green)" />{/if}
   </div>
 </div>

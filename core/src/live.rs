@@ -25,7 +25,7 @@ use tokio_tungstenite::{
 
 const VERSION: u8 = 1;
 /// How long a dropped link keeps showing the last view before the wing goes offline.
-const GRACE: Duration = Duration::from_secs(3);
+const GRACE: Duration = Duration::from_secs(7);
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(35);
 /// Older servers answer this text ping; current ones also get protocol pings, which

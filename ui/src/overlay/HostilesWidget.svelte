@@ -4,18 +4,14 @@
   import Notice from '../hud/Notice.svelte';
   import { app } from '../lib/store.svelte.js';
   import { hostiles } from '../lib/hud.js';
+  import { clock } from '../lib/clock.svelte.js';
 
   /** Who has been killing the wing: handle, ships lost to them, how long ago. */
   let { background, mode } = $props();
 
   let list = $derived(hostiles(app.view.wing?.feed ?? []).slice(0, 8));
-  let now = $state(Date.now());
-  $effect(() => {
-    const tick = setInterval(() => (now = Date.now()), 30_000);
-    return () => clearInterval(tick);
-  });
   const ago = (at) => {
-    const minutes = Math.max(0, Math.round((now - Date.parse(at)) / 60_000));
+    const minutes = Math.max(0, Math.round((clock.now - Date.parse(at)) / 60_000));
     return minutes < 60 ? `${minutes}M AGO` : `${Math.floor(minutes / 60)}H AGO`;
   };
 </script>

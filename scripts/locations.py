@@ -1,4 +1,4 @@
-"""Regenerate assets/locations.tsv: Game.log location code -> English display name.
+"""Regenerate assets/locations.tsv: Game.log location code -> localization key, English name.
 
 Needs a built StarBreaker CLI and the game's Data.p4k. Run after each game patch:
 
@@ -67,8 +67,10 @@ def main(starbreaker: str, p4k: str) -> None:
             key = (record["_RecordValue_"].get("name") or "").lstrip("@").lower()
             name = gateway(code) or names.get(key, "")
             if name and not name.startswith("@") and "UNINITIALIZED" not in name:
-                table[code] = name.strip()
-    lines = [f"{code}\t{name}" for code, name in sorted(table.items()) if "\t" not in code + name]
+                # Gateways keep no key: their fixed names beat the mislabeled strings.
+                table[code] = ("" if gateway(code) else key, name.strip())
+    lines = [f"{code}\t{key}\t{name}" for code, (key, name) in sorted(table.items())
+             if "\t" not in code + key + name]
     OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {len(lines)} locations to {OUTPUT}")
 

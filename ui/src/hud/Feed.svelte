@@ -3,6 +3,7 @@
   import Tag from './Tag.svelte';
   import { eventStyle, RED } from '../lib/hud.js';
   import { logIn, fresh } from '../lib/fx.js';
+  import Rich from './Rich.svelte';
 
   /** Wing events, newest first: [{ name, event }]. `times` prefixes the local hh:mm (events carry UTC). */
   let { entries, background, times = false, bare = false } = $props();
@@ -23,7 +24,7 @@
       {#if times && clock(event.at)}<span class="time">{clock(event.at)}</span>{/if}
       <Tag text={label} {color} />
       <span class="who">{name.toUpperCase()}</span>
-      <span class="text">{event.text}</span>
+      <span class="text"><Rich text={event.text} /></span>
     </div>
   {/each}
 {/snippet}

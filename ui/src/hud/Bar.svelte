@@ -6,11 +6,14 @@
   /** A labelled bar gauge: icon or label, segments, number ("--" without data). */
   let { label, value } = $props();
   const GLYPHS = ['O2', 'FOOD', 'WATER', 'H2', 'QT', 'BOOST', 'HULL', 'SHD'];
+  // Vitals tint their icon with the gauge colour, so a low one reads at a glance.
+  const VITALS = ['O2', 'FOOD', 'WATER'];
+  let tint = $derived(VITALS.includes(label) ? (value == null ? GREY : level(value)) : undefined);
 </script>
 
 <span class="bar" title={label}>
   <span class="label" class:icon={GLYPHS.includes(label)}>
-    {#if GLYPHS.includes(label)}<Glyph kind={label} />{:else}{label}{/if}
+    {#if GLYPHS.includes(label)}<Glyph kind={label} color={tint} />{:else}{label}{/if}
   </span>
   <Segments {value} />
   <span class="number" style:color={value == null ? GREY : level(value)}>{fixed(value)}</span>

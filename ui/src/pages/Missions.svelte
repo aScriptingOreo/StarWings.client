@@ -1,0 +1,333 @@
+<script>
+  import Section from '../hud/Section.svelte';
+  import NoData from './NoData.svelte';
+  import Search from '../hud/Search.svelte';
+  import Tag from '../hud/Tag.svelte';
+  import Rich from '../hud/Rich.svelte';
+  import { plain } from '../lib/markup.js';
+  import Scanning from '../hud/Scanning.svelte';
+  import { shown } from '../lib/move.js';
+  import { revealer } from '../lib/reveal.svelte.js';
+  import { untrack } from 'svelte';
+  import { remembered, remember } from '../lib/store.svelte.js';
+  import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
+
+  // Contracts from the game files (missions.json, scripts/datapack.py), reloaded after each sync.
+  let data = $derived(missionPack());
+
+  // One omnisearch: typed words filter every field; a pick from its list becomes a chip
+  // (`{ kind, value, name }`), and chips narrow together.
+  const preset = new URLSearchParams(location.search);
+  let text = $state(preset.get('q') ?? '');
+  let chips = $state(preset.has('bp') ? [{ kind: 'BP', value: preset.get('bp'), name: preset.get('bp') }] : remembered('missionChips', []));
+  $effect(() => remember('missionChips', chips));
+  // The searched blueprint, lit on the cards and sorted first.
+  // Sent here from a contract line: that mission alone.
+  $effect(() => {
+    const mission = jump.mission;
+    if (!mission) return;
+    jump.mission = null;
+    text = '';
+    chips = [{ kind: 'MISSION', value: plain(mission.text.name), name: mission.text.name }];
+    search();
+  });
+  let blueprint = $derived(chips.find((chip) => chip.kind === 'BP')?.value ?? '');
+  let onlyBlueprints = $state(remembered('missionOnlyBp', false));
+  $effect(() => remember('missionOnlyBp', onlyBlueprints));
+  // Cards drawn at once; the filter narrows the rest.
+  const SHOWN = 60;
+
+  // Typing only suggests; Enter (or a chip added or removed) commits the query: a short MATCHING
+  // plate, then the cards reveal one by one under status plates, like pilot cards (lib/move.js).
+  let query = $state(untrack(() => text));
+  const reveal = revealer();
+  const search = () => reveal.run(() => (query = text));
+  // The pack arriving after the page opened gets the same reveal.
+  let arrived = untrack(() => Boolean(data));
+  $effect(() => {
+    if (data && !arrived) {
+      arrived = true;
+      search();
+    }
+  });
+  const bpName = (id) => data.blueprints[id]?.name ?? id;
+  const aUEC = (value) => `${value.toLocaleString('en-US')} aUEC`;
+
+  const factions = (mission) => mission.rep.map((rep) => rep.faction.name);
+  /** What a chip of each kind asks of a mission. */
+  const CHIP = {
+    BP: (mission, value) => drops(mission).some((drop) => drop.id === value),
+    ITEM: (mission, value) => mission.drops.some((drop) => drop.item?.name === value),
+    MISSION: (mission, value) => plain(mission.text.name) === value,
+    GIVER: (mission, value) => mission.giver === value,
+    SYSTEM: (mission, value) => mission.system === value,
+    FACTION: (mission, value) => factions(mission).includes(value),
+    DIFFICULTY: (mission, value) => mission.difficulty === value,
+  };
+
+  // The search list: every blueprint some mission drops, plus each mission, giver, system… once.
+  let suggestions = $derived.by(() => {
+    if (!data) return [];
+    const list = new Map();
+    const add = (kind, value, name = value, terms) => value && list.set(`${kind}:${value}`, { id: `${kind}:${value}`, kind, value, name, terms });
+    for (const [id, text] of Object.entries(data.blueprints)) add('BP', id, text.name);
+    for (const mission of data.missions) {
+      add('MISSION', plain(mission.text.name), mission.text.name, [mission.giver, mission.system].filter(Boolean));
+      add('GIVER', mission.giver);
+      add('SYSTEM', mission.system);
+      add('DIFFICULTY', mission.difficulty);
+      for (const faction of factions(mission)) add('FACTION', faction);
+      for (const drop of mission.drops) if (drop.item) add('ITEM', drop.item.name);
+    }
+    return [...list.values()];
+  });
+  const addChip = ({ kind, value, name }) => {
+    if (!chips.some((chip) => chip.kind === kind && chip.value === value)) chips = [...chips, { kind, value, name }];
+  };
+  const dropChip = (index) => ((chips = chips.filter((_, at) => at !== index)), search());
+
+  /** A card's drops (lib/missions.svelte.js), the searched blueprint first so it never hides under "+N more". */
+  const drops = (mission) => dropsOf(data, mission).sort((a, b) => Number(b.id === blueprint) - Number(a.id === blueprint));
+
+  let matches = $derived.by(() => {
+    if (!data) return [];
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return data.missions.filter((mission) => {
+      const list = drops(mission);
+      if (onlyBlueprints && !list.some((drop) => drop.bp)) return false;
+      if (!chips.every((chip) => CHIP[chip.kind]?.(mission, chip.value) ?? true)) return false;
+      const haystack = [plain(mission.text.name), mission.giver, mission.system, mission.difficulty, ...factions(mission), ...list.map((drop) => plain(drop.name))]
+        .join(' ')
+        .toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    });
+  });
+</script>
+
+{#if !data}
+  <NoData />
+{:else}
+  <Section title="MISSIONS">
+    <div class="filters">
+      <Search items={suggestions} bind:query={text} free limit={10} onpick={addChip} onenter={search}
+        placeholder="Mission, blueprint, giver, system, faction… then Enter" />
+      {#each chips as chip, index (chip.kind + chip.value)}
+        <button class="chip" title="Remove" onclick={() => dropChip(index)}>
+          <span class="kind">{chip.kind}</span><Rich text={chip.kind === 'BP' ? bpName(chip.value) : chip.name} /><span class="x">×</span>
+        </button>
+      {/each}
+      <label class="check"><input type="checkbox" bind:checked={onlyBlueprints} onchange={search} /> Blueprint drops only</label>
+      <span class="count">{matches.length} of {data.missions.length}</span>
+    </div>
+  </Section>
+
+  {#if reveal.busy}
+    <Scanning />
+  {:else}
+  {#key reveal.round}
+  <div class="grid">
+    {#each matches.slice(0, SHOWN) as mission, index (mission.id)}
+      {@const list = drops(mission)}
+      <!-- Status plate while it reveals (lib/fx.js PLATES): BLUEPRINT when it drops the searched one.
+        Cards past the first dozen share the twelfth's delay, so a long list doesn't trickle. -->
+      <article class="card" data-plate-kind={blueprint && list.some((drop) => drop.id === blueprint) ? 'blueprint' : 'contract'}
+        in:shown|global={{ key: `card${Math.min(index, 11)}` }}>
+        <header>
+          <h3><Rich text={mission.text.name} /></h3>
+          <div class="meta">
+            <span>{mission.giver}</span>
+            {#if mission.system}<span>{mission.system}</span>{/if}
+            {#if mission.difficulty}<span>{mission.difficulty}</span>{/if}
+          </div>
+        </header>
+        <div class="drops">
+          {#each list as drop, index (index)}
+            <div class="drop" class:wanted={drop.id && drop.id === blueprint}>
+              {#if drop.bp}
+                <Tag text="BP" color="var(--amber)" size={10} />
+                <span class="name"><Rich text={drop.name} /></span>
+                <span class="share">{drop.chance < 1 ? `${percent(drop.chance)} × ` : ''}{percent(drop.share)}</span>
+              {:else}
+                <span class="item">ITEM</span>
+                <span class="name"><Rich text={drop.name} /></span>
+                <span class="share">× {drop.amount}</span>
+              {/if}
+            </div>
+          {:else}
+            <div class="none">No drops</div>
+          {/each}
+        </div>
+        <footer>
+          <div>
+            <span class="label">aUEC</span>
+            {#if mission.aUEC}<span class="value">{aUEC(mission.aUEC)}</span>
+            {:else if mission.calculated}<span class="dim" title="The game servers work this pay out; it isn't in the game files.">Set by server</span>
+            {:else}<span class="dim">–</span>{/if}
+          </div>
+          <div class="rep">
+            <span class="label">REP</span>
+            {#each mission.rep as { faction, amount } (faction.name)}
+              <span class="value">+{amount}</span><span class="dim"><Rich text={faction.name} /></span>
+            {:else}<span class="dim">–</span>{/each}
+          </div>
+        </footer>
+      </article>
+    {/each}
+  </div>
+  {/key}
+  {/if}
+  {#if matches.length > SHOWN}<p class="dim more">Showing {SHOWN} of {matches.length}. Narrow the search to see the rest.</p>{/if}
+{/if}
+
+<style>
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 10px;
+  }
+  .chip {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid var(--amber);
+    color: var(--white);
+  }
+  .chip .kind {
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .chip .x {
+    color: var(--grey);
+  }
+  .chip:hover .x {
+    color: var(--red);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+  }
+  .count {
+    margin: 3px 0 0 auto;
+    color: var(--grey);
+    font-size: 13px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 6px;
+    margin-top: 3px;
+  }
+  /* NERV card: thin frame, clipped top-right corner, 3 px accent on the left. */
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid rgba(255, 153, 0, 0.45);
+    border-left: 3px solid var(--orange);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+    padding: 6px 10px 0;
+  }
+  .card::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    right: -4px;
+    width: 20px;
+    height: 1px;
+    background: rgba(255, 153, 0, 0.7);
+    transform: rotate(45deg);
+  }
+  h3 {
+    margin: 0 14px 2px 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--white);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    font-size: 12px;
+    color: var(--orange);
+  }
+  /* Every drop, scrolling past about eight rows. */
+  .drops {
+    flex: 1;
+    margin: 6px 0;
+    max-height: 164px;
+    overflow-y: auto;
+  }
+  .drop {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    padding: 1px 0;
+  }
+  .drop.wanted {
+    background: rgba(255, 196, 0, 0.14);
+    box-shadow: inset 2px 0 var(--amber);
+  }
+  .drop .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .share {
+    color: var(--grey);
+    font-size: 12px;
+  }
+  .item {
+    color: var(--green);
+    font-size: 10px;
+    border: 1px solid var(--green);
+    padding: 0 3px;
+  }
+  .none {
+    color: var(--grey);
+    font-size: 12px;
+  }
+  footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    border-top: 1px solid var(--line);
+    margin: 0 -10px;
+    padding: 4px 10px 5px;
+    font-size: 13px;
+  }
+  footer > div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 6px;
+  }
+  .rep {
+    justify-content: flex-end;
+    text-align: right;
+  }
+  .label {
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .value {
+    color: var(--amber);
+  }
+  .dim {
+    color: var(--grey);
+  }
+  .more {
+    font-size: 13px;
+  }
+</style>

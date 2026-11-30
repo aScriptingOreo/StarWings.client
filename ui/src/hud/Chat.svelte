@@ -3,6 +3,7 @@
   import Tag from './Tag.svelte';
   import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
+  import { clock } from '../lib/clock.svelte.js';
   import { callsReady, chronoCommand, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
@@ -22,13 +23,8 @@
   let draft = $state('');
   let box = $state();
 
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!fade) return;
-    now = serverNow(wing);
-    const tick = setInterval(() => (now = serverNow(wing)), 1000);
-    return () => clearInterval(tick);
-  });
+  // Shared clock (lib/clock.svelte.js): overlay strip copies fade a line at the same moment.
+  let now = $derived(fade ? clock.now + (wing?.clockOffset ?? 0) : 0);
   let lines = $derived.by(() => {
     const recent = (wing?.chat ?? []).filter((line) => !fade || now - line.at < FADE_MS).slice(-max);
     return up ? recent : recent.toReversed();

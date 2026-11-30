@@ -147,7 +147,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(message: &str) -> Self {
+    pub(crate) fn new(message: &str) -> Self {
         Self {
             status: None,
             message: message.into(),
@@ -235,12 +235,45 @@ impl Api {
         if let Some(body) = body {
             request = request.json(&body);
         }
+        Self::checked(request).await
+    }
+
+    /// A signed-in GET's raw body and ETag; `None` when it still matches `etag` (304).
+    pub async fn bytes(
+        &self,
+        path: &str,
+        token: &str,
+        etag: Option<&str>,
+    ) -> Result<Option<(Vec<u8>, Option<String>)>, ApiError> {
+        let url = self.origin.join(path).expect("absolute API path");
+        let mut request = self.client.get(url).bearer_auth(token);
+        if let Some(etag) = etag {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+        }
+        let response = Self::checked(request).await?;
+        if response.status() == StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        let etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| ApiError::new("Could not reach the StarWing server."))?;
+        Ok(Some((body.to_vec(), etag)))
+    }
+
+    /// Sends `request`; anything but success (or 304, for `bytes`) becomes the server's error message.
+    async fn checked(request: reqwest::RequestBuilder) -> Result<reqwest::Response, ApiError> {
         let response = request
             .send()
             .await
             .map_err(|_| ApiError::new("Could not reach the StarWing server."))?;
         let status = response.status();
-        if !status.is_success() {
+        if !status.is_success() && status != StatusCode::NOT_MODIFIED {
             #[derive(Deserialize)]
             struct Failure {
                 error: String,

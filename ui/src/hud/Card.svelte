@@ -1,21 +1,22 @@
 <script>
   import Panel from './Panel.svelte';
   import Badge from './Badge.svelte';
-  import Strip from './Strip.svelte';
   import Tag from './Tag.svelte';
   import Bar from './Bar.svelte';
-  import Shield from './Shield.svelte';
+  // import Shield from './Shield.svelte'; // shield faces read wrong; back when the game reports them properly
   import Lamps from './Lamps.svelte';
   import Readout from './Readout.svelte';
   import NameLine from './NameLine.svelte';
   import ShipTags from './ShipTags.svelte';
   import Ping from './Ping.svelte';
-  import { mode, state as cardState, health } from '../lib/hud.js';
+  import Glyph from './Glyph.svelte';
+  import { mode, state as cardState, health, level, fixed, GREY } from '../lib/hud.js';
   import { change, dress, PLATES, MODE_KANJI } from '../lib/fx.js';
   import { quiet } from '../lib/move.js';
+  import { plain } from '../lib/markup.js';
 
   /** A pilot card: mode badge, state tag, gauges and readouts. `children` adds rows under them. */
-  let { name, hud, status = 'OFFLINE', presence, background, children, id, wing } = $props();
+  let { name, hud, status = 'OFFLINE', presence, background, children, id, wing, stale = false } = $props();
 
   let [label, accent] = $derived(cardState(hud, status));
   let ship = $derived(hud?.type === 'Ship' ? hud : null);
@@ -23,12 +24,13 @@
   const near = (value, target) => value != null && Math.abs(value - target) > 0.05;
 
   // `id` turns on the change cues (see lib/fx.js); a new object replays the animation.
-  // Online, in game, offline and a mode change (on foot / EVA / seated) get a status plate
+  // Online, in game, offline, a mode change (on foot / EVA / seated) and health going down
+  // (DAMAGED, red) or up (HEALED, green) get a status plate
   // (app.css `.plate`), a reassignment a lit frame.
   let inGame = $derived(Boolean(hud));
   let cue = $state(null);
   $effect(() => {
-    const kind = id && change(id, { status, inGame, wing, mode: mode(hud) });
+    const kind = id && change(id, { status, inGame, wing, mode: mode(hud), health: hud ? health(hud) : null });
     // A fold or tab switch remounts cards: they get no stale news (a fold plays its own plates).
     if (kind && !quiet()) cue = { kind };
   });
@@ -45,15 +47,18 @@
       {/if}
     {/key}
     <div class="side">
-      <Badge mode={mode(hud)} />
-      {#if hud}<Strip value={health(hud)} />{/if}
+      <!-- Health rings the badge; the number sits under it. -->
+      <Badge mode={mode(hud)} health={hud ? health(hud) : undefined} />
+      {#if hud}<span class="hp" style:color={health(hud) == null ? GREY : level(health(hud))}>{fixed(health(hud))}</span>{/if}
+      <!-- Link or telemetry lost: the card holds its last state for a few seconds (Core::steady). -->
+      {#if stale}<span class="stale" title="Connection problem: showing their last known state"><Glyph kind="UNPLUGGED" size={18} /></span>{/if}
       {#if hud && presence?.ping != null}<Ping ms={presence.ping} />{/if}
     </div>
     <div class="body">
       <NameLine {presence}>
         <span class="name">{name}</span>
         <Tag text={label} color={accent} size={12} />
-        {#if ship?.model}<span class="detail">{ship.model.toUpperCase()}</span>{/if}
+        {#if ship?.model}<span class="detail">{plain(ship.model).toUpperCase()}</span>{/if}
       </NameLine>
       {#if actor}
         <div class="gauges">
@@ -73,8 +78,9 @@
         </div>
       {:else if ship}
         <div class="gauges ship">
-          <Shield {ship} />
+          <!-- <Shield {ship} /> -->
           <div class="stack">
+            <Bar label="HULL" value={ship.hull} />
             <Bar label="H2" value={ship.hydrogen} />
             <!-- The game often sends no quantum fuel; keep the slot so missing data reads as "--". -->
             {#if !ship.kind || ship.quantum != null}<Bar label="QT" value={ship.quantum} />{/if}
@@ -103,7 +109,7 @@
         </div>
       {/if}
       {#if presence?.qt}
-        <div class="readouts"><Readout label="QT" value={presence.qt.toUpperCase()} color="var(--cyan)" /></div>
+        <div class="readouts"><Readout label="QT" value={plain(presence.qt).toUpperCase()} color="var(--cyan)" /></div>
       {/if}
       {#if children}{@render children()}{/if}
     </div>
@@ -121,6 +127,14 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+  }
+  .stale {
+    margin-top: 2px;
+  }
+  .hp {
+    margin-top: -2px;
+    font-size: 15px;
+    line-height: 1;
   }
   .body {
     flex: 1;

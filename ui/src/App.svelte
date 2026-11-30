@@ -1,4 +1,5 @@
 <script>
+  import { jump } from './lib/missions.svelte.js';
   import { untrack } from 'svelte';
   import TitleBar from './pages/TitleBar.svelte';
   import SignIn from './pages/SignIn.svelte';
@@ -8,6 +9,8 @@
   import Org from './pages/Org.svelte';
   import Intel from './pages/Intel.svelte';
   import Settings from './pages/Settings.svelte';
+  import Tools from './pages/Tools.svelte';
+  import Missions from './pages/Missions.svelte';
   import TelemetrySetup from './pages/TelemetrySetup.svelte';
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
@@ -17,7 +20,15 @@
   const TABS = [
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
+    ['tools', 'TOOLS'],
+    ['missions', 'MISSIONS'],
     ['settings', 'SETTINGS'],
+  ];
+  // Signed in without an org: TOOLS still works (standalone use).
+  const SOLO_TABS = [
+    ['me', 'ME'],
+    ['tools', 'TOOLS'],
+    ['missions', 'MISSIONS'],
   ];
   // The window prints in (lib/move.js `show`) once the boot card is done and the first view is in.
   let booted = $state(false);
@@ -32,29 +43,49 @@
   // `?tab=org` opens a tab directly (handy for previews).
   let tab = $state(new URLSearchParams(location.search).get('tab') ?? recall('tab', 'me'));
   $effect(() => keep('tab', tab));
+  // Other pages can send you to a tab (a contract line → its mission, lib/missions.svelte.js).
+  $effect(() => {
+    if (!jump.tab) return;
+    show();
+    tab = jump.tab;
+    jump.tab = null;
+  });
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
-  // Opening an org shows ME first; the org and settings tabs reload the roster.
+  // Without an org only ME (the org picker), TOOLS and MISSIONS exist; the org and settings tabs reload the roster.
   $effect(() => {
-    if (view && !inOrg) tab = 'me';
+    if (view && !inOrg && tab !== 'tools' && tab !== 'missions') tab = 'me';
   });
+  // Ctrl+R fetches game data again instead of reloading the window.
+  function keydown(event) {
+    if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      call('sync_data');
+    }
+  }
   let lastTab = untrack(() => tab);
   $effect(() => {
-    if (tab !== lastTab && tab !== 'me') call('refresh_org');
+    if (tab !== lastTab && (tab === 'org' || tab === 'settings')) call('refresh_org');
     lastTab = tab;
   });
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : []} bind:tab={() => tab, (next) => (show(), (tab = next))} />
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (tab = next))} />
     <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
         {#if !view.session}
           <SignIn />
           <Settings />
+        {:else if tab === 'tools'}
+          <Tools />
+        {:else if tab === 'missions'}
+          <Missions />
         {:else if !inOrg}
           <Pilot />
           <OrgPicker />

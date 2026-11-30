@@ -26,7 +26,7 @@
 </script>
 
 {#snippet card(lead, crew)}
-  <Card id={lead.key} wing={lead.wing} name={lead.name} hud={lead.hud} status={lead.status} presence={lead.presence} {background}>
+  <Card id={lead.key} wing={lead.wing} name={lead.name} hud={lead.hud} status={lead.status} presence={lead.presence} stale={lead.stale} {background}>
     {#if extra}{@render extra(lead)}{/if}
     {#if crew.length}<span class="label crew-label">CREW</span>{/if}
     {#each crew as person (person.key)}
