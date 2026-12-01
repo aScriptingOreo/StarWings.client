@@ -55,7 +55,7 @@
       <div class="body">
       <div class="scroll">
         {#if entries.length}
-          <Feed {entries} times bare />
+          <Feed {entries} bare />
           {#if hostiles.length}
             <div class="hostiles">
               <span class="label">HOSTILES</span>

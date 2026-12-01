@@ -1,5 +1,5 @@
-// missions.json (scripts/datapack.py), shared by MISSIONS and the contract lines in intel.
-import { app, gameData } from './store.svelte.js';
+// missions.json (from the server), shared by MISSIONS and the contract lines in intel.
+import { app, gameData, remember } from './store.svelte.js';
 import { plain } from './markup.js';
 
 let pack = $state(null);
@@ -71,9 +71,32 @@ export function dropsOf(data, mission) {
 /** `0.17` → `17%`, small shares with one decimal. */
 export const percent = (share) => `${share < 0.1 ? +(share * 100).toFixed(1) : Math.round(share * 100)}%`;
 
-/** A jump to the MISSIONS tab with one mission picked, e.g. from a contract line (App.svelte takes `tab`, Missions `mission`). */
-export const jump = $state({ tab: null, mission: null });
+/**
+ * A jump to another tab: App.svelte takes `tab`, Database `page`, Missions `mission` (from a contract
+ * line) or `chip` (from FINDER), StarMap `place`.
+ */
+export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null });
+function openMissions() {
+  jump.page = 'missions';
+  jump.tab = 'database';
+}
 export function openMission(mission) {
   jump.mission = mission;
-  jump.tab = 'missions';
+  openMissions();
+}
+/** The missions that drop something: a MISSIONS search chip (`{ kind: 'BP' | 'ITEM', value, name }`). */
+export function openDrop(chip) {
+  jump.chip = chip;
+  openMissions();
+}
+/** A place on the map, by its map id. */
+export function openPlace(id) {
+  jump.place = id;
+  jump.tab = 'map';
+}
+/** A recipe in TOOLS > CRAFTING, which open on what they remember. */
+export function openBlueprint(id) {
+  remember('toolsTab', 'craft');
+  remember('craftBlueprint', id);
+  jump.tab = 'tools';
 }

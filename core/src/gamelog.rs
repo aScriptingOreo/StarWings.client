@@ -46,6 +46,10 @@ pub struct Mission {
     pub id: String,
     pub title: String,
     pub objective: Option<String>,
+    /// The log's own timestamp, ISO 8601 UTC. Only sent to servers that accept it
+    /// (`StarWing-Contracts: 1`); older ones reject unknown keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -270,6 +274,7 @@ impl Parser {
                             id,
                             title: clip(detail, 160),
                             objective: None,
+                            accepted_at: Some(clip(timestamp(line), 32)),
                         });
                     }
                 }
@@ -625,6 +630,7 @@ mod tests {
                 id: "c856b553-570a-4976-b74d-57e4c7d87aa5".into(),
                 title: "Neutralize UEE Threat: Earle \"Maverick\" Meade".into(),
                 objective: Some("Go to Glaciem Ring Cluster".into()),
+                accepted_at: Some("2026-11-26T05:28:52.987Z".into()),
             }]
         );
         assert!(intel.events.is_empty());

@@ -1,7 +1,11 @@
-//! Game data for the TOOLS tab (`scripts/datapack.py`), served by the StarWing server to
+//! Game data for the TOOLS tab (built on the server side), served by the StarWing server to
 //! signed-in clients and kept in `app_data_dir/data/` so it works offline after the first
 //! sync. Each sync reads the small manifest and downloads only files whose SHA-256 changed.
 //! Syncs run at startup (saved session), after a first sign-in and on Ctrl+R (`sync_data`).
+//! Map files are the exception: there are hundreds, so each is fetched the first time it's opened
+//! (`lazy`) and kept in `data/lazy/`. Every file names its children with their SHA-256, starting at
+//! the manifest's `lazy` list, which older clients ignore. FINDER's prices (`live`) change on the
+//! server's own schedule and are revalidated each time instead.
 use crate::auth::{Api, ApiError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +31,9 @@ struct Manifest {
     build: String,
     /// File name → SHA-256 (hex).
     files: BTreeMap<String, String>,
+    /// Files fetched on demand, the same way.
+    #[serde(default)]
+    lazy: BTreeMap<String, String>,
     /// The server's ETag for this manifest (saved copy only), sent back as `If-None-Match`.
     #[serde(default)]
     etag: Option<String>,
@@ -127,16 +134,105 @@ fn hex(bytes: &[u8]) -> String {
 
 /// A saved data file (`mining`), with names swapped for the game strings in use.
 pub fn read(file: &str) -> Option<Value> {
-    if !file
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
-    {
+    if !plain(file) {
         return None;
     }
-    let text = std::fs::read(DIR.get()?.join(format!("{file}.json"))).ok()?;
-    let mut value = serde_json::from_slice(&text).ok()?;
+    parse(&std::fs::read(DIR.get()?.join(format!("{file}.json"))).ok()?)
+}
+
+/// File names come from the window and from the files themselves: never a path.
+fn plain(file: &str) -> bool {
+    !file.is_empty()
+        && file
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn parse(text: &[u8]) -> Option<Value> {
+    let mut value = serde_json::from_slice(text).ok()?;
     localize(&mut value);
     Some(value)
+}
+
+/// The saved copy of a lazy file, and whether it is the version `hash` asks for.
+fn saved(path: &Path, hash: &str) -> Option<(Vec<u8>, bool)> {
+    let text = std::fs::read(path).ok()?;
+    let current = hex(&Sha256::digest(&text)) == hash;
+    Some((text, current))
+}
+
+/// A file fetched when it's first opened (`map`, `body-stanton1`, `site-…`), then kept. `hash` is
+/// what the file naming it says; without one, the manifest's. Offline or signed out, an older copy
+/// beats nothing.
+pub async fn lazy(
+    api: &Api,
+    token: Option<&str>,
+    file: &str,
+    hash: Option<String>,
+) -> Option<Value> {
+    if !plain(file) {
+        return None;
+    }
+    let dir = DIR.get()?;
+    let manifest = manifest(dir)?;
+    let name = format!("{file}.json");
+    let hash = match hash {
+        Some(hash) => hash,
+        None => manifest.lazy.get(&name)?.clone(),
+    };
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let path = dir.join("lazy").join(&name);
+    let old = match saved(&path, &hash) {
+        Some((text, true)) => return parse(&text),
+        Some((text, false)) => Some(text),
+        None => None,
+    };
+    if let Some(token) = token {
+        let url = format!("/api/desktop/data/{}/{name}?v={hash}", manifest.build);
+        if let Ok(Some((body, _))) = api.bytes(&url, token, None).await
+            && hex(&Sha256::digest(&body)) == hash
+        {
+            // Not saved (disk full, read-only): still shown, fetched again next time.
+            let _ = std::fs::create_dir_all(dir.join("lazy"));
+            let _ = std::fs::write(&path, &body);
+            return parse(&body);
+        }
+    }
+    parse(&old?)
+}
+
+/// A file the server updates on its own schedule (`finder`): asked for every time with the saved
+/// copy's ETag, so an unchanged one costs an empty 304. Offline or signed out, the saved copy.
+pub async fn live(api: &Api, token: Option<&str>, file: &str) -> Option<Value> {
+    if !plain(file) {
+        return None;
+    }
+    let dir = DIR.get()?.join("lazy");
+    let path = dir.join(format!("{file}.json"));
+    let tag = dir.join(format!("{file}.etag"));
+    let old = std::fs::read(&path).ok();
+    let etag = old
+        .as_ref()
+        .and_then(|_| std::fs::read_to_string(&tag).ok());
+    if let Some(token) = token {
+        let url = format!("/api/desktop/data/{file}.json");
+        if let Ok(Some((body, etag))) = api.bytes(&url, token, etag.as_deref()).await
+            && let Some(value) = parse(&body)
+        {
+            // The tag goes first and comes back last: it must never vouch for another body.
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::remove_file(&tag);
+            if std::fs::write(&path, &body).is_ok()
+                && let Some(etag) = etag
+            {
+                let _ = std::fs::write(&tag, etag);
+            }
+            return Some(value);
+        }
+    }
+    parse(&old?)
 }
 
 /// `{key, name}` objects get `name` from `strings` when it knows the key.
@@ -167,6 +263,24 @@ mod tests {
             hex(&Sha256::digest(b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn lazy_names_and_versions() {
+        assert!(plain("site-stanton2b-junksite-briosbreakeryard"));
+        for bad in ["", "../manifest", "a/b", "Body", "a.json", "a_b"] {
+            assert!(!plain(bad), "{bad}");
+        }
+        let path = std::env::temp_dir().join(format!("starwing-lazy-{}.json", std::process::id()));
+        assert!(saved(&path, "x").is_none());
+        std::fs::write(&path, b"abc").unwrap();
+        let hash = hex(&Sha256::digest(b"abc"));
+        assert_eq!(saved(&path, &hash), Some((b"abc".to_vec(), true)));
+        assert_eq!(saved(&path, "other"), Some((b"abc".to_vec(), false)));
+        std::fs::remove_file(&path).unwrap();
+        // Manifests without the list (saved by an older build) still read.
+        let manifest: Manifest = serde_json::from_str(r#"{"build":"b","files":{}}"#).unwrap();
+        assert!(manifest.lazy.is_empty());
     }
 
     #[test]

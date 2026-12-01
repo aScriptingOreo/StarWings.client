@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "node build.mjs",
-    "vite": "vite",
+    "vite": "vite --bypass-lock",
     "vite:build": "vite build",
     "check": "svelte-check --workspace ui"
   },

@@ -1,5 +1,5 @@
 //! Display names for the location codes Game.log writes. The table comes from the game's
-//! StarMapObject records and English localization (`scripts/locations.py`); the log uses
+//! StarMapObject records and English localization (generated on the server side); the log uses
 //! several other naming shapes, mapped onto those records here. Rows are
 //! `code<TAB>name` or `code<TAB>key<TAB>name`; with a key, the downloaded game strings
 //! (`strings`) win over the stored English name.

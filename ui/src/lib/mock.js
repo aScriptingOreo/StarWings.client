@@ -68,7 +68,7 @@ const actor = (extra) => ({
 });
 
 const presence = (place, extra = {}) => ({ shard: 'pub_use1b_13165946_110', armistice: false, place, qt: null, ping: 165, ...extra });
-const missions = [{ id: 'm1', title: 'Yellow Level Contract: Routine Patrol <EM4>[100 Rep] [BP]*</EM4>', objective: 'Rendezvous with ship' }];
+const missions = [{ id: 'm1', title: 'Yellow Level Contract: Routine Patrol <EM4>[100 Rep] [BP]*</EM4>', objective: 'Rendezvous with ship', acceptedAt: new Date(Date.now() - 25 * 60_000).toISOString() }];
 const event = (kind, text, minutes, who = null) => ({
   at: new Date(Date.now() - minutes * 60_000).toISOString(),
   key: `${kind}-${minutes}`,
@@ -151,7 +151,13 @@ export function mock() {
     local: {
       hud: ship({ crewHealth: 100 }),
       receiving: true,
-      presence: presence('Crusader', { qt: 'Mission beacon' }),
+      // `?at=Stanton1_Lorville&qt=GrimHEX_OC` place you on the map.
+      presence: presence('Crusader', {
+        qt: 'Mission beacon',
+        placeCode: new URLSearchParams(location.search).get('at') ?? 'Crusader',
+        qtCode: new URLSearchParams(location.search).get('qt'),
+        jurisdiction: 'Crusader Industries',
+      }),
       missions,
       logSource: 'D:\\StarCitizen\\LIVE\\Game.log',
     },

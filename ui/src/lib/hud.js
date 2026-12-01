@@ -108,11 +108,22 @@ export function groupContracts(people) {
   for (const { name, missions } of people) {
     for (const mission of missions ?? []) {
       const seen = grouped.find((entry) => entry.mission.id === mission.id);
-      if (seen) seen.names.push(name);
-      else grouped.push({ mission, names: [name] });
+      if (!seen) {
+        grouped.push({ mission, names: [name], acceptedAt: mission.acceptedAt });
+        continue;
+      }
+      seen.names.push(name);
+      // Shared contracts: whoever took it first (ISO strings sort by time).
+      if (mission.acceptedAt && !(seen.acceptedAt <= mission.acceptedAt)) seen.acceptedAt = mission.acceptedAt;
     }
   }
   return grouped;
+}
+
+/** Local "hh:mm" of an ISO string or epoch ms, null when it isn't a time. */
+export function hhmm(at) {
+  const date = new Date(at ?? NaN);
+  return isNaN(date) ? null : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 /** Shard ping: under 100 ms plays smooth, past 200 ms hits register late. */

@@ -1,7 +1,7 @@
 <script>
   import Tag from './Tag.svelte';
   import Rich from './Rich.svelte';
-  import { groupContracts } from '../lib/hud.js';
+  import { groupContracts, hhmm } from '../lib/hud.js';
   import { typed } from '../lib/move.js';
   import { missionPack, missionsFor, dropsOf, percent, openMission } from '../lib/missions.svelte.js';
 
@@ -51,9 +51,10 @@
   }
 </script>
 
-{#each groupContracts(people) as { mission, names } (mission.id)}
+{#each groupContracts(people) as { mission, names, acceptedAt } (mission.id)}
   {@const found = lookup(mission.title)}
   <div class="contract" data-typed in:typed|global out:typed|global>
+    {#if hhmm(acceptedAt)}<span class="stamp" title="Accepted {new Date(acceptedAt).toLocaleString()}">{hhmm(acceptedAt)}</span>{/if}
     <Tag text="CONTRACT" color="var(--orange)" />
     {#if found}
       <span class="title known" role="link" tabindex="-1" use:grabWheel title="Open in MISSIONS"
@@ -94,7 +95,7 @@
     {/each}
     </div>
     <div class="foot">
-      <span><span class="label">aUEC</span> {found.aUEC ? found.aUEC.toLocaleString('en-US') : 'Set by server'}</span>
+      <span><span class="label">aUEC</span> {found.aUEC ? found.aUEC.toLocaleString('en-US') : 'Unknown'}</span>
       <span>
         <span class="label">REP</span>
         {#each found.rep as { faction, amount } (faction.name)}<span class="value">+{amount}</span> <Rich text={faction.name} />{' '}{:else}–{/each}

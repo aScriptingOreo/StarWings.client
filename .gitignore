@@ -12,6 +12,3 @@ node_modules/
 /.keys/
 *.key
 *.key.pub
-
-# Game data pack output (scripts/datapack.py)
-/datapack/

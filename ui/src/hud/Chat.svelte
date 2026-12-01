@@ -4,7 +4,7 @@
   import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
   import { clock } from '../lib/clock.svelte.js';
-  import { callsReady, chronoCommand, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
+  import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
    * Wing and org chat. Nothing is stored: lines live in each client's memory until it quits.
@@ -168,6 +168,8 @@
       {#each lines as line (line.at + line.memberId + line.text)}
         {@const [tag, color] = CHANNELS[line.channel] ?? CHANNELS.wing}
         <div class="entry" class:fading={fade} in:logIn>
+          <!-- Server time, put on this PC's clock like the event feed. -->
+          <span class="stamp">{hhmm(line.at - (wing?.clockOffset ?? 0))}</span>
           <Tag text={tag} {color} size={10} />
           <span class="who">{(line.name ?? nameOf(wing, line.memberId)).toUpperCase()}</span>
           <span class="text">{line.text}</span>

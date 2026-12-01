@@ -10,7 +10,8 @@
   import Intel from './pages/Intel.svelte';
   import Settings from './pages/Settings.svelte';
   import Tools from './pages/Tools.svelte';
-  import Missions from './pages/Missions.svelte';
+  import Database from './pages/Database.svelte';
+  import StarMap from './pages/StarMap.svelte';
   import TelemetrySetup from './pages/TelemetrySetup.svelte';
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
@@ -22,14 +23,16 @@
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
     ['tools', 'TOOLS'],
-    ['missions', 'MISSIONS'],
+    ['database', 'DATABASE'],
+    ['map', 'MAP'],
     ['settings', 'SETTINGS'],
   ];
   // Signed in without an org: TOOLS still works (standalone use).
   const SOLO_TABS = [
     ['me', 'ME'],
     ['tools', 'TOOLS'],
-    ['missions', 'MISSIONS'],
+    ['database', 'DATABASE'],
+    ['map', 'MAP'],
   ];
   // The window prints in (lib/move.js `show`) once the boot card is done and the saved session is
   // back (`restoring`), so it opens straight on the remembered tab, ORG VIEW included. A slow
@@ -52,6 +55,11 @@
   let view = $derived(live ? app.view : null);
   // The tab you last picked, remembered across restarts. `?tab=org` opens one directly (previews).
   let picked = $state(new URLSearchParams(location.search).get('tab') ?? remembered('tab', 'me'));
+  // MISSIONS was a tab of its own until it moved into DATABASE.
+  if (untrack(() => picked) === 'missions') {
+    picked = 'database';
+    jump.page = 'missions';
+  }
   $effect(() => remember('tab', picked));
   // Other pages can send you to a tab (a contract line → its mission, lib/missions.svelte.js).
   $effect(() => {
@@ -61,9 +69,9 @@
     jump.tab = null;
   });
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
-  // Without an org only ME (the org picker), TOOLS and MISSIONS exist. A tab that needs the org
+  // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
-  let tab = $derived(inOrg || picked === 'tools' || picked === 'missions' ? picked : 'me');
+  let tab = $derived(inOrg || ['tools', 'database', 'map'].includes(picked) ? picked : 'me');
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
   // The org and settings tabs reload the roster.
@@ -94,8 +102,10 @@
           <Settings />
         {:else if tab === 'tools'}
           <Tools />
-        {:else if tab === 'missions'}
-          <Missions />
+        {:else if tab === 'database'}
+          <Database />
+        {:else if tab === 'map'}
+          <StarMap />
         {:else if !inOrg}
           <Pilot />
           <OrgPicker />

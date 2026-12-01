@@ -144,6 +144,8 @@ fn main() {
             open_telemetry_setup,
             open_url,
             game_data,
+            map_file,
+            live_file,
             sync_data,
             close_window,
             quit,
@@ -684,6 +686,35 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
         .await
         .ok()
         .flatten()
+}
+
+/// A map file (`map`, `body-stanton1`, `site-…`), fetched the first time and kept (`datapack::lazy`).
+#[tauri::command]
+async fn map_file(
+    state: tauri::State<'_, Shared>,
+    file: String,
+    hash: Option<String>,
+) -> Result<Option<serde_json::Value>, ()> {
+    let access = state.lock().expect("core lock").data_access();
+    let Some((api, token)) = access else {
+        return Ok(None);
+    };
+    let token = state::token_or_saved(&api, token).await;
+    Ok(datapack::lazy(&api, token.as_deref(), &file, hash).await)
+}
+
+/// A file the server updates on its own (`finder`): revalidated each time (`datapack::live`).
+#[tauri::command]
+async fn live_file(
+    state: tauri::State<'_, Shared>,
+    file: String,
+) -> Result<Option<serde_json::Value>, ()> {
+    let access = state.lock().expect("core lock").data_access();
+    let Some((api, token)) = access else {
+        return Ok(None);
+    };
+    let token = state::token_or_saved(&api, token).await;
+    Ok(datapack::live(&api, token.as_deref(), &file).await)
 }
 
 /// Ctrl+R in the main window: fetch game data again.

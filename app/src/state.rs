@@ -394,27 +394,25 @@ impl Core {
 
     /// Ctrl+R: fetch game data again with the current (or saved) session.
     pub fn refresh_data(&mut self) {
-        let Ok(api) = self
-            .api
-            .clone()
-            .map_or_else(|| Api::new(&self.settings.server), Ok)
-        else {
+        let Some((api, token)) = self.data_access() else {
             return;
         };
-        let token = self.session.as_ref().map(|session| session.token.clone());
         self.runtime.spawn(async move {
-            let reader = api.clone();
-            let token = match token {
-                Some(token) => Some(token),
-                None => tokio::task::spawn_blocking(move || reader.load_token())
-                    .await
-                    .ok()
-                    .flatten(),
-            };
-            if let Some(token) = token {
+            if let Some(token) = token_or_saved(&api, token).await {
                 sync_data(api, token).await;
             }
         });
+    }
+
+    /// What fetching game data takes: the server, and the session's token when signed in.
+    pub fn data_access(&self) -> Option<(Api, Option<String>)> {
+        let api = self
+            .api
+            .clone()
+            .map_or_else(|| Api::new(&self.settings.server), Ok)
+            .ok()?;
+        let token = self.session.as_ref().map(|session| session.token.clone());
+        Some((api, token))
     }
 
     pub fn begin_signin(&mut self, server: String) {
@@ -881,6 +879,18 @@ async fn link_desktop(api: Api, notify: &mpsc::Sender<AccountEvent>) -> Result<(
     Ok(())
 }
 
+/// The session's token, else the saved one (the session may still be coming back).
+pub async fn token_or_saved(api: &Api, token: Option<String>) -> Option<String> {
+    if token.is_some() {
+        return token;
+    }
+    let reader = api.clone();
+    tokio::task::spawn_blocking(move || reader.load_token())
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn sync_data(api: Api, token: String) {
     if let Err(error) = starwing_core::datapack::sync(&api, &token).await {
         eprintln!("game data sync failed: {error}");
@@ -965,6 +975,10 @@ struct PresenceView {
     armistice: bool,
     place: Option<String>,
     qt: Option<String>,
+    /// The log's own codes, which the map looks up (`ui/src/lib/map.js`).
+    place_code: Option<String>,
+    qt_code: Option<String>,
+    jurisdiction: Option<String>,
     /// Round trip to the shard's cloud region, in ms (`netprobe`).
     ping: Option<u32>,
 }
@@ -976,6 +990,9 @@ impl From<&Presence> for PresenceView {
             armistice: presence.armistice == Some(true),
             place: presence.location.as_deref().map(place_name),
             qt: presence.qt_destination.as_deref().map(place_name),
+            place_code: presence.location.clone(),
+            qt_code: presence.qt_destination.clone(),
+            jurisdiction: presence.jurisdiction.clone(),
             ping: presence.ping_ms,
         }
     }

@@ -49,7 +49,7 @@
   <Contracts people={[{ name: 'YOU', missions: view.local.missions }]} />
 </Card>
 
-<Feed entries={feed} times />
+<Feed entries={feed} />
 
 {#if source.chronoKey}
   <Section title={source.local ? 'CHRONO (LOCAL)' : 'WING OPS'}>

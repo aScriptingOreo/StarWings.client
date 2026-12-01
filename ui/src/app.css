@@ -138,6 +138,12 @@ a {
   gap: 4px 8px;
 }
 
+/* When a feed, chat or contract line happened (local hh:mm). */
+.stamp {
+  color: var(--grey);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .muted {
   color: var(--grey);
   font-size: 12px;

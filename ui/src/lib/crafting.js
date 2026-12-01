@@ -1,4 +1,4 @@
-// Crafting math for TOOLS, on the recipe trees scripts/datapack.py writes (crafting.json).
+// Crafting math for TOOLS, on the recipe trees in crafting.json, from the server.
 // Everything comes from the game's data, so a patch only needs a new pack:
 //   - Quantities scale by any `multiplier` on the material or its slots.
 //   - A slot's quality is the quantity-weighted mean of the qualities of the materials in it.

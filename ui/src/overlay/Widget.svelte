@@ -104,15 +104,15 @@
       </button>
     </div>
   {/if}
-  <!-- The first strip stays in the flow and sizes the widget; the others lie over it. -->
+  <!-- The first strip stays in the flow and sizes the widget; the others lie over it.
+       Not clientWidth: it rounds, and a copy a fraction too narrow wraps lines the first one doesn't. -->
   {#each parts as part, i (i)}
     <div
       class="strip"
       class:copy={i > 0}
       inert={i > 0}
       aria-hidden={i > 0}
-      bind:clientWidth={null, (value) => i === 0 && (w = value)}
-      bind:clientHeight={null, (value) => i === 0 && (h = value)}
+      bind:contentRect={null, (rect) => i === 0 && rect && ((w = rect.width), (h = rect.height))}
       style:width={i > 0 ? `${w}px` : null}
       style:transform={part.matrix}
       style:clip-path={parts.length > 1 ? `inset(-4px ${i === parts.length - 1 ? -4 : w - part.x1}px -4px ${i === 0 ? -4 : part.x0}px)` : null}

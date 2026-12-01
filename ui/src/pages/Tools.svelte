@@ -9,7 +9,7 @@
   import { app, gameData, recall, keep, remembered, remember } from '../lib/store.svelte.js';
   import { show, shown } from '../lib/move.js';
 
-  // Mining data from the game files (scripts/datapack.py), reloaded when a sync brings a new build.
+  // Mining data (from the server), reloaded when a sync brings a new build.
   // `build` is a number, so this reruns only when it changes, not on every state push.
   let mining = $state(null);
   let build = $derived(app.view.dataVersion); // bumped by every sync that wrote files
@@ -23,7 +23,7 @@
   /** Entries the game gives no name (packs from before the script filled them): their id, tidied. */
   function named(data) {
     for (const item of [...data.elements, ...data.deposits, ...data.locations]) {
-      // Same rule as datapack.py: the id's last part, `minableelement_fps_vlklimpet` → `Vlklimpet`.
+      // Same rule as the server's data pack: the id's last part, `minableelement_fps_vlklimpet` → `Vlklimpet`.
       const last = item.id.split('_').at(-1);
       item.text ??= { key: '', name: last[0].toUpperCase() + last.slice(1) };
     }

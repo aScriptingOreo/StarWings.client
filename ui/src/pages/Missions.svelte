@@ -12,7 +12,7 @@
   import { remembered, remember } from '../lib/store.svelte.js';
   import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
 
-  // Contracts from the game files (missions.json, scripts/datapack.py), reloaded after each sync.
+  // Contracts (missions.json, from the server), reloaded after each sync.
   let data = $derived(missionPack());
 
   // One omnisearch: typed words filter every field; a pick from its list becomes a chip
@@ -22,13 +22,13 @@
   let chips = $state(preset.has('bp') ? [{ kind: 'BP', value: preset.get('bp'), name: preset.get('bp') }] : remembered('missionChips', []));
   $effect(() => remember('missionChips', chips));
   // The searched blueprint, lit on the cards and sorted first.
-  // Sent here from a contract line: that mission alone.
+  // Sent here from a contract line (that mission alone) or FINDER (the missions dropping an item).
   $effect(() => {
-    const mission = jump.mission;
-    if (!mission) return;
-    jump.mission = null;
+    const { mission, chip } = jump;
+    if (!mission && !chip) return;
+    jump.mission = jump.chip = null;
     text = '';
-    chips = [{ kind: 'MISSION', value: plain(mission.text.name), name: mission.text.name }];
+    chips = [chip ?? { kind: 'MISSION', value: plain(mission.text.name), name: mission.text.name }];
     search();
   });
   let blueprint = $derived(chips.find((chip) => chip.kind === 'BP')?.value ?? '');
@@ -161,7 +161,7 @@
           <div>
             <span class="label">aUEC</span>
             {#if mission.aUEC}<span class="value">{aUEC(mission.aUEC)}</span>
-            {:else if mission.calculated}<span class="dim" title="The game servers work this pay out; it isn't in the game files.">Set by server</span>
+            {:else if mission.calculated}<span class="dim">Unknown</span>
             {:else}<span class="dim">–</span>{/if}
           </div>
           <div class="rep">

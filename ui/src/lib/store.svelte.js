@@ -14,7 +14,7 @@ if (inTauri) {
   invoke('get_state').then((view) => {
     app.view ??= view;
   });
-} else {
+} else if (import.meta.env.DEV) {
   import('./mock.js').then(({ mock }) => {
     app.view = mock();
   });
@@ -40,15 +40,35 @@ export function setSettings(patch) {
   return call('set_settings', { settings });
 }
 
+/** Browser preview: a file of the data pack built next door (vite.config.js). Release builds carry no data. */
+async function sample(file) {
+  if (!import.meta.env.DEV) return null;
+  const response = await fetch(`/samples/${file}.json`);
+  return response.ok ? response.json() : null;
+}
+
 /** A TOOLS data file (`mining`) or null before the first sync; the preview uses a small sample. */
 export async function gameData(file) {
   if (inTauri) return (await call('game_data', { file })) ?? null;
+  if (!import.meta.env.DEV) return null;
   const samples = {
     mining: () => import('./mock-mining.json'),
     crafting: () => import('./mock-crafting.json'),
     missions: () => import('./mock-missions.json'),
   };
   return (await samples[file]?.())?.default ?? null;
+}
+
+/** A map file (`map`, `system-stanton`, …), fetched on first use and kept; `hash` is what the file naming it says. */
+export async function mapFile(file, hash = null) {
+  if (inTauri) return (await call('map_file', { file, hash })) ?? null;
+  return sample(file);
+}
+
+/** A file the server updates on its own schedule (`finder`): the current one, or the saved copy when offline. */
+export async function liveFile(file) {
+  if (inTauri) return (await call('live_file', { file })) ?? null;
+  return sample(file);
 }
 
 export function openUrl(url) {

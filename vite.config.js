@@ -1,10 +1,42 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+// Game data (map, finder, mining…) comes from the StarWing server, never with the client.
+const PACKS = fileURLToPath(new URL('../server/datapack', import.meta.url));
+
+/** Browser preview only: `/samples/<file>.json` from the newest data pack built in the server repo next door. */
+const samples = {
+  name: 'samples',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use('/samples/', (request, response) => {
+      const file = /^\/?([a-z0-9-]+\.json)(?:\?|$)/.exec(request.url)?.[1];
+      const builds = existsSync(PACKS) ? readdirSync(PACKS).filter((name) => existsSync(join(PACKS, name, 'manifest.json'))).sort().reverse() : [];
+      const path = file && [...builds.slice(0, 1).map((build) => join(PACKS, build, file)), join(PACKS, file)].find(existsSync);
+      response.statusCode = path ? 200 : 404;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(path ? readFileSync(path) : 'null');
+    });
+  },
+};
+
+/** A release never carries preview or game data: the build fails if a module of it slips in. */
+const noData = {
+  name: 'no-data',
+  apply: 'build',
+  generateBundle(_, bundle) {
+    const found = Object.values(bundle).flatMap((chunk) => Object.keys(chunk.modules ?? {})).filter((id) => /mock|datapack|\.json$/.test(id));
+    if (found.length) this.error(`Data in the client bundle:\n${found.slice(0, 5).join('\n')}`);
+  },
+};
 
 // The front end lives in ui/; Tauri loads it from the dev server or ui/dist.
 export default defineConfig({
   root: 'ui',
-  plugins: [svelte()],
+  plugins: [svelte(), samples, noData],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022' },

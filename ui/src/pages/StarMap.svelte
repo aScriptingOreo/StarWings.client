@@ -1,0 +1,718 @@
+<script module>
+  // Where the log last placed you, kept while its newer codes (mission beacons) name no known place.
+  let last = null;
+</script>
+
+<script>
+  import { untrack } from 'svelte';
+  import { cubicInOut } from 'svelte/easing';
+  import NoData from './NoData.svelte';
+  import Survey from './Survey.svelte';
+  import Scanning from '../hud/Scanning.svelte';
+  import Search from '../hud/Search.svelte';
+  import Section from '../hud/Section.svelte';
+  import Tabs from '../hud/Tabs.svelte';
+  import Tag from '../hud/Tag.svelte';
+  import { plain } from '../lib/markup.js';
+  import { add, chain, declutter, distance, facing, index, length, merge, orbit, project, resolve, sphere, systemOf } from '../lib/map.js';
+  import { familiesOf, furnish, unpack } from '../lib/site.js';
+  import { blink, plot, typing } from '../lib/mapfx.js';
+  import { app, mapFile, remember, remembered } from '../lib/store.svelte.js';
+  import { jump } from '../lib/missions.svelte.js';
+
+  // Places and their positions come from the game files (map files, from the server: the systems at
+  // once, each body's places and each place's survey when you get to them); your own spot
+  // is the last place Game.log named, with altitude and heading from telemetry. The game shares no
+  // coordinates, so between two named places the pin stays on the last one.
+  let map = $state.raw(null);
+  let version = $derived(app.view.dataVersion);
+  $effect(() => {
+    load(version).catch((error) => console.error('map_file', error));
+  });
+  let systems = {}; // id → system file
+  let bodies = {}; // id → body file
+  let asked = new Set();
+  let shapes = {}; // links to the buildings several places share, by family
+  async function load(now) {
+    const root = await mapFile('map');
+    if (now === version) shapes = root?.shapes ?? {};
+    const files = await Promise.all(Object.entries(root?.systems ?? {}).map(async ([id, link]) => [id, await mapFile(...link)]));
+    if (now !== version) return; // a newer pack came in meanwhile
+    systems = Object.fromEntries(files.filter(([, file]) => file));
+    bodies = {};
+    asked = new Set();
+    map = Object.keys(systems).length ? index(merge(systems, bodies)) : null;
+  }
+  /** Fetches what's on a body, once; its markers then print in. */
+  async function need(body) {
+    const link = Object.values(systems).find((file) => file.bodies[body])?.bodies[body];
+    if (!link || asked.has(body)) return;
+    asked.add(body);
+    const now = version;
+    const file = await mapFile(...link);
+    if (now !== version) return;
+    if (!file) return void setTimeout(() => asked.delete(body), 10_000); // offline: try again later
+    bodies[body] = file;
+    map = index(merge(systems, bodies));
+    if (phase !== 'wires') points();
+  }
+
+  // The survey (close-up) of one place, once its file is in.
+  let surveyed = $state(null); // place id
+  let survey = $state.raw(null); // { id, shapes, parts }
+  let unsurveyed = $state(null); // the place whose survey just failed to load
+  async function openSurvey(place) {
+    if (!place?.site) return;
+    surveyed = place.id;
+    survey = null;
+    unsurveyed = null;
+    // Null when it can't be had (offline, never opened before); bad or older data must not hang the view.
+    const loaded = await closeUp(place).catch((error) => void console.warn('survey', place.id, error));
+    if (surveyed !== place.id) return;
+    if (loaded) return void (survey = loaded);
+    unsurveyed = place.text.name;
+    leave();
+  }
+  async function closeUp(place) {
+    const file = await mapFile(...place.site);
+    if (!file) return null;
+    const families = familiesOf(file).filter((family) => shapes[family]);
+    const shared = Object.fromEntries(await Promise.all(families.map(async (family) => [family, await mapFile(...shapes[family])])));
+    const full = furnish(file, shared);
+    const meshes = await Promise.all(full.shapes.map(async (shape) => shape && { ...shape, mesh: await unpack(shape) }));
+    return { id: place.id, ...full, shapes: meshes };
+  }
+
+  const SYSTEMS = [
+    ['stanton', 'STANTON'],
+    ['pyro', 'PYRO'],
+    ['nyx', 'NYX'],
+  ];
+  // Kinds the filter row turns on and off; bodies always show.
+  const LAYERS = [
+    ['city', 'CITIES'],
+    ['station', 'STATIONS'],
+    ['outpost', 'OUTPOSTS'],
+    ['lagrange', 'LAGRANGE'],
+    ['jump', 'JUMP POINTS'],
+    ['asteroid', 'ASTEROIDS'],
+  ];
+  const LIGHT = '#b4b4b4'; // grey itself marks a layer that's off
+  const COLORS = {
+    star: 'var(--amber)',
+    planet: 'var(--orange)',
+    moon: 'var(--orange)',
+    city: 'var(--white)',
+    station: 'var(--green)',
+    jump: 'var(--cyan)',
+    lagrange: LIGHT,
+    outpost: 'var(--amber)',
+    asteroid: LIGHT,
+    poi: 'var(--amber)',
+  };
+  // Label priority when names would overlap.
+  const RANK = ['star', 'planet', 'city', 'station', 'jump', 'moon', 'lagrange', 'poi', 'outpost', 'asteroid'];
+
+  let layers = $state(remembered('mapLayers', ['city', 'station', 'outpost', 'lagrange', 'jump']));
+  $effect(() => remember('mapLayers', layers));
+  const toggle = (kind) => (layers = layers.includes(kind) ? layers.filter((other) => other !== kind) : [...layers, kind]);
+
+  // You.
+  let presence = $derived(app.view.local.presence);
+  let hud = $derived(app.view.local.hud);
+  let found = $derived(
+    map && resolve(map, presence.placeCode, { jurisdiction: presence.jurisdiction, system: last && map.byId.get(last)?.system }),
+  );
+  $effect(() => {
+    if (found) last = found.id;
+  });
+  let you = $derived(found ?? (map && last ? map.byId.get(last) : null));
+  // Deep space: the log only names the system.
+  let drifting = $derived(systemOf(presence.placeCode));
+  // Your jurisdiction says nothing about where you're going.
+  let bound = $derived(map && resolve(map, presence.qtCode, { system: you?.system }));
+  let altitude = $derived(hud?.type === 'Ship' && hud.altitude != null ? hud.altitude : null);
+
+  // View.
+  const preset = new URLSearchParams(location.search); // `?focus=stanton1` (previews)
+  const TILT = 0.6;
+  let system = $state('stanton');
+  let camera = $state.raw({ target: [0, 0, 0], yaw: 0.5, pitch: TILT, scale: 1e-8 });
+  let picked = $state(null); // place id
+  let hovered = $state(null);
+  let width = $state(0);
+  let height = $state(0);
+  let half = $derived(Math.max(50, Math.min(width, height) / 2));
+
+  let spots = $derived(map ? map.places.filter((place) => place.system === system) : []);
+  let star = $derived(spots.find((place) => place.kind === 'star'));
+  // The outermost planet; a jump point further out may need a turn of the wheel.
+  let extent = $derived(Math.max(1, ...spots.filter((place) => place.kind === 'planet').map((place) => Math.hypot(...place.at))));
+  const fit = (metres) => half / metres;
+  let wide = $derived(fit(extent * 1.05)); // px per metre with the whole system in view
+  const CLOSE = 1 / 50;
+
+  // Print-in: wireframes and orbits plot first (`wires`), then markers blink on and names type
+  // out one by one (`points`), then things just appear as they come into view (`idle`).
+  let phase = $state('wires');
+  let plotting = $state(true); // wires draw themselves; not while flying, they're already there
+  // Part of the wires' keys, so a print-in makes them anew. Not a {#key} around their {#each}: Svelte
+  // 5.59 loses track of the items when both change at once.
+  let round = $state(0);
+  let clock;
+  function points() {
+    clearTimeout(clock);
+    plotting = false;
+    phase = 'points';
+    clock = setTimeout(() => (phase = 'idle'), 3000);
+  }
+  function printIn() {
+    clearTimeout(clock);
+    phase = 'wires';
+    plotting = true;
+    round++;
+    clock = setTimeout(points, 700);
+  }
+  $effect(() => () => clearTimeout(clock));
+
+  /** Flies to a camera, then prints its markers; a newer flight or a drag takes over. */
+  let flight = 0;
+  let arrive = null; // what a finished flight does instead of printing markers
+  function land() {
+    if (!flight) return;
+    cancelAnimationFrame(flight);
+    flight = 0;
+    arrive = before = null;
+    if (phase === 'wires') points();
+  }
+  function fly(next, then = null) {
+    arrive = then;
+    cancelAnimationFrame(flight);
+    clearTimeout(clock);
+    phase = 'wires';
+    plotting = false;
+    const from = camera;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 500);
+      const part = cubicInOut(t);
+      camera = {
+        ...camera,
+        target: from.target.map((value, axis) => value + (next.target[axis] - value) * part),
+        scale: from.scale * (next.scale / from.scale) ** part,
+        pitch: from.pitch + ((next.pitch ?? from.pitch) - from.pitch) * part,
+      };
+      if (t < 1) return void (flight = requestAnimationFrame(step));
+      if (!arrive) return land();
+      const done = arrive;
+      flight = 0;
+      arrive = null;
+      done();
+    };
+    flight = requestAnimationFrame(step);
+  }
+  $effect(() => () => cancelAnimationFrame(flight));
+
+  /** The camera that frames a place: a body whole, what sits at a body with that body, the rest in the system. */
+  function frame(place) {
+    if (place.kind === 'star') return { target: place.at, scale: wide };
+    if (place.radius) return { target: place.at, scale: fit(place.radius * 1.5) };
+    const parent = map.byId.get(place.parent);
+    if (parent?.radius && parent.kind !== 'star') {
+      return { target: parent.at, scale: fit(Math.max(parent.radius, Math.hypot(...place.pos)) * 1.3) };
+    }
+    return { target: place.at, scale: wide * 4 };
+  }
+  function visit(place) {
+    if (!place) return;
+    picked = place.id;
+    surveyed = before = null;
+    const next = frame(place);
+    if (place.system === system) return fly(next);
+    // Another system: nothing to fly through.
+    land();
+    system = place.system;
+    camera = { ...camera, ...next };
+    printIn();
+  }
+  // Into a place's survey and back out to exactly where you were.
+  let before = null; // camera
+  function enter(place) {
+    if (!place.site || place.system !== system) return visit(place);
+    picked = place.id;
+    before ??= camera;
+    fly({ target: place.at, scale: Math.max(camera.scale, fit(15_000)) }, () => openSurvey(place));
+  }
+  function leave() {
+    surveyed = null;
+    survey = null;
+    if (before) fly(before);
+    else printIn();
+    before = null;
+  }
+  function overview(to = system) {
+    surveyed = before = null;
+    if (to === system) return fly({ target: star.at, scale: wide, pitch: TILT });
+    land();
+    picked = null;
+    system = to;
+    camera = { ...camera, target: star?.at ?? [0, 0, 0], scale: wide, pitch: TILT };
+    printIn();
+  }
+
+  // Opens on you (once the data and the size are there), else on the whole system you're in. Sent here
+  // to a place (a shop in FINDER): on that place, turned so it's on the near side of its body.
+  let opened = false;
+  $effect(() => {
+    if (opened || !map || !width) return;
+    opened = true;
+    untrack(async () => {
+      const sent = map.byId.get(jump.place ?? preset.get('focus'));
+      jump.place = null;
+      const body = sent?.loose && chain(map, sent).find((spot) => spot.radius);
+      if (body) await need(body.id);
+      const start = map.byId.get(sent?.id) ?? (drifting && !found ? null : you);
+      system = preset.get('system') ?? start?.system ?? drifting ?? system;
+      camera = { ...camera, ...(start ? frame(start) : { target: star.at, scale: wide }) };
+      if (sent && !start.loose && map.byId.get(start.parent)?.radius) camera = { ...camera, yaw: facing(start.pos) };
+      picked = start?.id ?? null;
+      printIn();
+    });
+  });
+
+  // Drag turns, the wheel zooms. Capture starts with the drag, so plain clicks still reach places.
+  let drag = null;
+  function down(event) {
+    if (event.button === 0) drag = { x: event.clientX, y: event.clientY, camera, moved: false };
+  }
+  function move(event) {
+    if (!drag) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      land();
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const pitch = Math.min(Math.PI / 2, Math.max(-Math.PI / 2, drag.camera.pitch + dy * 0.006));
+    camera = { ...camera, yaw: drag.camera.yaw + dx * 0.006, pitch };
+  }
+  const up = () => (drag = null);
+  /** Wheel listener by hand: Svelte's are passive, and the page would scroll too. */
+  function zooms(node) {
+    const wheel = (event) => {
+      event.preventDefault();
+      land();
+      before = null;
+      camera = { ...camera, scale: Math.min(CLOSE, Math.max(wide / 3, camera.scale * Math.exp(-event.deltaY * 0.0015))) };
+    };
+    node.addEventListener('wheel', wheel, { passive: false });
+    return () => node.removeEventListener('wheel', wheel);
+  }
+
+  // What's on screen. A place shows once it stands clear of what it sits at, so zooming in reveals
+  // more. Lagrange and jump points that hold a station show as that station.
+  let staffed = $derived(new Set(spots.filter((place) => place.kind === 'station').map((place) => place.parent)));
+  let marked = $derived(new Set([picked, you?.id, bound?.id]));
+  let drawn = $derived.by(() => {
+    const out = [];
+    for (const place of spots) {
+      const body = Boolean(place.radius);
+      const pinned = marked.has(place.id);
+      if (!body && !pinned) {
+        const gate = place.kind === 'jump' || place.kind === 'lagrange';
+        if (place.hidden && !gate) continue;
+        if (gate && staffed.has(place.id)) continue;
+        if (place.kind !== 'poi' && !layers.includes(place.kind)) continue;
+      }
+      if (place.loose) continue; // its body's file isn't in yet
+      const spot = project(camera, place.at);
+      const parent = map.byId.get(place.parent);
+      const size = body ? place.radius * camera.scale : 0;
+      if (Math.abs(spot.x) > width / 2 + size + 20 || Math.abs(spot.y) > height / 2 + size + 20) continue;
+      let behind = false;
+      if (parent && parent.kind !== 'star') {
+        const home = project(camera, parent.at);
+        const reach = (parent.radius ?? 0) * camera.scale;
+        const surface = parent.radius && Math.hypot(...place.pos) < parent.radius * 1.1;
+        const apart = Math.hypot(...place.pos) * camera.scale;
+        // Surface places wait for a body big enough to read, the rest until they clear its edge.
+        const point = parent.kind === 'lagrange' || parent.kind === 'jump';
+        if (!pinned && !point && (surface ? reach < 60 : apart < reach + 14)) continue;
+        behind = Boolean(parent.radius) && spot.depth < home.depth && Math.hypot(spot.x - home.x, spot.y - home.y) < reach;
+      }
+      out.push({ place, ...spot, size, behind, dot: body ? (place.kind === 'moon' ? 3 : 4.5) : 3 });
+    }
+    return out;
+  });
+  // Until the wires are done only bodies show, unnamed.
+  let shownSpots = $derived((phase === 'wires' ? drawn.filter((spot) => spot.place.radius) : drawn).toSorted((a, b) => rank(a) - rank(b)));
+  const turnOf = (index) => Math.min(1400, index * 45);
+  const WIRE = 8; // px: smaller bodies are dots
+  let wires = $derived(drawn.filter((spot) => spot.size >= WIRE).map((spot) => ({ ...spot, key: `${round}:${spot.place.id}`, ...sphere(camera, spot.place.at, spot.place.radius) })));
+  // Orbits: planets around the star, moons around their planet, while they fit the view.
+  let orbits = $derived(
+    spots
+      .filter((place) => place.kind === 'planet' || place.kind === 'moon')
+      .map((place) => ({ place, center: map.byId.get(place.parent)?.at ?? [0, 0, 0], radius: Math.hypot(place.pos[0], place.pos[1]) }))
+      .filter(({ radius }) => radius * camera.scale > 20 && radius * camera.scale < 4000)
+      .map(({ place, center, radius }) => ({ key: `${round}:${place.id}`, path: orbit(camera, add(center, [0, 0, place.pos[2]]), radius) })),
+  );
+  // Off the system's plane (jump points): a line down to it shows how far.
+  let stalks = $derived(
+    drawn
+      .filter(({ place }) => Math.abs(place.at[2]) * camera.scale > 8 && Math.abs(place.at[2]) > 1e9)
+      .map((spot) => ({ ...spot, foot: project(camera, [spot.place.at[0], spot.place.at[1], 0]) })),
+  );
+  // A pin on a body itself (the log only named the body) points at its edge, not its middle.
+  function pinAt(spot) {
+    if (!spot || spot.system !== system) return null;
+    const place = spot.loose ? map.byId.get(spot.parent) : spot;
+    const { x, y } = project(camera, place.at);
+    return { x, y: place.radius ? y - Math.max(6, place.radius * camera.scale) : y };
+  }
+  let pin = $derived(pinAt(you));
+  let goal = $derived(pinAt(bound));
+  // Bodies big enough to read, and those of the marked places, fetch what's on them.
+  $effect(() => {
+    for (const { place, size } of drawn) if (place.radius && size > 20) need(place.id);
+    for (const id of marked) {
+      if (!id || !map?.byId.has(id)) continue;
+      for (const spot of chain(map, map.byId.get(id))) if (spot.radius) need(spot.id);
+    }
+  });
+  // `?survey` opens the focused place's close-up (previews).
+  let previewed = !preset.has('survey');
+  $effect(() => {
+    if (previewed || !chosen?.site) return;
+    previewed = true;
+    openSurvey(chosen);
+  });
+  let pinText = $derived(found ? 'YOU' : 'LAST KNOWN');
+
+  const edge = (spot) => Math.max(spot.dot, spot.size >= WIRE ? spot.size : 0);
+  const rank = ({ place }) => (marked.has(place.id) ? -1 : RANK.indexOf(place.kind));
+  let labels = $derived(
+    new Set(
+      declutter(
+        [
+          // Your pin and its label keep their spot.
+          ...(pin ? [{ x: pin.x - 14, y: pin.y - 25, text: pinText }, { x: pin.x - 9, y: pin.y - 11, text: '' }] : []),
+          ...drawn
+            .filter((spot) => !spot.behind || marked.has(spot.place.id))
+            .sort((a, b) => rank(a) - rank(b) || a.place.id.localeCompare(b.place.id))
+            .map((spot) => ({ x: spot.x + edge(spot) + 4, y: spot.y, text: plain(spot.place.text.name), id: spot.place.id })),
+        ],
+      ).map((label) => label.id),
+    ),
+  );
+  const tag = (spot) => spot.place.id === hovered || labels.has(spot.place.id);
+
+  let chosen = $derived(picked && map ? map.byId.get(picked) : null);
+  const path = (place) => chain(map, place).slice(1).map((spot) => plain(spot.text.name)).join(' · ');
+  let items = $derived(
+    (map?.places ?? [])
+      .filter((place) => !place.hidden)
+      .map((place) => ({ id: place.id, name: place.text.name, kind: place.kind.toUpperCase(), terms: [path(place)] }))
+      .sort((a, b) => RANK.indexOf(map.byId.get(a.id).kind) - RANK.indexOf(map.byId.get(b.id).kind)),
+  );
+</script>
+
+{#if !map}
+  <NoData />
+{:else}
+  <div class="bar">
+    <Tabs tabs={SYSTEMS} tab={system} size={13} onselect={(id) => overview(id)} />
+    <Search {items} onpick={(item) => visit(map.byId.get(item.id))} placeholder="Find a place, e.g. levski" />
+    <button onclick={() => overview()}>SYSTEM</button>
+    <button disabled={!you} onclick={() => visit(you)}>LOCATE ME</button>
+    <span class="layers">
+      {#each LAYERS as [kind, label] (kind)}
+        <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
+      {/each}
+    </span>
+  </div>
+  <Section title="STAR MAP">
+    <div class="view" bind:clientWidth={width} bind:clientHeight={height}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <svg
+        {@attach zooms}
+        viewBox="{-width / 2} {-height / 2} {width || 1} {height || 1}"
+        onpointerdown={down}
+        onpointermove={move}
+        onpointerup={up}
+        onpointercancel={up}
+      >
+        {#each orbits as ring (ring.key)}<path class="orbit" d={ring.path} in:plot|global={{ on: plotting }} />{/each}
+        {#each stalks as { place, x, y, foot } (place.id)}
+          <line class="stalk" x1={x} y1={y} x2={foot.x} y2={foot.y} />
+        {/each}
+        {#each wires as { key, place, front, back, x, y, size } (key)}
+          <path class="wire back" d={back} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
+          <path class="wire" d={front} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
+          <circle class="rim" cx={x} cy={y} r={size} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
+        {/each}
+        {#if phase !== 'wires' && pin && goal}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
+        {#each shownSpots as spot, index (spot.place.id)}
+          {@const { place, x, y } = spot}
+          <g
+            class="place"
+            class:behind={spot.behind}
+            in:blink|global={{ on: phase !== 'idle' && !(spot.size >= WIRE), delay: turnOf(index) }}
+            transform="translate({x.toFixed(1)} {y.toFixed(1)})"
+            style:--c={COLORS[place.kind]}
+            role="button"
+            tabindex="-1"
+            aria-label={plain(place.text.name)}
+            onclick={() => (picked = place.id)}
+            ondblclick={() => enter(place)}
+            onkeydown={(event) => event.key === 'Enter' && enter(place)}
+            onpointerenter={() => (hovered = place.id)}
+            onpointerleave={() => (hovered = null)}
+          >
+            <circle class="hit" r="9" />
+            {#if place.id === picked}<rect class="picked" x="-8" y="-8" width="16" height="16" />{/if}
+            {#if spot.size >= WIRE}
+              <!-- The wireframe is the mark. -->
+            {:else if spot.place.radius}
+              <circle class="mark" r={spot.dot} />
+            {:else if place.kind === 'station'}
+              <rect class="mark" x="-3" y="-3" width="6" height="6" />
+            {:else if place.kind === 'jump'}
+              <path class="mark hollow" d="M0 -5L5 0L0 5L-5 0Z" />
+            {:else}
+              <path class="mark" d="M0 -3.5L3.5 0L0 3.5L-3.5 0Z" />
+            {/if}
+            {#if phase !== 'wires' && tag(spot)}<text x={edge(spot) + 4} y="4" in:typing|global={{ on: phase === 'points', delay: turnOf(index) + 300 }}>{plain(place.text.name).toUpperCase()}</text>{/if}
+          </g>
+        {/each}
+        {#if phase !== 'wires' && goal}
+          <g class="goal" in:blink|global={{ on: phase === 'points' }} transform="translate({goal.x.toFixed(1)} {goal.y.toFixed(1)})">
+            <path d="M-11 -5V-11H-5M5 -11H11V-5M11 5V11H5M-5 11H-11V5" />
+          </g>
+        {/if}
+        {#if phase !== 'wires' && pin}
+          <g class="you" in:blink|global={{ on: phase === 'points' }} transform="translate({pin.x.toFixed(1)} {pin.y.toFixed(1)})">
+            <path d="M0 -5L7 -17H-7Z" />
+            <text y="-21">{pinText}</text>
+          </g>
+        {/if}
+      </svg>
+      <div class="info you-info">
+        <Tag text={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} />
+        {#if you}
+          <b>{plain(you.text.name)}</b>
+          <span class="dim">{path(you)}</span>
+        {:else}
+          <span class="dim">{presence.place ?? 'No place in Game.log yet'}</span>
+        {/if}
+        {#if !found && you && presence.place}<span class="dim">Log says: {presence.place}</span>{/if}
+        {#if altitude != null}<span><i>ALT</i> {length(altitude)}</span>{/if}
+        {#if hud?.heading != null}<span><i>HDG</i> {Math.round(hud.heading)}°</span>{/if}
+        {#if presence.qt}
+          <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
+        {/if}
+      </div>
+      {#if chosen && chosen.system === system}
+        <div class="info chosen">
+          <Tag text={chosen.kind.toUpperCase()} color={COLORS[chosen.kind]} />
+          <b>{plain(chosen.text.name)}</b>
+          <span class="dim">{path(chosen)}</span>
+          {#if chosen.radius}<span><i>RADIUS</i> {length(chosen.radius)}</span>{/if}
+          {#if you && you.id !== chosen.id && you.system === chosen.system}
+            <span><i>FROM YOU</i> {length(distance(you.at, chosen.at))}</span>
+          {/if}
+          <button onclick={() => visit(chosen)}>FOCUS</button>
+          {#if chosen.site}<button onclick={() => enter(chosen)}>SURVEY AREA</button>{/if}
+        </div>
+      {/if}
+      <span class="hint">DRAG turn · WHEEL zoom · DOUBLE-CLICK focus or survey{unsurveyed ? ` · Survey of ${plain(unsurveyed)} could not be loaded` : ''}</span>
+      {#if surveyed && !survey}
+        <div class="loading"><Scanning text="SURVEYING" small="測量中" /></div>
+      {:else if surveyed && survey.id === surveyed && map.byId.has(surveyed)}
+        {#key surveyed}
+          <Survey
+            place={map.byId.get(surveyed)}
+            rows={survey.parts}
+            space={survey.space}
+            shapes={survey.shapes}
+            here={found?.id === surveyed}
+            onback={leave}
+          />
+        {/key}
+      {/if}
+    </div>
+  </Section>
+{/if}
+
+<style>
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin: 2px 0 4px;
+  }
+  .layers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+  .layer {
+    padding: 0 6px;
+    border: none;
+    border-left: 3px solid var(--off);
+    background: transparent;
+    color: var(--grey);
+    font-size: 12px;
+  }
+  .layer[aria-pressed='true'] {
+    border-left-color: var(--c);
+    color: var(--c);
+  }
+  .view {
+    position: relative;
+    height: calc(100vh - 140px);
+    min-height: 260px;
+    overflow: hidden;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+  }
+  svg:active {
+    cursor: grabbing;
+  }
+  .orbit,
+  .wire,
+  .rim,
+  .stalk,
+  .route {
+    fill: none;
+    pointer-events: none;
+  }
+  .orbit {
+    stroke: var(--orange);
+    stroke-opacity: 0.22;
+  }
+  .stalk {
+    stroke: var(--cyan);
+    stroke-opacity: 0.35;
+    stroke-dasharray: 2 4;
+  }
+  .wire {
+    stroke-opacity: 0.45;
+  }
+  .wire.back {
+    stroke-opacity: 0.12;
+  }
+  .rim {
+    stroke-opacity: 0.8;
+  }
+  .route {
+    stroke: var(--cyan);
+    stroke-width: 1.5;
+    stroke-dasharray: 8 5;
+  }
+  .place {
+    cursor: pointer;
+    outline: none;
+  }
+  .behind {
+    opacity: 0.3;
+  }
+  .hit {
+    fill: transparent;
+  }
+  .mark {
+    fill: var(--c);
+    stroke: var(--c);
+  }
+  .hollow {
+    fill: none;
+    stroke-width: 1.5;
+  }
+  .picked {
+    fill: none;
+    stroke: var(--white);
+  }
+  text {
+    font-size: 12px;
+    fill: var(--c);
+    paint-order: stroke;
+    stroke: var(--background);
+    stroke-width: 3px;
+  }
+  .goal {
+    fill: none;
+    stroke: var(--cyan);
+    stroke-width: 2;
+    pointer-events: none;
+  }
+  .you {
+    pointer-events: none;
+  }
+  .you path {
+    fill: var(--green);
+    stroke: var(--background);
+  }
+  .you text {
+    fill: var(--green);
+    text-anchor: middle;
+    font-size: 13px;
+  }
+  .loading {
+    position: absolute;
+    inset: 0;
+    padding-top: 20vh;
+    background: var(--background);
+  }
+  .info {
+    position: absolute;
+    top: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    max-width: 240px;
+    padding: 5px 8px;
+    background: var(--panel);
+    border-left: 3px solid var(--orange);
+    font-size: 14px;
+  }
+  .you-info {
+    left: 0;
+    border-left-color: var(--green);
+    pointer-events: none;
+  }
+  .chosen {
+    right: 0;
+  }
+  .info b {
+    font-size: 17px;
+    color: var(--white);
+  }
+  i {
+    font-style: normal;
+    color: var(--orange);
+    font-size: 12px;
+  }
+  .cyan {
+    color: var(--cyan);
+  }
+  .dim,
+  .hint {
+    color: var(--grey);
+    font-size: 13px;
+  }
+  .hint {
+    position: absolute;
+    left: 4px;
+    bottom: 0;
+    pointer-events: none;
+  }
+</style>

@@ -442,6 +442,8 @@ struct Report {
     /// The server accepts `presence.pingMs` (`StarWing-Intel: 2`); older ones close the
     /// socket over unknown keys.
     ping: bool,
+    /// The server accepts `acceptedAt` on missions (`StarWing-Contracts: 1`).
+    contracts: bool,
     /// `None` until the server says; `Some(0)` means nobody else is listening.
     watchers: Option<u32>,
     presence: Option<Presence>,
@@ -520,6 +522,7 @@ struct Link {
     org_view: bool,
     intel: bool,
     ping: bool,
+    contracts: bool,
     comms: bool,
 }
 
@@ -544,6 +547,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Intel", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Contracts", "1".parse().expect("static header"));
     request
         .headers_mut()
         .insert("StarWing-Wings", "1".parse().expect("static header"));
@@ -584,6 +590,7 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 org_view: header("StarWing-View", "org"),
                 intel: header("StarWing-Intel", "1") || header("StarWing-Intel", "2"),
                 ping: header("StarWing-Intel", "2"),
+                contracts: header("StarWing-Contracts", "1"),
                 comms: header("StarWing-Comms", "1"),
             })
         }
@@ -610,6 +617,7 @@ async fn drive(
         org_view,
         intel: speaks_intel,
         ping,
+        contracts,
         comms,
     } = link;
     let mut view = WingView {
@@ -634,6 +642,7 @@ async fn drive(
     let mut report = Report {
         intel: speaks_intel,
         ping,
+        contracts,
         ..Default::default()
     };
     output.send_replace(view.clone());
@@ -705,8 +714,9 @@ async fn publish(
     let shared = shared_presence(&log.presence, report.ping);
     let presence =
         (intel && (retry || report.presence.as_ref() != Some(&shared))).then_some(&shared);
-    let missions = (intel && (retry || report.missions.as_deref() != Some(&log.missions[..])))
-        .then_some(log.missions.as_slice());
+    let contracts = shared_missions(&log.missions, report.contracts);
+    let missions = (intel && (retry || report.missions.as_ref() != Some(&contracts)))
+        .then_some(contracts.as_slice());
     let events: Vec<&LogEvent> = log
         .events
         .iter()
@@ -776,6 +786,17 @@ fn shared_presence(presence: &Presence, ping: bool) -> Presence {
         ping_ms: presence.ping_ms.filter(|_| ping),
         ..presence.clone()
     }
+}
+
+/// Your contracts as this server may see them: older servers close the socket over `acceptedAt`.
+fn shared_missions(missions: &[Mission], times: bool) -> Vec<Mission> {
+    missions
+        .iter()
+        .map(|mission| Mission {
+            accepted_at: mission.accepted_at.clone().filter(|_| times),
+            ..mission.clone()
+        })
+        .collect()
 }
 
 /// Whether to send a full snapshot, and the sections to send.
@@ -1048,6 +1069,22 @@ mod tests {
         assert!(
             changes(&report, &moved).0,
             "older servers only relay full snapshots"
+        );
+    }
+
+    #[test]
+    fn contract_times_only_go_to_servers_that_accept_them() {
+        let missions = [Mission {
+            id: "m1".into(),
+            title: "Deliver Cargo".into(),
+            objective: None,
+            accepted_at: Some("2026-11-28T00:33:02.939Z".into()),
+        }];
+        let sent = |times| serde_json::to_value(shared_missions(&missions, times)).unwrap();
+        assert_eq!(sent(true)[0]["acceptedAt"], "2026-11-28T00:33:02.939Z");
+        assert!(
+            sent(false)[0].get("acceptedAt").is_none(),
+            "older servers reject the key"
         );
     }
 
