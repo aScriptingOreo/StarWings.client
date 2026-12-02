@@ -40,6 +40,15 @@ fn main() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
+            // Downloaded last run but not installed: install it now, before anything opens.
+            if option_env!("STARWING_UPDATES").is_some()
+                && let Err(error) = install_staged(&handle)
+            {
+                eprintln!("staged update failed: {error}");
+                if let Some(dir) = staging(&handle) {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
             // Before `Core::new`: the Game.log reader names places with these.
             if let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("strings")) {
                 strings::init(&dir);
@@ -71,12 +80,7 @@ fn main() {
             tray(&handle)?;
             // Only tag builds (CI sets this) update themselves, so local builds stay put.
             if option_env!("STARWING_UPDATES").is_some() {
-                let handle = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = update(&handle).await {
-                        eprintln!("update check failed: {error}");
-                    }
-                });
+                tauri::async_runtime::spawn(updates(handle.clone()));
             }
             let _ = APP.set(handle.clone());
             std::thread::spawn(move || ticker(handle));
@@ -126,6 +130,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             app_version,
+            install_update,
             sign_in,
             cancel_sign_in,
             sign_out,
@@ -145,6 +150,7 @@ fn main() {
             open_url,
             game_data,
             map_file,
+            org_fleet,
             live_file,
             sync_data,
             close_window,
@@ -154,15 +160,38 @@ fn main() {
         .expect("run StarWing");
 }
 
-/// Installs a newer GitHub release, if there is one, and restarts into it. On Windows the
-/// installer closes this process itself. The standalone StarWing.exe (no NSIS `uninstall.exe`
-/// next to it) swaps itself for the release's signed StarWing.exe instead.
-// ponytail: silent at startup; add a "restart to update" prompt if mid-session restarts annoy.
-async fn update(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
+/// How often a running app asks GitHub for a newer release.
+const UPDATE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// Checks GitHub now and every `UPDATE_EVERY`; a newer release is downloaded (signature checked)
+/// into `staging`, and the title bar's UPDATE pill installs it on a click. Once one is ready the
+/// checks stop; quitting instead leaves it for `install_staged` at the next start.
+async fn updates(app: AppHandle) {
+    loop {
+        match stage(&app).await {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("update check failed: {error}");
+                with_core(&app, |core| core.update = None);
+            }
+        }
+        tokio::time::sleep(UPDATE_EVERY).await;
+    }
+}
+
+/// `app_data_dir/update/`: `update.bin` (the package) and `update.json` (its release entry,
+/// written last, so it only exists next to a whole package).
+fn staging(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join("update"))
+}
+
+/// The updater for this install. The standalone StarWing.exe (no NSIS `uninstall.exe` next to
+/// it) takes the release's `windows-x86_64-portable` entry.
+fn updater(app: &AppHandle) -> tauri_plugin_updater::Result<(tauri_plugin_updater::Updater, bool)> {
     use tauri_plugin_updater::UpdaterExt;
     let exe = std::env::current_exe()?;
-    let old = exe.with_extension("old");
-    let _ = std::fs::remove_file(&old); // left by the previous swap
+    let _ = std::fs::remove_file(exe.with_extension("old")); // left by the previous swap
     let portable = cfg!(windows)
         && exe
             .parent()
@@ -171,12 +200,77 @@ async fn update(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     if portable {
         updater = updater.target("windows-x86_64-portable");
     }
-    let Some(update) = updater.build()?.check().await? else {
+    Ok((updater.build()?, portable))
+}
+
+/// Downloads a newer release, if there is one, into `staging`. True once one is ready.
+async fn stage(app: &AppHandle) -> tauri_plugin_updater::Result<bool> {
+    let (updater, _) = updater(app)?;
+    let Some(update) = updater.check().await? else {
+        return Ok(false);
+    };
+    let version = update.version.clone();
+    let show = |progress: f32, ready: bool| {
+        let version = version.clone();
+        with_core(app, move |core| {
+            core.update = Some(state::UpdateView {
+                version,
+                progress,
+                ready,
+            });
+        });
+    };
+    show(0.0, false);
+    let (mut got, mut shown) = (0usize, 0u32);
+    // `download` checks the signature.
+    let bytes = update
+        .download(
+            |chunk, total| {
+                got += chunk;
+                // Whole percents only, so the core lock isn't taken per chunk.
+                let percent = total.map_or(0, |total| (got as u64 * 100 / total.max(1)) as u32);
+                if percent > shown {
+                    shown = percent;
+                    show(percent as f32 / 100.0, false);
+                }
+            },
+            || {},
+        )
+        .await?;
+    let dir = staging(app).ok_or(tauri_plugin_updater::Error::UnsupportedOs)?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("update.bin"), &bytes)?;
+    std::fs::write(dir.join("update.json"), update.raw_json.to_string())?;
+    show(1.0, true);
+    Ok(true)
+}
+
+/// Installs the package `stage` left, if it is still newer than this build (the signature is
+/// checked again), and restarts into it; otherwise clears it. On Windows the installer closes
+/// this process itself; the standalone exe swaps itself for the new one.
+fn install_staged(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
+    let Some(dir) = staging(app) else {
         return Ok(());
     };
+    let Ok(json) = std::fs::read(dir.join("update.json")) else {
+        return Ok(());
+    };
+    let (updater, portable) = updater(app)?;
+    let Some(update) = updater.restore_update(serde_json::from_slice(&json)?)? else {
+        // Already on that version (or newer).
+        let _ = std::fs::remove_dir_all(&dir);
+        return Ok(());
+    };
+    let bytes = std::fs::read(dir.join("update.bin"))?;
+    update.verify(&bytes)?;
+    let _ = std::fs::remove_dir_all(&dir); // one try: a failing package is fetched again
+    if let Some(state) = app.try_state::<Shared>() {
+        state.lock().expect("core lock").save(app);
+    }
     if portable {
-        // `download` checks the signature. Windows lets a running exe be renamed, not overwritten.
-        let bytes = update.download(|_, _| {}, || {}).await?;
+        // Windows lets a running exe be renamed, not overwritten.
+        let exe = std::env::current_exe()?;
+        let old = exe.with_extension("old");
         std::fs::rename(&exe, &old)?;
         if let Err(error) = std::fs::write(&exe, bytes) {
             let _ = std::fs::rename(&old, &exe);
@@ -186,10 +280,19 @@ async fn update(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
         app.cleanup_before_exit();
         std::process::Command::new(&exe).spawn()?;
         std::process::exit(0);
-    } else {
-        update.download_and_install(|_, _| {}, || {}).await?;
     }
+    update.install(bytes)?;
     app.restart();
+}
+
+/// The UPDATE pill, once it says READY.
+#[tauri::command]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    install_staged(&app).map_err(|error| {
+        with_core(&app, |core| core.update = None);
+        tauri::async_runtime::spawn(updates(app.clone()));
+        error.to_string()
+    })
 }
 
 /// Pushes the snapshot to every window when it changes; saves settings now and then.
@@ -686,6 +789,29 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
         .await
         .ok()
         .flatten()
+}
+
+/// The active org's shared fleet, after sharing your own (`share`: vehicle id -> how; `{}` withdraws).
+/// `None` without an org or a link to the server.
+#[tauri::command]
+async fn org_fleet(
+    state: tauri::State<'_, Shared>,
+    share: Option<serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let (access, org) = {
+        let core = state.lock().expect("core lock");
+        (core.data_access(), core.active_org_id())
+    };
+    let (Some((api, token)), Some(org)) = (access, org) else {
+        return Ok(None);
+    };
+    let Some(token) = state::token_or_saved(&api, token).await else {
+        return Ok(None);
+    };
+    api.fleet(&token, &org, share)
+        .await
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 /// A map file (`map`, `body-stanton1`, `site-…`), fetched the first time and kept (`datapack::lazy`).

@@ -2,7 +2,7 @@
   import Tabs from '../hud/Tabs.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Tag from '../hud/Tag.svelte';
-  import { call, inTauri } from '../lib/store.svelte.js';
+  import { app, call, inTauri } from '../lib/store.svelte.js';
 
   /** The header is the title bar: drag anything but the buttons to move, double-click to maximize. */
   let { title, linked = null, tabs = [], tab = $bindable() } = $props();
@@ -14,6 +14,9 @@
     return () => clearInterval(tick);
   });
   let clock = $derived(now.toLocaleTimeString([], { hourCycle: 'h23' }));
+
+  // A newer release: amber stripes fill while it downloads, then READY installs it.
+  let update = $derived(app.view?.update);
 
   let maximized = $state(false);
   const win = inTauri ? getCurrentWindow() : null;
@@ -43,6 +46,32 @@
     {/if}
     <span class="clock" data-tauri-drag-region>{clock}</span>
   </div>
+  {#if update}
+    <!-- A small status plate (app.css `.plate`), one tone: amber stripes fill it while the
+         release downloads, then it turns red and flashes READY until clicked. -->
+    <button
+      class="update"
+      class:ready={update.ready}
+      style:--c={update.ready ? 'var(--red)' : 'var(--amber)'}
+      disabled={!update.ready}
+      title={update.ready
+        ? `Install StarWing ${update.version} and restart`
+        : `Downloading StarWing ${update.version}: ${Math.round(update.progress * 100)}%`}
+      onclick={() => call('install_update')}
+    >
+      <span class="fill" style:clip-path="inset(0 {100 - update.progress * 100}% 0 0)">
+        <svg class="stripes" aria-hidden="true">
+          <defs>
+            <pattern id="update-stripes" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect class="stripe" width="4" height="10" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#update-stripes)" />
+        </svg>
+      </span>
+      <b>{update.ready ? 'READY' : 'UPDATE'}</b>
+    </button>
+  {/if}
   <div class="buttons">
     <button title="Minimize" onclick={() => win?.minimize()}>
       <svg viewBox="-6 -6 12 12"><line x1="-5" y1="4" x2="5" y2="4" /></svg>
@@ -120,6 +149,79 @@
   .buttons {
     display: flex;
   }
+  /* Status plate look (app.css `.plate`) in one tone, `--c`. Blinks on purpose: an update
+     waits on the user; the stripes only drift while it downloads. */
+  .update {
+    position: relative;
+    height: 22px;
+    padding: 0 18px 0 21px;
+    border: none;
+    background: var(--background);
+    box-shadow:
+      inset 0 0 0 1px var(--c),
+      inset 3px 0 0 var(--c);
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    cursor: default;
+    opacity: 1; /* not the dimmed disabled look: it is downloading, not off */
+  }
+  .update .fill {
+    position: absolute;
+    inset: 1px 1px 1px 3px;
+    overflow: hidden;
+    transition: clip-path 300ms linear;
+  }
+  /* One pattern period wider on each side, so a one-period drift loops seamlessly. */
+  .update .stripes {
+    position: absolute;
+    top: 0;
+    left: -15px;
+    width: calc(100% + 30px);
+    height: 100%;
+    animation: plate-stripes 600ms linear infinite;
+  }
+  .update .stripe {
+    fill: var(--c);
+    fill-opacity: 0.28;
+  }
+  .update b {
+    position: relative;
+    padding: 3px 6px 2px;
+    background: var(--background);
+    border: 1px solid var(--c);
+    color: var(--c);
+    font-size: 12px;
+    letter-spacing: 0.3em;
+    padding-right: calc(6px - 0.3em); /* balances the spacing after the last letter */
+    line-height: 1;
+    animation: update-blink 1s steps(1) infinite;
+  }
+  .update.ready {
+    cursor: pointer;
+  }
+  .update.ready .stripes {
+    animation: none;
+  }
+  .update.ready b {
+    animation: update-flash 1s steps(1) infinite;
+  }
+  @keyframes update-blink {
+    50% {
+      opacity: 0.3;
+    }
+  }
+  /* Inverts the box: solid red with dark letters, then back. */
+  @keyframes update-flash {
+    0% {
+      background: var(--c);
+      color: var(--background);
+    }
+    50% {
+      background: var(--background);
+      color: var(--c);
+    }
+  }
   .buttons button {
     width: 34px;
     height: 24px;
@@ -135,7 +237,7 @@
   .buttons .close:hover {
     background: var(--red);
   }
-  svg {
+  .buttons svg {
     width: 12px;
     height: 12px;
     stroke: var(--orange);
@@ -143,7 +245,7 @@
     fill: none;
     overflow: visible;
   }
-  .close:hover svg {
+  .buttons .close:hover svg {
     stroke: var(--white);
   }
   .front {

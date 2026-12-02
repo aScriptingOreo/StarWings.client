@@ -7,6 +7,7 @@
   import { untrack } from 'svelte';
   import { cubicInOut } from 'svelte/easing';
   import NoData from './NoData.svelte';
+  import Interior from './Interior.svelte';
   import Survey from './Survey.svelte';
   import Scanning from '../hud/Scanning.svelte';
   import Search from '../hud/Search.svelte';
@@ -15,7 +16,7 @@
   import Tag from '../hud/Tag.svelte';
   import { plain } from '../lib/markup.js';
   import { add, chain, declutter, distance, facing, index, length, merge, orbit, project, resolve, sphere, systemOf } from '../lib/map.js';
-  import { familiesOf, furnish, unpack } from '../lib/site.js';
+  import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { blink, plot, typing } from '../lib/mapfx.js';
   import { app, mapFile, remember, remembered } from '../lib/store.svelte.js';
   import { jump } from '../lib/missions.svelte.js';
@@ -73,6 +74,19 @@
     unsurveyed = place.text.name;
     leave();
   }
+  // The inside of a surveyed building: its file is named by the survey's (`interiors`), or by `?interior=` (previews).
+  let interior = $state.raw(null); // { id of the survey it's in, name, shapes, wings }
+  let opening = $state.raw(null); // { id, failed }
+  async function openInterior(link, name) {
+    const mine = (opening = { id: surveyed, failed: false });
+    const loaded = await (async () => {
+      const file = await mapFile(...link);
+      return file && { id: mine.id, name, wings: file.wings, shapes: await Promise.all(file.shapes.map(async (shape) => ({ ...shape, mesh: await unpack(shape) }))) };
+    })().catch((error) => void console.warn('interior', link, error));
+    if (opening !== mine || surveyed !== mine.id) return;
+    opening = loaded ? null : { ...mine, failed: true };
+    interior = loaded ?? null;
+  }
   async function closeUp(place) {
     const file = await mapFile(...place.site);
     if (!file) return null;
@@ -80,7 +94,7 @@
     const shared = Object.fromEntries(await Promise.all(families.map(async (family) => [family, await mapFile(...shapes[family])])));
     const full = furnish(file, shared);
     const meshes = await Promise.all(full.shapes.map(async (shape) => shape && { ...shape, mesh: await unpack(shape) }));
-    return { id: place.id, ...full, shapes: meshes };
+    return { id: place.id, ...full, shapes: meshes, terrain: full.terrain ? await terrain(full.terrain) : null, sea: full.terrain?.sea ?? null };
   }
 
   const SYSTEMS = [
@@ -245,7 +259,7 @@
   }
   function leave() {
     surveyed = null;
-    survey = null;
+    survey = interior = opening = null;
     if (before) fly(before);
     else printIn();
     before = null;
@@ -382,6 +396,7 @@
       for (const spot of chain(map, map.byId.get(id))) if (spot.radius) need(spot.id);
     }
   });
+  if (import.meta.env.DEV && preset.has('interior')) openInterior([`interior-${preset.get('interior')}`], preset.get('name') ?? 'Onyx Facility');
   // `?survey` opens the focused place's close-up (previews).
   let previewed = !preset.has('survey');
   $effect(() => {
@@ -537,10 +552,20 @@
             rows={survey.parts}
             space={survey.space}
             shapes={survey.shapes}
+            terrain={survey.terrain}
+            sea={survey.sea}
+            marks={survey.marks?.map(([id, ...at]) => ({ id, at, text: plain(map.byId.get(id)?.text.name ?? id).toUpperCase() }))}
             here={found?.id === surveyed}
+            doors={survey.interiors?.map(([file, hash, text]) => ({ text, open: () => openInterior([file, hash], survey.interiors.length > 1 ? text : map.byId.get(surveyed).text.name) }))}
+            shut={opening?.failed && opening.id === surveyed}
             onback={leave}
           />
         {/key}
+      {/if}
+      {#if opening && !opening.failed && opening.id === surveyed}
+        <div class="loading"><Scanning text="GOING INSIDE" small="内部" /></div>
+      {:else if interior && interior.id === surveyed}
+        {#key interior}<Interior name={interior.name} shapes={interior.shapes} wings={interior.wings} onback={() => (interior = null)} />{/key}
       {/if}
     </div>
   </Section>

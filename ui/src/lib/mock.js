@@ -183,6 +183,7 @@ export function mock() {
       intelBottom: new URLSearchParams(location.search).has('intelBottom'),
       showOverlay: true,
       closeToTray: true,
+      fleet: {},
     },
     // `#overlay?mode=layout` previews the overlay's other modes.
     overlayMode: new URLSearchParams(location.search).get('mode') ?? 'passive',
@@ -194,6 +195,10 @@ export function mock() {
     dataBuild: 'sc-alpha-4.10.0.13220821',
     dataVersion: 1,
     dataSyncing: false,
+    // `?update` (downloading) or `?update=ready`: the title bar's UPDATE pill.
+    update: new URLSearchParams(location.search).has('update')
+      ? { version: '9.9.9', ...(new URLSearchParams(location.search).get('update') === 'ready' ? { progress: 1, ready: true } : { progress: 0.6, ready: false }) }
+      : null,
     strings: {
       build: 'SC LIVE Build (release-2026-11-12-2c6c06f)',
       pending: new URLSearchParams(location.search).has('stringsPending') ? 'SC LIVE Build (release-2026-11-28-0a1b2c3)' : null,

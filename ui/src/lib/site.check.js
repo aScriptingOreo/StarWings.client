@@ -1,6 +1,6 @@
 // `node ui/src/lib/site.check.js`: ground, contours, meshes and boxes of the survey view.
 import assert from 'node:assert/strict';
-import { boxOf, contours, drawable, familiesOf, furnish, ground, nice, partsOf, reach, spacing, unpack } from './site.js';
+import { boxOf, contours, drawable, familiesOf, furnish, ground, inside, nice, extent, partsOf, spacing, terrain, tiles, unpack } from './site.js';
 
 const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${a} != ${b}`);
 
@@ -43,18 +43,33 @@ const span = (axis) => mesh.points.filter((_, index) => index % 3 === axis);
 [24, 4, 9].forEach((size, axis) => near(Math.max(...span(axis)), size, 0.1));
 const drawn = drawable(mesh);
 assert.equal(drawn.solid.length, packed.count[1] * 18);
-assert.equal(drawn.lines.length / 6, 24); // two boxes' 12 edges; the diagonals don't show
+assert.ok([0, 1, 2].every((face) => Math.abs(Math.hypot(...drawn.solid.slice(face * 18 + 3, face * 18 + 6)) - 1) < 1e-6));
 
 const site = furnish({ shapes: [{ name: 'own' }, 'f/abc', 'f/gone', 'g/x'], parts: [[0, 1], [1, 2], [2, 3], [-1, 4]] }, { f: { abc: { name: 'shared' } } });
 assert.deepEqual(site.shapes.map((found) => found?.name), ['own', 'shared', undefined, undefined]);
 assert.deepEqual(site.parts.map((row) => row[0]), [0, 1, -1, -1]);
 assert.deepEqual(familiesOf({ shapes: [{}, 'f/a', 'f/b', 'g/c'] }), ['f', 'g']);
 
-// One stray far away doesn't shrink the rest to a dot; one big thing among small ones counts.
-const spots = rows.map(([, x]) => ({ away: Math.abs(x), weight: 1 }));
-assert.ok(reach([...spots, { away: 5000, weight: 1 }]) < 200);
-assert.ok(reach([...spots, { away: 900, weight: 600 }]) > 900);
+assert.deepEqual(extent([{ low: [0, 0, 0], high: [10, 10, 5] }, { low: [900, 0, 0], high: [1000, 10, 5] }]), { middle: [500, 5, 2.5], half: 530 });
 assert.equal(nice(130), 100);
 assert.equal(nice(70), 50);
 assert.equal(nice(25), 20);
+// A place's own ground: a slope rising 1 m a step to the east, one step 0.5 m.
+{
+  const values = [0, 2, 4, 0, 2, 4, 0, 2, 4];
+  const moves = values.map((value, index) => (value - (values[index - 1] ?? 0)) & 0xffff);
+  const bytes = Uint8Array.from([...moves.map((move) => move & 0xff), ...moves.map((move) => move >> 8)]);
+  const packed = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  const rows = await terrain({ middle: [100, 0], half: 10, cells: 2, low: -1, step: 0.5, data: btoa(String.fromCharCode(...packed)) });
+  assert.deepEqual(rows[0], [[90, -10, -1], [100, -10, 0], [110, -10, 1]]);
+  assert.deepEqual(rows[2][2], [110, 10, 1]);
+  assert.equal(tiles(rows).length, 8);
+  assert.ok(contours(tiles(rows), 0.4).every((line) => line.every(([x, , z]) => Math.abs((x - 100) / 10 - z) < 1e-9)));
+}
+{
+  // A wing turned a quarter left at (100, 0, -10): what's east in it is north in the building.
+  const [part] = inside([{ at: [100, 0, -10, 90], parts: [[0, 5, 0, 1, 0]] }]);
+  assert.deepEqual([part.x, part.y, part.z, part.wing].map((value) => Math.round(value * 1e6) / 1e6), [100, 5, -9, 0]);
+  assert.deepEqual(part.turn[0].map((value) => Math.round(value)), [0, 1, 0]);
+}
 console.log('ok');

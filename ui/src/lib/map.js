@@ -86,6 +86,23 @@ export function project(camera, point) {
   return { x: x * camera.scale, y: -(y * up + dz * along) * camera.scale, depth: (dz * up - y * along) * camera.scale };
 }
 
+/** The point `project` shows at `spot`. */
+export function unproject(camera, spot) {
+  const [right, over, near] = [spot.x, -spot.y, spot.depth].map((value) => value / camera.scale);
+  const up = Math.sin(camera.pitch);
+  const along = Math.cos(camera.pitch);
+  const ahead = over * up - near * along;
+  const cos = Math.cos(camera.yaw);
+  const sin = Math.sin(camera.yaw);
+  return [right * cos + ahead * sin, -right * sin + ahead * cos, over * along + near * up].map((value, axis) => value + camera.target[axis]);
+}
+
+/** The target that makes `camera` show `point` at `spot`: what's held stays under the pointer. */
+export function anchored(camera, point, spot) {
+  const from = unproject({ ...camera, target: [0, 0, 0] }, spot);
+  return point.map((value, axis) => value - from[axis]);
+}
+
 /** The yaw that turns a spot `offset` from its body's middle to the viewer. */
 export const facing = (offset) => Math.atan2(-offset[0], -offset[1]);
 

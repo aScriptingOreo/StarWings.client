@@ -51,6 +51,11 @@ async function sample(file) {
 export async function gameData(file) {
   if (inTauri) return (await call('game_data', { file })) ?? null;
   if (!import.meta.env.DEV) return null;
+  // Missions: the local pack when one is built (enemy ships and ranks need real data), else the mock.
+  if (file === 'missions') {
+    const built = await sample(file);
+    if (built) return built;
+  }
   const samples = {
     mining: () => import('./mock-mining.json'),
     crafting: () => import('./mock-crafting.json'),
@@ -64,6 +69,23 @@ export async function mapFile(file, hash = null) {
   if (inTauri) return (await call('map_file', { file, hash })) ?? null;
   return sample(file);
 }
+
+/**
+ * The active org's shared fleet, `{ you, members: [{ discordId, name, vehicles }] }`, after sharing yours
+ * when `share` is given (vehicle id -> how; `{}` withdraws). Null without an org. The preview fakes two members.
+ */
+export async function orgFleet(share = null) {
+  if (inTauri) return (await call('org_fleet', { share })) ?? null;
+  if (!import.meta.env.DEV) return null;
+  const others = [
+    { discordId: '2', name: 'Rook', vehicles: { 'aegs-gladius': 'pledge', 'drak-cutlass-black': 'auec', 'aegs-reclaimer': 'pledge' } },
+    { discordId: '3', name: 'Vex', vehicles: { 'drak-cutlass-black': 'pledge', 'anvl-carrack': 'pledge' } },
+  ];
+  const mine = share ?? fakeShare;
+  fakeShare = mine;
+  return { you: '1', members: [...(Object.keys(mine).length ? [{ discordId: '1', name: 'You', vehicles: mine }] : []), ...others] };
+}
+let fakeShare = {};
 
 /** A file the server updates on its own schedule (`finder`): the current one, or the saved copy when offline. */
 export async function liveFile(file) {

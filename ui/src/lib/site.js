@@ -20,6 +20,24 @@ function matrix(turn) {
   ];
 }
 
+/** Where a wing of a building (`at`: x, y, z, turn) puts one of its spots, in the building's axes. */
+export function within({ at: [x, y, z, turn] }) {
+  const axes = matrix(turn);
+  return (spot) => [x, y, z].map((start, axis) => start + spot[0] * axes[0][axis] + spot[1] * axes[1][axis] + spot[2] * axes[2][axis]);
+}
+
+/** The parts of a building's wings (server/data/interiors.py) in the building's axes, each with its `wing`. */
+export function inside(wings) {
+  return wings.flatMap((wing, index) => {
+    const place = within(wing);
+    const turned = within({ at: [0, 0, 0, wing.at[3]] });
+    return partsOf(wing.parts).map((part) => {
+      const [x, y, z] = place([part.x, part.y, part.z]);
+      return { ...part, x, y, z, wing: index, turn: part.turn.map(turned) };
+    });
+  });
+}
+
 /** A place's file with its shared shapes filled in; parts of ones we don't have only mark the ground. */
 export function furnish(file, families) {
   const find = (name) => {
@@ -33,10 +51,45 @@ export function furnish(file, families) {
 /** The families (shared shape files) a place's file names. */
 export const familiesOf = (file) => [...new Set(file.shapes.filter((shape) => typeof shape === 'string').map((shape) => shape.split('/')[0]))];
 
+/**
+ * A place's own ground (`patch` in server/data/terrain.py) as rows of points, south to north, each west
+ * to east.
+ */
+export async function terrain({ middle, half, cells, low, step, data }) {
+  const bytes = await inflate(data);
+  const side = cells + 1;
+  const rows = [];
+  let at = 0;
+  const spot = (number, axis) => middle[axis] - half + (2 * half * number) / cells;
+  for (let index = 0; index < side * side; index++) {
+    at = (at + bytes[index] + 256 * bytes[side * side + index]) & 0xffff;
+    if (index % side === 0) rows.push([]);
+    rows.at(-1).push([spot(index % side, 0), spot(Math.floor(index / side), 1), at * step + low]);
+  }
+  return rows;
+}
+
+/** Its triangles: each square cut along the diagonal whose ends are closer in height. */
+export function tiles(rows) {
+  const out = [];
+  for (let row = 1; row < rows.length; row++) {
+    for (let column = 1; column < rows[row].length; column++) {
+      const [a, b, c, d] = [rows[row - 1][column - 1], rows[row - 1][column], rows[row][column], rows[row][column - 1]];
+      if (Math.abs(a[2] - c[2]) < Math.abs(b[2] - d[2])) out.push([a, b, c], [a, c, d]);
+      else out.push([a, b, d], [b, c, d]);
+    }
+  }
+  return out;
+}
+
+async function inflate(data) {
+  const packed = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+  return new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+}
+
 /** A packed mesh (`pack` in server/data/sites.py) → `points` (x, y, z in metres) and `faces` (three corners each). */
 export async function unpack({ low, step, count: [corners, triangles], data }) {
-  const packed = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
-  const bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const bytes = await inflate(data);
   const value = (start, total, index) => bytes[start + index] + 256 * bytes[start + total + index];
   const points = new Float32Array(corners * 3);
   for (let axis = 0; axis < 3; axis++) {
@@ -57,42 +110,22 @@ export async function unpack({ low, step, count: [corners, triangles], data }) {
   return { points, faces };
 }
 
-/**
- * What the graphics card draws of a mesh: `solid` triangles (x, y, z and the face's direction per
- * corner) and `lines` (x, y, z) where the surface ends or turns sharply.
- */
+/** What the graphics card draws of a mesh: triangles (x, y, z and the face's direction per corner). */
 export function drawable({ points, faces }) {
   const solid = new Float32Array(faces.length * 6);
-  const edges = new Map();
   const at = (corner) => [points[corner * 3], points[corner * 3 + 1], points[corner * 3 + 2]];
   for (let face = 0; face < faces.length; face += 3) {
-    const corners = [faces[face], faces[face + 1], faces[face + 2]];
-    const [a, b, c] = corners.map(at);
+    const [a, b, c] = [at(faces[face]), at(faces[face + 1]), at(faces[face + 2])];
     const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     const length = Math.hypot(...cross) || 1;
-    const normal = cross.map((part) => part / length);
     [a, b, c].forEach((spot, index) => {
       solid.set(spot, (face + index) * 6);
-      solid.set(normal, (face + index) * 6 + 3);
+      solid.set(cross.map((part) => part / length), (face + index) * 6 + 3);
     });
-    for (let side = 0; side < 3; side++) {
-      const from = corners[side];
-      const to = corners[(side + 1) % 3];
-      const key = from < to ? from * 65536 + to : to * 65536 + from;
-      const edge = edges.get(key);
-      if (!edge) edges.set(key, { normal, alone: true, sharp: false });
-      else {
-        edge.alone = false;
-        // Faces can be wound either way round.
-        if (Math.abs(edge.normal[0] * normal[0] + edge.normal[1] * normal[1] + edge.normal[2] * normal[2]) < 0.82) edge.sharp = true;
-      }
-    }
   }
-  const lines = [];
-  for (const [key, edge] of edges) if (edge.alone || edge.sharp) lines.push(...at(Math.floor(key / 65536)), ...at(key % 65536));
-  return { solid, lines: new Float32Array(lines) };
+  return { solid };
 }
 
 /** The box around a part: `low` and `high` corners on the map. */
@@ -114,13 +147,11 @@ const median = (values) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
-/** Half the width of the square that holds `{ away, weight }` spots, some margin included; a few far strays don't count. */
-export function reach(spots) {
-  const sorted = [...spots].sort((a, b) => a.away - b.away);
-  const all = sorted.reduce((sum, spot) => sum + spot.weight, 0);
-  let sum = 0;
-  const last = sorted.find((spot) => (sum += spot.weight) >= all * 0.93) ?? { away: 0 };
-  return Math.max(30, last.away * 1.1);
+/** The middle of all these boxes, and half the width of the cube that holds them, some margin included. */
+export function extent(boxes) {
+  const low = [0, 1, 2].map((axis) => boxes.reduce((least, box) => Math.min(least, box.low[axis]), Infinity));
+  const high = [0, 1, 2].map((axis) => boxes.reduce((most, box) => Math.max(most, box.high[axis]), -Infinity));
+  return { middle: low.map((value, axis) => (value + high[axis]) / 2), half: Math.max(30, Math.max(...low.map((value, axis) => high[axis] - value)) * 0.53) };
 }
 
 /** The circle through three points: `[x, y, radius²]`. */
@@ -211,9 +242,10 @@ export function ground(parts, half, detail = 0.7) {
 
 /** Contour spacing that gives a readable handful of lines. */
 export function spacing(triangles) {
-  const heights = triangles.flat().map((point) => point[2]);
-  const span = Math.max(...heights) - Math.min(...heights);
-  return [1, 2, 5, 10, 20, 50, 100].find((metres) => span / metres <= 14) ?? 200;
+  let [low, high] = [Infinity, -Infinity];
+  for (const points of triangles) for (const [, , z] of points) [low, high] = [Math.min(low, z), Math.max(high, z)];
+  const span = high - low;
+  return [1, 2, 5, 10, 20, 50, 100].find((metres) => span / metres <= 24) ?? 200;
 }
 
 /** Contour segments `[[x, y, z], [x, y, z]]` every `every` metres. */

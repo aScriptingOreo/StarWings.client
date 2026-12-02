@@ -185,6 +185,7 @@ impl Api {
             ));
         }
         let mut builder = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());
         if loopback {
@@ -246,7 +247,12 @@ impl Api {
         etag: Option<&str>,
     ) -> Result<Option<(Vec<u8>, Option<String>)>, ApiError> {
         let url = self.origin.join(path).expect("absolute API path");
-        let mut request = self.client.get(url).bearer_auth(token);
+        // Files run to several MB: slow lines need longer than an answer does.
+        let mut request = self
+            .client
+            .get(url)
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(60));
         if let Some(etag) = etag {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
@@ -288,6 +294,27 @@ impl Api {
             });
         }
         Ok(response)
+    }
+
+    /// The org's shared fleet (`{ members: [{ discordId, name, vehicles }] }`), after replacing your
+    /// own share with `share` when given (`{}` withdraws it).
+    pub async fn fleet(
+        &self,
+        token: &str,
+        org_id: &str,
+        share: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let path = format!("/api/desktop/organizations/{org_id}/fleet");
+        if let Some(vehicles) = share {
+            let body = serde_json::json!({ "vehicles": vehicles });
+            self.send(Method::PUT, &path, Some(token), Some(body))
+                .await?;
+        }
+        self.request(Method::GET, &path, Some(token))
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable fleet."))
     }
 
     /// Loads an org's management view, applying `action` first when given.

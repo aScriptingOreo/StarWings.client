@@ -11,6 +11,7 @@
   import { untrack } from 'svelte';
   import { remembered, remember } from '../lib/store.svelte.js';
   import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
+  import { enemies, chance, groupsOf } from '../lib/fleet.js';
 
   // Contracts (missions.json, from the server), reloaded after each sync.
   let data = $derived(missionPack());
@@ -19,7 +20,11 @@
   // (`{ kind, value, name }`), and chips narrow together.
   const preset = new URLSearchParams(location.search);
   let text = $state(preset.get('q') ?? '');
-  let chips = $state(preset.has('bp') ? [{ kind: 'BP', value: preset.get('bp'), name: preset.get('bp') }] : remembered('missionChips', []));
+  let chips = $state(
+    preset.has('bp') ? [{ kind: 'BP', value: preset.get('bp'), name: preset.get('bp') }]
+    : preset.has('ship') ? [{ kind: 'SHIP', value: preset.get('ship'), name: preset.get('ship') }]
+    : remembered('missionChips', []),
+  );
   $effect(() => remember('missionChips', chips));
   // The searched blueprint, lit on the cards and sorted first.
   // Sent here from a contract line (that mission alone) or FINDER (the missions dropping an item).
@@ -34,6 +39,11 @@
   let blueprint = $derived(chips.find((chip) => chip.kind === 'BP')?.value ?? '');
   let onlyBlueprints = $state(remembered('missionOnlyBp', false));
   $effect(() => remember('missionOnlyBp', onlyBlueprints));
+  // A searched ship: cards show its chance to spawn and sort by it.
+  let ship = $derived(chips.find((chip) => chip.kind === 'SHIP')?.value ?? '');
+  let faction = $derived(chips.find((chip) => chip.kind === 'FACTION')?.value ?? '');
+  let order = $state(remembered('missionSort', ''));
+  $effect(() => remember('missionSort', order));
   // Cards drawn at once; the filter narrows the rest.
   const SHOWN = 60;
 
@@ -63,7 +73,27 @@
     SYSTEM: (mission, value) => mission.system === value,
     FACTION: (mission, value) => factions(mission).includes(value),
     DIFFICULTY: (mission, value) => mission.difficulty === value,
+    SHIP: (mission, value) => chance(data, mission, value) > 0,
   };
+
+  /** Rep a mission gives: the searched faction's, else its largest. */
+  const repOf = (mission) => Math.max(0, ...mission.rep.filter((rep) => !faction || rep.faction.name === faction).map((rep) => rep.amount));
+  /** Sort keys, largest first. Missions without the number go last. */
+  const ORDER = {
+    rep: repOf,
+    pace: (mission) => (mission.minutes ? repOf(mission) / mission.minutes : -1),
+    few: (mission) => -(enemies(mission) ?? Infinity),
+    many: (mission) => enemies(mission) ?? -1,
+  };
+  /** The lowest rank that can take it, when that isn't the first one. */
+  const rankOf = (mission) => {
+    const standing = mission.rank && data.standings?.[mission.rank[0]];
+    return standing?.rep > 0 ? standing.text.name : '';
+  };
+  const ROLE = { enemy: 'var(--red)', ally: 'var(--green)', other: 'var(--cyan)' };
+  const groupTitle = (group) =>
+    [`${group.role.toUpperCase()}: ${group.name}`, ...group.ships.map(([name, n]) => `${name} ×${+n.toFixed(1)}`)].join('\n');
+  const about = (n) => (Number.isInteger(n) ? n : `~${Math.round(n)}`);
 
   // The search list: every blueprint some mission drops, plus each mission, giver, system… once.
   let suggestions = $derived.by(() => {
@@ -79,6 +109,7 @@
       for (const faction of factions(mission)) add('FACTION', faction);
       for (const drop of mission.drops) if (drop.item) add('ITEM', drop.item.name);
     }
+    for (const [id, text] of Object.entries(data.ships ?? {})) add('SHIP', id, text.name, ['ship']);
     return [...list.values()];
   });
   const addChip = ({ kind, value, name }) => {
@@ -92,7 +123,7 @@
   let matches = $derived.by(() => {
     if (!data) return [];
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return data.missions.filter((mission) => {
+    const found = data.missions.filter((mission) => {
       const list = drops(mission);
       if (onlyBlueprints && !list.some((drop) => drop.bp)) return false;
       if (!chips.every((chip) => CHIP[chip.kind]?.(mission, chip.value) ?? true)) return false;
@@ -101,6 +132,8 @@
         .toLowerCase();
       return words.every((word) => haystack.includes(word));
     });
+    const key = ship ? (mission) => chance(data, mission, ship) : ORDER[order];
+    return key ? found.map((mission) => [key(mission), mission]).sort((a, b) => b[0] - a[0]).map(([, mission]) => mission) : found;
   });
 </script>
 
@@ -113,10 +146,19 @@
         placeholder="Mission, blueprint, giver, system, faction… then Enter" />
       {#each chips as chip, index (chip.kind + chip.value)}
         <button class="chip" title="Remove" onclick={() => dropChip(index)}>
-          <span class="kind">{chip.kind}</span><Rich text={chip.kind === 'BP' ? bpName(chip.value) : chip.name} /><span class="x">×</span>
+          <span class="kind">{chip.kind}</span><Rich text={chip.kind === 'BP' ? bpName(chip.value) : chip.kind === 'SHIP' ? (data.ships?.[chip.value]?.name ?? chip.name) : chip.name} /><span class="x">×</span>
         </button>
       {/each}
       <label class="check"><input type="checkbox" bind:checked={onlyBlueprints} onchange={search} /> Blueprint drops only</label>
+      <label class="check">SORT
+        <select bind:value={order} onchange={search} disabled={Boolean(ship)} title={ship ? 'Sorted by chance of the searched ship' : ''}>
+          <option value="">As listed</option>
+          <option value="rep">Most rep</option>
+          <option value="pace">Most rep per minute</option>
+          <option value="few">Fewest enemy ships</option>
+          <option value="many">Most enemy ships</option>
+        </select>
+      </label>
       <span class="count">{matches.length} of {data.missions.length}</span>
     </div>
   </Section>
@@ -138,6 +180,8 @@
             <span>{mission.giver}</span>
             {#if mission.system}<span>{mission.system}</span>{/if}
             {#if mission.difficulty}<span>{mission.difficulty}</span>{/if}
+            {#if mission.minutes}<span>{Math.round(mission.minutes)} min</span>{/if}
+            {#if rankOf(mission)}<span class="rank" title="Lowest rank that can take it">{rankOf(mission)}+</span>{/if}
           </div>
         </header>
         <div class="drops">
@@ -157,6 +201,17 @@
             <div class="none">No drops</div>
           {/each}
         </div>
+        {#if mission.waves}
+          {@const foes = enemies(mission)}
+          <div class="ships">
+            <span class="label">SHIPS</span>
+            {#if foes !== null}<span class="value">{about(foes)}</span><span class="dim">enemy</span>{/if}
+            {#each groupsOf(data, mission) as group (group.role + group.name)}
+              <span class="wave" style:--role={ROLE[group.role]} title={groupTitle(group)}>{group.name} <b>{about(+group.n.toFixed(1))}</b></span>
+            {/each}
+            {#if ship}<span class="chance" title="Estimate: each ship that fits a spawn is taken as equally likely">{data.ships[ship]?.name} ~{percent(chance(data, mission, ship))}</span>{/if}
+          </div>
+        {/if}
         <footer>
           <div>
             <span class="label">aUEC</span>
@@ -329,5 +384,31 @@
   }
   .more {
     font-size: 13px;
+  }
+  .rank {
+    color: var(--amber);
+  }
+  /* Ship waves: one tag per group, coloured by role; hover lists the likeliest ships. */
+  .ships {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+    margin: 0 0 6px;
+    font-size: 12px;
+  }
+  .wave {
+    border-left: 2px solid var(--role);
+    padding: 0 4px;
+    color: var(--grey);
+    white-space: nowrap;
+  }
+  .wave b {
+    color: var(--white);
+    font-weight: 600;
+  }
+  .chance {
+    margin-left: auto;
+    color: var(--amber);
   }
 </style>

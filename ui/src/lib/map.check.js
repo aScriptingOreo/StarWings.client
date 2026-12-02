@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { declutter, distance, facing, index, length, merge, project, resolve, sphere, systemOf } from './map.js';
+import { anchored, declutter, distance, facing, index, length, merge, project, resolve, sphere, systemOf, unproject } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -71,4 +71,14 @@ assert.equal(length(830), '830 m');
 assert.equal(length(54_321_000), '54,321 km');
 assert.equal(length(12_850_457_093), '12.85 Gm');
 assert.equal(declutter([{ x: 0, y: 0, text: 'abc' }, { x: 5, y: 3, text: 'def' }, { x: 0, y: 40, text: 'ghi' }]).length, 2);
+// Turning around a held point keeps it where it is on the screen.
+{
+  const camera = { target: [5, -3, 2], yaw: 0.7, pitch: 0.4, scale: 3 };
+  const point = [12, 8, -4];
+  const spot = project(camera, point);
+  unproject(camera, spot).forEach((value, axis) => assert.ok(Math.abs(value - point[axis]) < 1e-9));
+  const turned = { ...camera, yaw: 2.1, pitch: 1.2 };
+  const after = project({ ...turned, target: anchored(turned, point, spot) }, point);
+  for (const key of ['x', 'y', 'depth']) assert.ok(Math.abs(after[key] - spot[key]) < 1e-9);
+}
 console.log('ok');

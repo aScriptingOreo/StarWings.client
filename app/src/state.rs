@@ -55,6 +55,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Where the main window was left, in physical pixels.
     pub main_window: Option<WindowPlace>,
+    /// Vehicles marked as owned (DATABASE > VEHICLES): vehicle id -> how, "pledge" or "auec".
+    pub fleet: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -160,6 +162,7 @@ impl Default for Settings {
             show_overlay: true,
             close_to_tray: true,
             main_window: None,
+            fleet: BTreeMap::new(),
         }
     }
 }
@@ -250,6 +253,8 @@ pub struct Core {
     session: Option<Session>,
     pairing: Option<(String, Url)>,
     pub message: Option<String>,
+    /// A newer release being downloaded or waiting for a click (`updates` in main.rs).
+    pub update: Option<UpdateView>,
     account_task: Option<JoinHandle<()>>,
     /// The saved session is being restored at startup and its result isn't applied yet: the
     /// window waits for it, so it opens straight on the remembered tab.
@@ -320,6 +325,7 @@ impl Core {
             session: None,
             pairing: None,
             message: None,
+            update: None,
             account_task: None,
             restoring: false,
             events,
@@ -405,6 +411,11 @@ impl Core {
     }
 
     /// What fetching game data takes: the server, and the session's token when signed in.
+    /// The org picked now, for calls that act on it (`org_fleet`).
+    pub fn active_org_id(&self) -> Option<String> {
+        self.active_org().map(|org| org.org_id.clone())
+    }
+
     pub fn data_access(&self) -> Option<(Api, Option<String>)> {
         let api = self
             .api
@@ -854,6 +865,7 @@ impl Core {
             data_build: starwing_core::datapack::build(),
             data_version: starwing_core::datapack::version(),
             data_syncing: starwing_core::datapack::syncing(),
+            update: self.update.clone(),
         }
     }
 }
@@ -936,6 +948,15 @@ pub struct View {
     /// Bumped by every sync that wrote files; pages reload their data on it.
     data_version: u64,
     data_syncing: bool,
+    update: Option<UpdateView>,
+}
+
+/// The title bar's UPDATE pill: `progress` runs 0-1 while downloading, then `ready`.
+#[derive(Serialize, Clone, PartialEq)]
+pub struct UpdateView {
+    pub version: String,
+    pub progress: f32,
+    pub ready: bool,
 }
 
 #[derive(Serialize)]
