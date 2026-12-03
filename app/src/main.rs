@@ -151,6 +151,7 @@ fn main() {
             game_data,
             map_file,
             org_fleet,
+            org_builds,
             live_file,
             sync_data,
             close_window,
@@ -789,6 +790,30 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
         .await
         .ok()
         .flatten()
+}
+
+/// The active org's build library, after publishing a build or taking one down (ops and up).
+/// `None` without an org or a link to the server.
+#[tauri::command]
+async fn org_builds(
+    state: tauri::State<'_, Shared>,
+    publish: Option<serde_json::Value>,
+    remove: Option<String>,
+) -> Result<Option<serde_json::Value>, String> {
+    let (access, org) = {
+        let core = state.lock().expect("core lock");
+        (core.data_access(), core.active_org_id())
+    };
+    let (Some((api, token)), Some(org)) = (access, org) else {
+        return Ok(None);
+    };
+    let Some(token) = state::token_or_saved(&api, token).await else {
+        return Ok(None);
+    };
+    api.builds(&token, &org, publish, remove)
+        .await
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 /// The active org's shared fleet, after sharing your own (`share`: vehicle id -> how; `{}` withdraws).

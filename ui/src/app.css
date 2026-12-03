@@ -138,6 +138,20 @@ a {
   gap: 4px 8px;
 }
 
+/* Page headers that stay on top while the results under them scroll (TOOLS, DATABASE): the
+   sub-tab strip pins at the top of the page, the search panel right under it (`--pin`, the strip's
+   height, set by the page). Opaque, so cards scroll away under them; above card plates. */
+.pinned {
+  position: sticky;
+  top: var(--pin, 0);
+  z-index: 10;
+  padding-bottom: 3px;
+  background: var(--background);
+}
+.pinned.subtabs {
+  top: 0;
+}
+
 /* When a feed, chat or contract line happened (local hh:mm). */
 .stamp {
   color: var(--grey);
@@ -182,6 +196,11 @@ a {
   z-index: 3;
   pointer-events: none;
   overflow: hidden;
+}
+/* Grid cards (MISSIONS, FINDER, TOOLS) sit 6 px apart: their plates stay inside the card, or
+   neighbouring plates run together into one wall while the wipe lifts the card's clip-path. */
+article[data-plate-kind] > .plate {
+  inset: 0;
 }
 .plate .sheet {
   position: absolute;

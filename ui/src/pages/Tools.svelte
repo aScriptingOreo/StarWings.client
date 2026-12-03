@@ -4,7 +4,8 @@
   import Tabs from '../hud/Tabs.svelte';
   import Search from '../hud/Search.svelte';
   import Scanning from '../hud/Scanning.svelte';
-  import { revealer } from '../lib/reveal.svelte.js';
+  import { revealer, endless } from '../lib/reveal.svelte.js';
+  import Segments from '../hud/Segments.svelte';
   import Crafting from './Crafting.svelte';
   import { app, gameData, recall, keep, remembered, remember } from '../lib/store.svelte.js';
   import { show, shown } from '../lib/move.js';
@@ -16,7 +17,11 @@
   $effect(() => {
     build;
     gameData('mining')
-      .then((data) => (mining = data && named(data)))
+      .then((data) => {
+        // The first load lands after the tab's print-in pass ended: print the page in now, in order.
+        if (!mining && data) show();
+        mining = data && named(data);
+      })
       .catch((error) => console.error('game_data', error));
   });
 
@@ -30,24 +35,31 @@
     return data;
   }
 
-  // `?scan=9400&ore=…&place=…` fill the pickers (previews).
+  // `?scan=9400&ore=…` fill the pickers (previews).
   const preset = new URLSearchParams(location.search);
-  // One tool on screen at a time; switching prints it in like a page.
+  // One tool on screen at a time; switching prints it in like a page. (What spawns at a place is the MAP's job.)
   const TOOLS = [
     ['scan', 'SCAN'],
     ['find', 'FIND ORE'],
-    ['location', 'LOCATION'],
     ['ores', 'ORES'],
     ['refining', 'REFINING'],
     ['craft', 'CRAFTING'],
   ];
-  const presetTool = preset.has('blueprint') ? 'craft' : preset.has('ore') ? 'find' : preset.has('place') ? 'location' : preset.has('scan') ? 'scan' : null;
-  let tool = $state(preset.get('tool') ?? presetTool ?? remembered('toolsTab', 'scan'));
+  const presetTool = preset.has('blueprint') ? 'craft' : preset.has('ore') ? 'find' : preset.has('scan') ? 'scan' : null;
+  // A tab remembered from older versions (LOCATION) opens SCAN.
+  const known = (id) => (TOOLS.some(([tab]) => tab === id) ? id : 'scan');
+  let tool = $state(known(preset.get('tool') ?? presetTool ?? remembered('toolsTab', 'scan')));
   $effect(() => remember('toolsTab', tool));
   const MODES = { SpaceShip_Mineables: 'SHIP', GroundVehicle_Mineables: 'ROC', FPS_Mineables: 'HAND' };
   // Enter or a pick in a search re-prints its results (lib/move.js `show`).
   const reveal = revealer(350);
-  const replay = () => reveal.run();
+  // Cards drawn so far: more print in as the list scrolls (waterfall); a new search starts over.
+  const PAGE = 24;
+  let limit = $state(PAGE);
+  const replay = () => reveal.run(() => (limit = PAGE));
+  const pick = (id) => (show(), (limit = PAGE), (tool = id));
+  let strip = $state(0); // the pinned strip's height: search panels pin right under it
+  const MODE_OF = { ship: 'SHIP', vehicle: 'ROC', fps: 'HAND' };
   const pct = (value) => `${Math.round(value * 100)}%`;
   let elements = $derived(new Map((mining?.elements ?? []).map((element) => [element.id, element])));
   let deposits = $derived(new Map((mining?.deposits ?? []).map((deposit) => [deposit.id, deposit])));
@@ -110,205 +122,220 @@
       .filter((place) => place.best > 0)
       .sort((a, b) => b.best - a.best);
   });
-
-  // LOCATION: what spawns where.
-  let place = $state(preset.get('place') ?? recall('toolsPlace', ''));
-  $effect(() => keep('toolsPlace', place));
-  let field = $derived(mining?.locations.find((spot) => spot.id === place));
-  let placeItems = $derived(
-    (mining?.locations ?? [])
-      .map((spot) => {
-        const found = spot.groups.flatMap((group) => group.deposits.flatMap(({ composition }) => oresIn(deposits.get(composition))));
-        return { id: spot.id, name: spot.text.name, kind: 'PLACE', terms: [...new Set(found)] };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  );
-
-  /** A deposit's ores, likeliest first: `Copper 100%`. Some compositions list an ore twice (two % ranges): one entry each. */
-  function partsOf(deposit) {
-    const ores = new Map();
-    for (const part of deposit.parts) {
-      const seen = ores.get(part.element);
-      ores.set(part.element, {
-        name: elements.get(part.element)?.text.name ?? part.element,
-        chance: 1 - (1 - (seen?.chance ?? 0)) * (1 - part.probability),
-        min: Math.min(seen?.min ?? Infinity, part.min),
-        max: Math.max(seen?.max ?? 0, part.max),
-      });
-    }
-    return [...ores.values()]
-      .sort((a, b) => b.chance - a.chance)
-      .map((ore) => ({ ...ore, range: `${ore.min}–${ore.max}%` }));
-  }
 </script>
 
-<div class="subtabs"><Tabs tabs={TOOLS} tab={tool} size={13} onselect={(id) => (show(), (tool = id))} /></div>
+<div style:--pin="{strip}px">
+<div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={TOOLS} tab={tool} size={13} onselect={pick} /></div>
 {#if tool === 'craft'}
   <Crafting />
 {:else if !mining}
   <NoData />
 {:else}
   {#if tool === 'scan'}
-  <Section title="SCAN">
-    <div class="row">
-      <span class="label">RADAR SIGNATURE</span>
-      <input type="number" min="0" step="1" placeholder="e.g. 9400" bind:value={scan} />
-    </div>
-    {#each matches as match (match.name + match.signature)}
-      <div class="line">
-        <span class="count">{match.count} ×</span>
-        <span class="name">{match.name}</span>
-        <span class="dim">{match.signature} each · {match.modes.map((mode) => ({ ship: 'SHIP', vehicle: 'ROC', fps: 'HAND' })[mode]).join(' / ')}</span>
+    <div class="pinned"><Section title="SCAN">
+      <div class="row">
+        <span class="label">RADAR SIGNATURE</span>
+        <input type="number" min="0" step="1" placeholder="e.g. 9400" bind:value={scan} onkeydown={(event) => event.key === 'Enter' && replay()} />
+        <span class="total">{scan ? `${matches.length} fit${matches.length === 1 ? 's' : ''}` : ''}</span>
       </div>
+    </Section></div>
+    {#if reveal.busy}
+      <Scanning height={70} />
     {:else}
-      {#if scan}<p class="dim">No rock kind adds up to {scan}.</p>{/if}
-    {/each}
-  </Section>
+      {#key reveal.round}
+        <div class="grid">
+          {#each matches.slice(0, limit) as match (match.name + match.signature)}
+            <article class="card scan" data-plate-kind="signal" in:shown|global>
+              <div class="big"><b>{match.count}</b><span>×</span></div>
+              <div>
+                <h3>{match.name}</h3>
+                <div class="meta"><span>{match.signature} each</span>{#each match.modes as mode (mode)}<span>{MODE_OF[mode] ?? mode}</span>{/each}</div>
+              </div>
+            </article>
+          {/each}
+        </div>
+        {#if scan && !matches.length}<p class="dim">No rock kind adds up to {scan}.</p>{/if}
+      {/key}
+      {#if matches.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
+    {/if}
 
   {:else if tool === 'find'}
-  <Section title="FIND ORE">
-    <Search items={oreItems} bind:value={ore} onenter={replay} placeholder="Ore, rock or refined, e.g. quanta" />
+    <div class="pinned"><Section title="FIND ORE">
+      <div class="row">
+        <Search items={oreItems} bind:value={ore} onenter={replay} placeholder="Ore, rock or refined, e.g. quanta" />
+        <span class="total">{ore ? `${places.length} places` : ''}</span>
+      </div>
+    </Section></div>
     {#if reveal.busy}
       <Scanning height={70} />
-    {:else}
-    {#key reveal.round}
-    {#if ore}
-      <div in:shown>
-      <table>
-        <thead><tr><th>WHERE</th><th>SHIP</th><th>ROC</th><th>HAND</th></tr></thead>
-        <tbody>
-          {#each places as spot (spot.name)}
-            <tr>
-              <td>{spot.name}</td>
-              {#each ['SHIP', 'ROC', 'HAND'] as mode}
-                <td class:dim={!spot.chances[mode]}>{spot.chances[mode] ? pct(spot.chances[mode]) : '–'}</td>
-              {/each}
-            </tr>
+    {:else if ore}
+      {#key reveal.round}
+        <p class="dim">Chance that a deposit there carries {oreName ?? 'this ore'}, best first.</p>
+        <div class="grid">
+          {#each places.slice(0, limit) as spot (spot.name)}
+            <article class="card" data-plate-kind="deposit" in:shown|global>
+              <h3>{spot.name}</h3>
+              <div class="modes">
+                {#each ['SHIP', 'ROC', 'HAND'] as mode (mode)}
+                  <div class="mode" class:dim={!spot.chances[mode]}>
+                    <span class="label">{mode}</span>
+                    <Segments value={spot.chances[mode] ? spot.chances[mode] * 100 : null} />
+                    <span class="value">{spot.chances[mode] ? pct(spot.chances[mode]) : '–'}</span>
+                  </div>
+                {/each}
+              </div>
+            </article>
           {/each}
-        </tbody>
-      </table>
-      <p class="dim">Chance that a deposit there carries this ore.</p>
-      </div>
+        </div>
+      {/key}
+      {#if places.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
     {/if}
-    {/key}
-    {/if}
-  </Section>
-
-  {:else if tool === 'location'}
-  <Section title="LOCATION">
-    <Search items={placeItems} bind:value={place} onenter={replay} placeholder="Place or ore found there, e.g. aberdeen" />
-    {#if reveal.busy}
-      <Scanning height={70} />
-    {:else}
-    {#key reveal.round}
-    {#if field}
-      <div in:shown>
-      {#each field.groups as group (group.name)}
-        <h4>{MODES[group.name] ?? group.name}</h4>
-        {#each group.deposits as { composition, share } (composition)}
-          {@const deposit = deposits.get(composition)}
-          {#if deposit}
-            <div class="line">
-              <span class="count">{pct(share)}</span>
-              <span class="name">{deposit.text.name}</span>
-              <span class="parts">
-                {#each partsOf(deposit) as part}<span class:dim={part.chance < 0.5} title={part.range}>{part.name} {pct(part.chance)}</span>{/each}
-              </span>
-            </div>
-          {/if}
-        {/each}
-      {/each}
-      </div>
-    {/if}
-    {/key}
-    {/if}
-  </Section>
 
   {:else if tool === 'ores'}
-  <Section title="ORES">
-    <table>
-      <thead><tr><th>ORE</th><th>REFINES TO</th><th>INSTABILITY</th><th>RESISTANCE</th><th>OPTIMAL WINDOW</th><th>EXPLOSIVE</th></tr></thead>
-      <tbody>
-        {#each ores as element (element.id)}
-          <tr>
-            <td>{element.text.name}</td>
-            <td class="dim">{element.refined?.name ?? '–'}</td>
-            <td>{element.instability}</td>
-            <td>{pct(element.resistance)}</td>
-            <td>{pct(element.window)} ± {pct(element.windowRandomness)}</td>
-            <td>{element.explosion}×</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </Section>
+    <div class="grid">
+      {#each ores.slice(0, limit) as element (element.id)}
+        <article class="card" data-plate-kind="ore" in:shown|global>
+          <h3>{element.text.name}</h3>
+          <div class="meta"><span>{element.refined?.name ? `Refines to ${element.refined.name}` : 'Not refined'}</span></div>
+          <dl>
+            <dt>INSTABILITY</dt><dd>{element.instability}</dd>
+            <dt>RESISTANCE</dt><dd>{pct(element.resistance)}</dd>
+            <dt>OPTIMAL WINDOW</dt><dd>{pct(element.window)} ± {pct(element.windowRandomness)}</dd>
+            <dt>EXPLOSIVE</dt><dd>{element.explosion}×</dd>
+          </dl>
+        </article>
+      {/each}
+    </div>
+    {#if ores.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
 
   {:else if tool === 'refining'}
-  <Section title="REFINING">
-    {#each mining.refining.filter((process) => process.text) as process (process.id)}
-      <div class="line">
-        <span class="name">{process.text.name}</span>
-        <span class="dim">{process.detail?.name ?? ''}</span>
-      </div>
-    {/each}
-  </Section>
+    {@const processes = mining.refining.filter((process) => process.text)}
+    <div class="grid">
+      {#each processes.slice(0, limit) as process (process.id)}
+        <article class="card" data-plate-kind="process" in:shown|global>
+          <h3>{process.text.name}</h3>
+          {#if process.detail?.name}<p class="dim">{process.detail.name}</p>{/if}
+        </article>
+      {/each}
+    </div>
+    {#if processes.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
   {/if}
 {/if}
+</div>
 
 <style>
   .subtabs {
-    margin: 2px 0 6px;
+    padding: 2px 0 6px;
   }
-  .label {
-    color: var(--orange);
-    font-size: 13px;
-  }
-  .line {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin: 3px 0;
-  }
-  .count {
-    color: var(--amber);
-    min-width: 42px;
-    text-align: right;
-  }
-  .name {
-    min-width: 150px;
-  }
-  .parts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 10px;
+  .total {
+    margin-left: auto;
+    color: var(--grey);
     font-size: 13px;
   }
   .dim {
     color: var(--grey);
   }
-  h4 {
-    margin: 8px 0 2px;
+  .label {
     color: var(--orange);
-    font-size: 13px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
   }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 14px;
+  .value {
+    color: var(--amber);
   }
-  th {
-    color: var(--orange);
-    font-size: 12px;
-    text-align: left;
-    border-bottom: 1px solid var(--line);
-    padding: 2px 8px 2px 0;
-  }
-  td {
-    padding: 2px 8px 2px 0;
-    border-bottom: 1px solid rgba(255, 153, 0, 0.08);
+  .more {
+    height: 1px;
   }
   p {
     margin: 4px 0;
     font-size: 13px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 6px;
+    margin-top: 3px;
+  }
+  /* The same card as MISSIONS and FINDER: thin frame, clipped top-right corner, 3 px accent on the left. */
+  .card {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid rgba(255, 153, 0, 0.45);
+    border-left: 3px solid var(--orange);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+    padding: 6px 10px;
+  }
+  .card::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    right: -4px;
+    width: 20px;
+    height: 1px;
+    background: rgba(255, 153, 0, 0.7);
+    transform: rotate(45deg);
+  }
+  h3 {
+    margin: 0 14px 2px 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--white);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    font-size: 12px;
+    color: var(--orange);
+  }
+  /* SCAN: the rock count big on the left. */
+  .scan {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .big {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    min-width: 44px;
+    color: var(--amber);
+  }
+  .big b {
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .mode {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 13px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1px 10px;
+    margin: 5px 0 0;
+    font-size: 13px;
+  }
+  dt {
+    align-self: center;
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  dd {
+    margin: 0;
+    color: var(--amber);
+    text-align: right;
   }
 </style>

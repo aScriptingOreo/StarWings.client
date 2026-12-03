@@ -317,6 +317,32 @@ impl Api {
             .map_err(|_| ApiError::new("The StarWing server sent an unreadable fleet."))
     }
 
+    /// The org's build library (`{ publish, builds: [{ id, vehicle, name, code, author, authorId, at }] }`),
+    /// after publishing `publish` (`{ vehicle, name, code }`) or taking down build `remove` when given.
+    pub async fn builds(
+        &self,
+        token: &str,
+        org_id: &str,
+        publish: Option<serde_json::Value>,
+        remove: Option<String>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let path = format!("/api/desktop/organizations/{org_id}/builds");
+        if let Some(build) = publish {
+            self.send(Method::POST, &path, Some(token), Some(build))
+                .await?;
+        }
+        if let Some(id) = remove.filter(|id| id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        {
+            self.request(Method::DELETE, &format!("{path}/{id}"), Some(token))
+                .await?;
+        }
+        self.request(Method::GET, &path, Some(token))
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable build list."))
+    }
+
     /// Loads an org's management view, applying `action` first when given.
     pub async fn organization(
         &self,

@@ -7,7 +7,7 @@
   import { plain } from '../lib/markup.js';
   import Scanning from '../hud/Scanning.svelte';
   import { shown } from '../lib/move.js';
-  import { revealer } from '../lib/reveal.svelte.js';
+  import { revealer, endless } from '../lib/reveal.svelte.js';
   import { untrack } from 'svelte';
   import { remembered, remember } from '../lib/store.svelte.js';
   import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
@@ -44,14 +44,15 @@
   let faction = $derived(chips.find((chip) => chip.kind === 'FACTION')?.value ?? '');
   let order = $state(remembered('missionSort', ''));
   $effect(() => remember('missionSort', order));
-  // Cards drawn at once; the filter narrows the rest.
-  const SHOWN = 60;
+  // Cards drawn so far: more print in as the list scrolls (waterfall).
+  const PAGE = 24;
+  let limit = $state(PAGE);
 
   // Typing only suggests; Enter (or a chip added or removed) commits the query: a short MATCHING
   // plate, then the cards reveal one by one under status plates, like pilot cards (lib/move.js).
   let query = $state(untrack(() => text));
   const reveal = revealer();
-  const search = () => reveal.run(() => (query = text));
+  const search = () => reveal.run(() => ((query = text), (limit = PAGE)));
   // The pack arriving after the page opened gets the same reveal.
   let arrived = untrack(() => Boolean(data));
   $effect(() => {
@@ -140,7 +141,7 @@
 {#if !data}
   <NoData />
 {:else}
-  <Section title="MISSIONS">
+  <div class="pinned"><Section title="MISSIONS">
     <div class="filters">
       <Search items={suggestions} bind:query={text} free limit={10} onpick={addChip} onenter={search}
         placeholder="Mission, blueprint, giver, system, faction… then Enter" />
@@ -161,19 +162,19 @@
       </label>
       <span class="count">{matches.length} of {data.missions.length}</span>
     </div>
-  </Section>
+  </Section></div>
 
   {#if reveal.busy}
     <Scanning />
   {:else}
   {#key reveal.round}
   <div class="grid">
-    {#each matches.slice(0, SHOWN) as mission, index (mission.id)}
+    {#each matches.slice(0, limit) as mission, index (mission.id)}
       {@const list = drops(mission)}
       <!-- Status plate while it reveals (lib/fx.js PLATES): BLUEPRINT when it drops the searched one.
-        Cards past the first dozen share the twelfth's delay, so a long list doesn't trickle. -->
+        Each card starts after the one before it, reading order (lib/move.js). -->
       <article class="card" data-plate-kind={blueprint && list.some((drop) => drop.id === blueprint) ? 'blueprint' : 'contract'}
-        in:shown|global={{ key: `card${Math.min(index, 11)}` }}>
+        in:shown|global>
         <header>
           <h3><Rich text={mission.text.name} /></h3>
           <div class="meta">
@@ -231,7 +232,7 @@
   </div>
   {/key}
   {/if}
-  {#if matches.length > SHOWN}<p class="dim more">Showing {SHOWN} of {matches.length}. Narrow the search to see the rest.</p>{/if}
+  {#if !reveal.busy && matches.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
 {/if}
 
 <style>
@@ -383,7 +384,7 @@
     color: var(--grey);
   }
   .more {
-    font-size: 13px;
+    height: 1px;
   }
   .rank {
     color: var(--amber);

@@ -24,7 +24,9 @@ import { app } from './store.svelte.js';
  */
 const ORANGE = '255, 153, 0';
 const RED = '255, 48, 48';
-const STEP = 60; // between rows of a folding wing
+const STEP = 60; // between the first rows of a pass
+const QUICK = 16; // between rows past the first few, so a long list doesn't trickle, yet never two at once
+const FIRST = 8; // rows that get the full STEP
 const TRAVEL = 300; // a wing's body opening or closing
 const UNPRINT = 450; // a text line printing out as its wing folds shut
 const HOLD = 700; // the OFFLINE plate before its card un-prints
@@ -43,10 +45,15 @@ export const still = () => ({ duration: 0 });
 // `fold`: a wing folds open or shut, its rows print in or out in turn.
 let mode = null;
 let rows = 0; // rows of the current pass so far
+// When the latest row started (performance.now): every row starts after the one before it, strictly
+// in document order (top to bottom, left to right in a grid), also across passes that continue a
+// list (`more`), so a batch never prints in ahead of the rows above it.
+let last = -Infinity;
 let end = 0; // when the slowest of them is done
 const slots = new Map(); // key → delay: copies of one thing (overlay visor strips) move together
-function enter(next) {
+function enter(next, keep = false) {
   mode = next;
+  if (!keep) last = -Infinity;
   rows = end = 0;
   slots.clear();
   setTimeout(() => (mode = null));
@@ -60,6 +67,8 @@ const hidden = (node) => !node.checkVisibility();
 
 /** Call right before a page comes on screen (startup, a tab switch): it prints in, the old one vanishes. */
 export const show = () => enter('show');
+/** Call right before more rows join a list already on screen (waterfall): they print in after the rows above. */
+export const more = () => enter('show', true);
 /** Call right before folding a wing (or its LINKED / OFFLINE list) open or shut. */
 export const fold = () => enter('fold');
 /** Whether a fold or a tab switch is rendering right now (cards it mounts skip their change cues). */
@@ -72,13 +81,74 @@ export const quiet = () => mode !== null;
 function row(node, { intro, caret = false, plain = false, key = null }) {
   let delay = key == null ? undefined : slots.get(key);
   if (delay === undefined) {
-    delay = rows++ * STEP;
+    const now = performance.now();
+    last = Math.max(now, last + (rows++ < FIRST ? STEP : QUICK));
+    delay = last - now;
     if (key != null) slots.set(key, delay);
   }
+  if (node.closest('main')) pending.set(node, performance.now() + delay);
   if (!caret && !plain && node.dataset.plateKind) return { duration: track((intro ? plateIn : plateOut)(node, delay)) };
   const options = logIn(node, { open: false, caret, tint: !caret && !plain, delay, duration: intro ? 700 : UNPRINT });
   track(delay + options.duration);
   return options;
+}
+
+/*
+ * Catch-up: someone scrolling far down a long list mustn't wait for rows they've already
+ * scrolled past. Rows in the main window are remembered with when they start (`pending`, in
+ * document order). Once the page scrolls past one still printing, every row above the view
+ * finishes at once, and the rest, in view or below, are pulled forward to run QUICK apart from
+ * now, still strictly in order. Everything here runs on Web Animations (Svelte's transitions too:
+ * their delay is a placeholder animation), so pulling forward is moving `currentTime` on.
+ */
+const pending = new Map(); // node → when its row starts (performance.now)
+const running = (animation) => animation.playState === 'running';
+let catching = false;
+
+/** Ends a row's animations now, again on the next frames for the ones a finished delay starts. */
+function finish(node, frames = 8) {
+  const live = node.getAnimations({ subtree: true }).filter(running);
+  for (const animation of live) {
+    try {
+      animation.finish();
+    } catch {
+      animation.cancel(); // endless ones can't finish
+    }
+  }
+  if (live.length && frames) requestAnimationFrame(() => finish(node, frames - 1));
+}
+
+function catchUp() {
+  catching = false;
+  for (const [node] of pending) if (!node.isConnected || !node.getAnimations({ subtree: true }).some(running)) pending.delete(node);
+  const past = (node) => node.getBoundingClientRect().bottom <= node.closest('main').getBoundingClientRect().top;
+  if (![...pending.keys()].some(past)) return;
+  const now = performance.now();
+  let at = -Infinity;
+  for (const [node, start] of pending) {
+    if (past(node)) {
+      pending.delete(node);
+      finish(node);
+      continue;
+    }
+    const next = Math.min(start, Math.max(now, at + QUICK));
+    if (next < start) for (const animation of node.getAnimations({ subtree: true }).filter(running)) animation.currentTime += start - next;
+    pending.set(node, (at = next));
+  }
+  last = at; // rows joining later follow the pulled-in ones
+}
+
+if (typeof document !== 'undefined') {
+  // Scroll doesn't bubble: capture catches `main` (and any other scroller).
+  document.addEventListener(
+    'scroll',
+    () => {
+      if (!pending.size || catching) return;
+      catching = true;
+      requestAnimationFrame(catchUp);
+    },
+    { capture: true, passive: true },
+  );
 }
 
 // Fold plates run on the Web Animations API (id `fold`), outside Svelte's transition, so a

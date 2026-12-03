@@ -65,6 +65,11 @@ export const PLATES = {
   // Mission cards revealing (pages/Missions.svelte).
   contract: ['CONTRACT', '契約', 'var(--orange)'],
   blueprint: ['BLUEPRINT', '設計図', 'var(--amber)'],
+  // TOOLS cards
+  signal: ['SIGNAL', '信号', 'var(--cyan)'],
+  deposit: ['DEPOSIT', '鉱床', 'var(--amber)'],
+  ore: ['ORE', '鉱石', 'var(--green)'],
+  process: ['PROCESS', '精製', 'var(--orange)'],
 };
 
 let stripes = 0;

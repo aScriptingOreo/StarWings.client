@@ -1,4 +1,4 @@
-import { show } from './move.js';
+import { show, more as next } from './move.js';
 
 /**
  * A search that commits on Enter: `run()` shows a short "matching" plate (hud/Scanning.svelte) while
@@ -27,4 +27,26 @@ export function revealer(wait = 550) {
       }, wait);
     },
   };
+}
+
+/**
+ * Waterfall lists: put `<div use:endless={() => (limit += PAGE)}></div>` under a list drawn with
+ * `slice(0, limit)`; it calls `more` whenever it scrolls near the bottom of the page (`main`, or the
+ * nearest scroller) and keeps calling while it stays in view. Each batch prints in like a page
+ * after the rows above it (lib/move.js `more`).
+ */
+export function endless(node, more) {
+  let gone = false;
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) return;
+      next();
+      more();
+      // Still in view after the batch landed? Observing again fires once more with the new layout.
+      requestAnimationFrame(() => gone || (observer.unobserve(node), observer.observe(node)));
+    },
+    { root: node.closest('main'), rootMargin: '0px 0px 600px 0px' },
+  );
+  observer.observe(node);
+  return { update: (next) => (more = next), destroy: () => ((gone = true), observer.disconnect()) };
 }

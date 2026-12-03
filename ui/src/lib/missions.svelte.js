@@ -1,5 +1,5 @@
 // missions.json (from the server), shared by MISSIONS and the contract lines in intel.
-import { app, gameData, remember } from './store.svelte.js';
+import { app, gameData, remember, remembered } from './store.svelte.js';
 import { plain } from './markup.js';
 
 let pack = $state(null);
@@ -99,4 +99,14 @@ export function openBlueprint(id) {
   remember('toolsTab', 'craft');
   remember('craftBlueprint', id);
   jump.tab = 'tools';
+}
+
+/** A chat link (lib/links.js): a vehicle opens in VEHICLES, anything else as an ITEM chip in FINDER. Both read what's remembered when they open. */
+export function openLink(link) {
+  if (link.vehicle) {
+    remember('vehicle', link.vehicle);
+    remember('vehicleSlides', { ...remembered('vehicleSlides', {}), list: true });
+  } else remember('finderChips', [{ kind: 'ITEM', value: link.name }]);
+  jump.page = link.vehicle ? 'vehicles' : 'finder';
+  jump.tab = 'database';
 }

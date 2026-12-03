@@ -87,6 +87,21 @@ export async function orgFleet(share = null) {
 }
 let fakeShare = {};
 
+/**
+ * The active org's build library, `{ publish, builds: [{ id, vehicle, name, code, author, authorId, at }] }`,
+ * after publishing `publish` (`{ vehicle, name, code }`) or taking down `remove` (a build id), ops and up.
+ * Null without an org. The preview keeps them in memory.
+ */
+export async function orgBuilds({ publish = null, remove = null } = {}) {
+  // invoke, not call: a refused publish (role, full library) must reach the page.
+  if (inTauri) return (await invoke('org_builds', { publish, remove })) ?? null;
+  if (!import.meta.env.DEV) return null;
+  if (publish) fakeBuilds.push({ ...publish, id: crypto.randomUUID(), author: 'You', authorId: '1', at: new Date().toISOString() });
+  if (remove) fakeBuilds = fakeBuilds.filter((build) => build.id !== remove);
+  return { publish: app.view?.activeOrg?.role === 'admin' || app.view?.activeOrg?.role === 'ops', builds: [...fakeBuilds] };
+}
+let fakeBuilds = [];
+
 /** A file the server updates on its own schedule (`finder`): the current one, or the saved copy when offline. */
 export async function liveFile(file) {
   if (inTauri) return (await call('live_file', { file })) ?? null;

@@ -1,9 +1,28 @@
+<script module>
+  import { liveFile, mapFile } from '../lib/store.svelte.js';
+  import { linkables } from '../lib/links.js';
+
+  // "[Name]" links: FINDER's and VEHICLES' names, loaded once on first need and shared by every chat
+  // (overlay strip copies included).
+  const linked = $state({ links: null });
+  let asked = false;
+  function loadLinks() {
+    if (asked) return;
+    asked = true;
+    Promise.all([liveFile('finder').catch(() => null), mapFile('vehicles').catch(() => null)])
+      .then(([finder, vehicles]) => (linked.links = linkables(finder, vehicles?.vehicles)))
+      .catch((error) => ((asked = false), console.error('chat links', error)));
+  }
+</script>
+
 <script>
   import Panel from './Panel.svelte';
   import Tag from './Tag.svelte';
   import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
   import { clock } from '../lib/clock.svelte.js';
+  import { opened, pieces, suggest } from '../lib/links.js';
+  import { openLink } from '../lib/missions.svelte.js';
   import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
@@ -47,9 +66,21 @@
     ['/c clear', 'forget it'],
     ...(mayOrg ? [['/c 90 org', 'arm the org-wide timer'], ['/c go org', 'start the org timer'], ['/c stop org', 'pause the org timer']] : []),
   ]);
+  // "[" starts a link: suggestions from everything FINDER and VEHICLES name, partial words in any order.
+  let link = $derived(opened(draft));
+  $effect(() => {
+    if (link || lines.some((line) => line.text.includes('['))) loadLinks();
+  });
+  // `[label, help, completed draft]`
   let suggestions = $derived(
-    draft.startsWith('/') ? commands.filter(([command]) => command.startsWith(draft.toLowerCase()) && command !== draft) : [],
+    link
+      ? suggest(linked.links ?? new Map(), link.query).map((found) => [found.name, found.kind, `${draft.slice(0, link.at)}[${found.name}] `])
+      : draft.startsWith('/')
+        ? commands.filter(([command]) => command.startsWith(draft.toLowerCase()) && command !== draft).map(([command, help]) => [command, help, command.startsWith('/c 90') ? '/c ' : command])
+        : [],
   );
+  // Links open tabs in the main window only; the overlay shows them coloured.
+  const clickable = location.hash !== '#overlay';
   let picked = $state(0);
   $effect(() => {
     void suggestions.length;
@@ -67,8 +98,8 @@
 
   // "/c 90" is a template: completing it leaves "/c " for the time to be typed.
   function complete() {
-    const [command] = suggestions[picked] ?? [];
-    if (command) draft = command.startsWith('/c 90') ? '/c ' : command;
+    const [, , next] = suggestions[picked] ?? [];
+    if (next) draft = next;
   }
 
   function send() {
@@ -105,6 +136,8 @@
   }
 
   function keydown(event) {
+    // Enter on an open "[..." takes the highlighted link instead of sending half of it.
+    if (event.key === 'Enter' && link && suggestions.length) return complete();
     if (event.key === 'Enter') return send();
     if (!suggestions.length) return;
     if (event.key === 'Tab') {
@@ -132,11 +165,11 @@
             onclick={() => (channel = channel === 'wing' ? 'org' : 'wing')}>{channel === 'wing' ? 'WING' : 'ORG'}</button>
         {/if}
         <input bind:this={box} bind:value={draft} maxlength="200" onkeydown={keydown}
-          placeholder={wing?.local ? 'Only you see this (no wing link) · /c for the timer' : 'Message (not stored) · /c for the timer'} />
+          placeholder={wing?.local ? 'Only you see this (no wing link) · /c timer · [ link' : 'Message (not stored) · /c timer · [ link'} />
       </div>
       {#if suggestions.length}
         <div class="suggestions">
-          {#each suggestions as [command, help], index (command)}
+          {#each suggestions as [command, help], index (command + help)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
             <div class="suggestion" class:picked={index === picked}
               onmousedown={(event) => event.preventDefault()}
@@ -172,7 +205,7 @@
           <span class="stamp">{hhmm(line.at - (wing?.clockOffset ?? 0))}</span>
           <Tag text={tag} {color} size={10} />
           <span class="who">{(line.name ?? nameOf(wing, line.memberId)).toUpperCase()}</span>
-          <span class="text">{line.text}</span>
+          <span class="text">{#each pieces(line.text, linked.links) as piece, at (at)}{#if !piece.link}{piece.text}{:else if clickable}<button class="link" title="{piece.link.kind}: open in {piece.link.vehicle ? 'VEHICLES' : 'FINDER'}" onclick={() => openLink(piece.link)}>[{piece.text}]</button>{:else}<span class="link">[{piece.text}]</span>{/if}{/each}</span>
         </div>
       {/each}
       {#if up}{@render field()}{/if}
@@ -221,6 +254,18 @@
   .text {
     color: var(--amber);
     overflow-wrap: anywhere;
+  }
+  .link {
+    display: inline;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--cyan);
+    font: inherit;
+    text-align: left;
+  }
+  button.link:hover {
+    text-decoration: underline;
   }
   /* The box, its suggestions and hints; low on screen they stack upward, toward the lines. */
   .field {

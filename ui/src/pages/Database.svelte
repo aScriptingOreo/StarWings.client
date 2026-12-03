@@ -16,6 +16,7 @@
   const asked = new URLSearchParams(location.search);
   let page = $state(asked.has('find') ? 'finder' : asked.has('vehicle') ? 'vehicles' : remembered('databaseTab', 'finder'));
   $effect(() => remember('databaseTab', page));
+  let strip = $state(0); // the pinned strip's height: search panels pin right under it
   $effect(() => {
     if (!jump.page) return;
     page = jump.page;
@@ -23,11 +24,13 @@
   });
 </script>
 
-<div class="subtabs"><Tabs tabs={PAGES} tab={page} size={13} onselect={(id) => (show(), (page = id))} /></div>
-{#if page === 'missions'}<Missions />{:else if page === 'vehicles'}<Vehicles />{:else}<Finder />{/if}
+<div style:--pin="{strip}px">
+  <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={PAGES} tab={page} size={13} onselect={(id) => (show(), (page = id))} /></div>
+  {#if page === 'missions'}<Missions />{:else if page === 'vehicles'}<Vehicles />{:else}<Finder />{/if}
+</div>
 
 <style>
   .subtabs {
-    margin: 2px 0 6px;
+    padding: 2px 0 6px;
   }
 </style>

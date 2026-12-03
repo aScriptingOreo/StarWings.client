@@ -5,8 +5,8 @@
   import Search from '../hud/Search.svelte';
   import Rich from '../hud/Rich.svelte';
   import Scanning from '../hud/Scanning.svelte';
-  import { shown } from '../lib/move.js';
-  import { revealer } from '../lib/reveal.svelte.js';
+  import { show, shown } from '../lib/move.js';
+  import { revealer, endless } from '../lib/reveal.svelte.js';
   import { app, gameData, liveFile, openUrl, remember, remembered } from '../lib/store.svelte.js';
   import { missionPack, dropsOf, openBlueprint, openDrop, openPlace } from '../lib/missions.svelte.js';
   import { plain } from '../lib/markup.js';
@@ -22,7 +22,11 @@
     const now = version;
     loading = true;
     liveFile('finder')
-      .then((file) => now === version && (data = file && index(file)))
+      .then((file) => {
+        if (now !== version) return;
+        if (!data && file) show(); // first load: remembered chips' cards print in, in order
+        data = file && index(file);
+      })
       .catch((error) => console.error('finder', error))
       .finally(() => now === version && (loading = false));
     gameData('crafting')
@@ -40,13 +44,15 @@
   let only = $state(remembered('finderOnly', '')); // '', 'shop' or 'loot'
   $effect(() => remember('finderOnly', only));
   const reveal = revealer();
-  const run = () => reveal.run(() => (query = text));
+  const run = () => reveal.run(() => ((query = text), (limit = PAGE)));
   const addChip = ({ kind, value }) => {
     if (!chips.some((chip) => chip.kind === kind && chip.value === value)) chips = [...chips, { kind, value }];
   };
   const dropChip = (at) => ((chips = chips.filter((_, other) => other !== at)), run());
 
-  const SHOWN = 60;
+  // Cards drawn so far: more print in as the list scrolls (waterfall).
+  const PAGE = 24;
+  let limit = $state(PAGE);
   const SPOTS = 25; // loot rows on a card
   let asked = $derived(Boolean(query.trim() || chips.length));
   let items = $derived(data ? suggestions(data) : []);
@@ -86,7 +92,7 @@
 </script>
 
 {#if data}
-  <Section title="FINDER">
+  <div class="pinned"><Section title="FINDER">
     <div class="filters">
       <Search {items} bind:query={text} free limit={10} onpick={addChip} onenter={run} placeholder="Item, ship, commodity, maker, place… then Enter" />
       {#each chips as chip, at (chip.kind + chip.value)}
@@ -99,22 +105,22 @@
       {/each}
       <span class="count">{asked ? `${found.length} of ${data.items.length}` : `${data.items.length} entries`}</span>
     </div>
+  </Section></div>
     <p class="dim credit">
       Items: game files. Shops and prices: <button class="link" onclick={() => openUrl('https://uexcorp.space')}>UEX</button>, reported by
       players, last changed {day(new Date(data.taken * 1000))}. Prices in aUEC, commodities per SCU; each shows the day it was last reported. Loot: where
       the game files can spawn it, best odds first; NPC drops and mission spawns aren't in there.
     </p>
-  </Section>
 
   {#if reveal.busy}
     <Scanning />
   {:else if asked}
     {#key reveal.round}
       <div class="grid">
-        {#each found.slice(0, SHOWN) as item, at (item.id)}
+        {#each found.slice(0, limit) as item (item.id)}
           {@const loot = item.looted ? lootOf(data, item, chips) : []}
           {@const source = sources.get(item.name.toLowerCase())}
-          <article class="card" data-plate-kind="contract" in:shown|global={{ key: `card${Math.min(at, 11)}` }}>
+          <article class="card" data-plate-kind="contract" in:shown|global>
             <header>
               <h3><Rich text={item.text.name} /></h3>
               <div class="meta">{#each detail(item) as part, at (at)}<span>{part}</span>{/each}</div>
@@ -175,7 +181,7 @@
       </div>
     {/key}
     {#if !found.length}<p class="dim">Nothing matches.</p>{/if}
-    {#if found.length > SHOWN}<p class="dim">Showing {SHOWN} of {found.length}. Narrow the search to see the rest.</p>{/if}
+    {#if found.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
   {/if}
 {:else if loading}
   <Scanning text="LOADING" small="読込中" />
@@ -224,6 +230,12 @@
   }
   .dim {
     color: var(--grey);
+  }
+  .more {
+    height: 1px;
+  }
+  .credit {
+    padding: 0 4px 0 14px;
   }
   p {
     margin: 4px 0;

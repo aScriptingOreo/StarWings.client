@@ -142,7 +142,7 @@ export function mock() {
       chat: [
         { channel: 'wing', memberId: 'kilo', name: 'Kilo', wingId: 'w1', text: 'Corsair is toast, need a pickup at Orison', at: Date.now() - 4000 },
         { channel: 'org', memberId: 'walker', name: 'MichaelVital', wingId: 'w2', text: 'Night Owls holding at Port Olisar', at: Date.now() - 2000 },
-        { channel: 'wing', memberId: 'me', name: 'zeOreo', wingId: 'w1', text: 'on my way, QT in 30', at: Date.now() - 500 },
+        { channel: 'wing', memberId: 'me', name: 'zeOreo', wingId: 'w1', text: 'on my way in the [Aegis Gladius], bring a [P4-AR Rifle]', at: Date.now() - 500 },
       ],
       ready: {
         w1: { id: 'r1', by: 'me', deadline: Date.now() + 25_000, answers: { me: true, kilo: false } },
