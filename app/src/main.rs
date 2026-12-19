@@ -25,6 +25,15 @@ static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 const TICK: Duration = Duration::from_millis(250);
 
 fn main() {
+    // WebKitGTK's DMABUF renderer crashes at launch on many X11 setups (NVIDIA, newer Mesa than
+    // the AppImage's bundled WebKit expects). Off unless the user set it themselves.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_none()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        // SAFETY: nothing else runs yet, so no thread can read the environment meanwhile.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     tauri::Builder::default()
         // Mouse hotkeys own the process's mouse Raw Input registration (one per process).
         .device_event_filter(tauri::DeviceEventFilter::Never)
