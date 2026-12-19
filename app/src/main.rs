@@ -25,15 +25,6 @@ static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 const TICK: Duration = Duration::from_millis(250);
 
 fn main() {
-    // WebKitGTK's DMABUF renderer crashes at launch on many X11 setups (NVIDIA, newer Mesa than
-    // the AppImage's bundled WebKit expects). Off unless the user set it themselves.
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_none()
-        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-    {
-        // SAFETY: nothing else runs yet, so no thread can read the environment meanwhile.
-        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
-    }
     tauri::Builder::default()
         // Mouse hotkeys own the process's mouse Raw Input registration (one per process).
         .device_event_filter(tauri::DeviceEventFilter::Never)
@@ -357,8 +348,9 @@ fn apply_windows(app: &AppHandle, before: Option<&Settings>, after: &Settings) {
     if wayland {
         return;
     }
-    if before.is_none() {
-        // Passive, the overlay lets every click through to the game.
+    // Passive, the overlay lets every click through to the game. Only once it's shown: on X11 a
+    // window that never was has nothing to set this on, and tao panics (show and this queue in order).
+    if after.show_overlay && before.is_none_or(|before| !before.show_overlay) {
         let _ = overlay.set_ignore_cursor_events(true);
     }
     if before.is_none_or(|before| before.overlay_monitor != after.overlay_monitor) {
@@ -509,19 +501,20 @@ fn suspend_hotkeys(app: AppHandle, on: bool) {
 /// Switches the overlay between click-through and taking input. Leaving passive remembers which
 /// window had focus (the game, usually); going back hands focus back to it when `restore`.
 fn set_mode(app: &AppHandle, mode: OverlayMode, restore: bool) {
-    let (before, wayland) = {
+    let (before, wayland, shown) = {
         let state = app.state::<Shared>();
         let mut core = state.lock().expect("core lock");
         let before = std::mem::replace(&mut core.overlay_mode, mode);
         if before != mode {
             publish(app, &mut core);
         }
-        (before, core.wayland)
+        (before, core.wayland, core.settings.show_overlay)
     };
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
-    if before == mode || wayland {
+    // A hidden overlay takes no input (and must not be told to, see `apply_windows`).
+    if before == mode || wayland || !shown {
         return;
     }
     // Chat only takes the keyboard: clicks still reach the game.
