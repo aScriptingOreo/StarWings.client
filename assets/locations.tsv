@@ -462,12 +462,13 @@ iccscanhubstation	stanton2_researchsatellite_126	ICC Probe 126
 jumppoint_hurston_microtech	hurston_jumppoint_microtech	Hurston - MicroTech Jump Point
 jumppoint_microtech_hurston	microtech_jumppoint_hurston	MicroTech - Hurston Jump Point
 jumppoint_nyx_bremen	nyx_jumppoint_bremen	Nyx - Bremen Jump Point
-jumppoint_nyx_castra	nyx_jumppoint_castra	Nyx - Castra Jump Point
+jumppoint_nyx_castra	nyx_jumppoint_stanton	Nyx - Stanton Jump Point
 jumppoint_nyx_odin	nyx_jumppoint_odin	Nyx - Odin Jump Point
 jumppoint_nyx_pyro	nyx_jumppoint_pyro	Nyx - Pyro Jump Point
-jumppoint_nyx_tohil	nyx_jumppoint_tohil	Nyx - Tohil Jump Point
+jumppoint_nyx_tohil	nyx_jumppoint_stanton	Nyx - Stanton Jump Point
 jumppoint_nyx_virgil	nyx_jumppoint_virgil	Nyx - Virgil Jump Point
 jumppoint_pyro_cano	pyro_jumppoint_cano	Pyro - Cano Jump Point
+jumppoint_pyro_castra	pyro_jumppoint_castra	Pyro - Castra Jump Point
 jumppoint_pyro_hadrian	pyro_jumppoint_hadrian	Pyro - Hadrian Jump Point
 jumppoint_pyro_nyx	pyro_jumppoint_nyx	Pyro - Nyx Jump Point
 jumppoint_pyro_oso	pyro_jumppoint_oso	Pyro - Oso Jump Point
@@ -1454,8 +1455,8 @@ rr_mic_l5	rr_mic_l5	MIC-L5 Modern Icarus Station
 rr_mic_l5_clinic	rr_mic_l5_clinic	MIC-L5 Modern Icarus Clinic
 rr_mic_leo	stanton4_transfer	Port Tressler
 rr_mic_leo_clinic	stanton4_transfer_clinic	Port Tressler Clinic
-rr_nyx-castra_jp1_clinic	stanton_terra_jpstation_clinic	Terra Gateway Clinic
-rr_nyx_pyro_jp1_clinic	stanton_terra_jpstation_clinic	Terra Gateway Clinic
+rr_nyx-castra_jp1_clinic	nyx_stanton_jpstation_clinic	Stanton Gateway Clinic
+rr_nyx_pyro_jp1_clinic	nyx_pyro_jpstation_clinic	Pyro Gateway Clinic
 rr_p1_l2	rr_p1_l2	PYAM-FARSTAT-1-2
 rr_p1_l3	rr_p1_l3	PYAM-FARSTAT-1-3
 rr_p1_l5	rr_p1_l5	PYAM-FARSTAT-1-5
@@ -1798,6 +1799,7 @@ stanton3a_asd_delve_facility_010	stanton3a_asd_delving_facility_010	Onyx Facilit
 stanton3a_druglab_paradisecove	stanton3a_druglab_001	Paradise Cove
 stanton3a_indymine_humboldtmines	stanton3a_indymine_001	Humboldt Mines
 stanton3a_indymine_loveridgereserve	stanton3a_indymine_002	Loveridge Mineral Reserve
+stanton3a_oldsecdep	stanton3a_ugf_oldsecdep	Operations Depot Lyria-5
 stanton3a_shubin_sal2	stanton3a_shubin_001	Shubin Mining Facility SAL-2
 stanton3a_shubin_sal5	stanton3a_shubin_002	Shubin Mining Facility SAL-5
 stanton3a_stash_theorphanage	stanton3a_stash_001	The Orphanage
