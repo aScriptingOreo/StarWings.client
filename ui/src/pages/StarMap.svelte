@@ -130,6 +130,9 @@
   let layers = $state(remembered('mapLayers', ['city', 'station', 'outpost', 'lagrange', 'jump']));
   $effect(() => remember('mapLayers', layers));
   const toggle = (kind) => (layers = layers.includes(kind) ? layers.filter((other) => other !== kind) : [...layers, kind]);
+  // Places the game keeps off its own star map (Onyx facilities, Lazarus complexes, spare Lagrange points).
+  let hidden = $state(remembered('mapHidden', true));
+  $effect(() => remember('mapHidden', hidden));
 
   // You.
   let presence = $derived(app.view.local.presence);
@@ -336,7 +339,7 @@
       const pinned = marked.has(place.id);
       if (!body && !pinned) {
         const gate = place.kind === 'jump' || place.kind === 'lagrange';
-        if (place.hidden && !gate) continue;
+        if (place.hidden && !gate && !hidden) continue;
         if (gate && staffed.has(place.id)) continue;
         if (place.kind !== 'poi' && !layers.includes(place.kind)) continue;
       }
@@ -428,7 +431,7 @@
   const path = (place) => chain(map, place).slice(1).map((spot) => plain(spot.text.name)).join(' · ');
   let items = $derived(
     (map?.places ?? [])
-      .filter((place) => !place.hidden)
+      .filter((place) => hidden || !place.hidden)
       .map((place) => ({ id: place.id, name: place.text.name, kind: place.kind.toUpperCase(), terms: [path(place)] }))
       .sort((a, b) => RANK.indexOf(map.byId.get(a.id).kind) - RANK.indexOf(map.byId.get(b.id).kind)),
   );
@@ -446,6 +449,7 @@
       {#each LAYERS as [kind, label] (kind)}
         <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
       {/each}
+      <button class="layer" aria-pressed={hidden} style:--c={LIGHT} title="Places the game hides from its own star map" onclick={() => (hidden = !hidden)}>GAME-HIDDEN</button>
     </span>
   </div>
   <Section title="STAR MAP">

@@ -25,6 +25,13 @@ fn frame() -> TelemetryStreamResponse {
     };
     let seated = locomotion == Locomotion::Seated;
     TelemetryStreamResponse {
+        game: Some(GameFrame {
+            debug: Some(GameDebugInfo {
+                network: Some(NetworkStats { ping_ms: 42. }),
+                server: Some(ServerPerformance { fps: 28. }),
+                shard_id: Some("pub_use1b_13459838_040".into()),
+            }),
+        }),
         actor: Some(ActorFrame {
             vitals: Some(ActorVitals {
                 health: gauge(86.),
@@ -37,13 +44,14 @@ fn frame() -> TelemetryStreamResponse {
                 }),
                 heart_rate: Some(92.),
                 intoxication_level: 2,
-                gravity: Some(0.38),
-                pressure: Some(0.6),
+                gravity: 0.38,
+                pressure: 0.6,
             }),
             state: Some(ActorState {
                 locomotion: locomotion as i32,
                 crew_role: 1,
                 seat_name: "Pilot_Seat".into(),
+                ..Default::default()
             }),
             environment: Some(ActorEnvironment {
                 external_temperature: -42.,
@@ -89,7 +97,7 @@ fn frame() -> TelemetryStreamResponse {
                     }),
                     instruments: Some(FlightInstruments {
                         speed: 214.,
-                        hydrogen_fuel: Some(0.71),
+                        hydrogen_fuel: 0.71,
                         quantum_fuel: Some(0.18),
                         g_meter: Some(Gauge {
                             current: 4.2,
@@ -97,7 +105,7 @@ fn frame() -> TelemetryStreamResponse {
                         }),
                         boost: Some(ThrusterBoost {
                             engaged: true,
-                            reserves: Some(0.45),
+                            reserves: 0.45,
                             critical: false,
                         }),
                         altitude: Some(f32::MAX),
@@ -119,9 +127,10 @@ fn frame() -> TelemetryStreamResponse {
                     shield_emitters: true,
                 }),
                 shields: Some(Shields {
-                    level: Some(0.6),
+                    level: 0.6,
                     faces: vec![1., 0.55, 0.15, 0.],
                 }),
+                quantum_travel: None,
                 health: Some(0.64),
                 master_mode: Some(MasterMode {
                     mode: 2,

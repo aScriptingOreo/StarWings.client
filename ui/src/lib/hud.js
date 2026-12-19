@@ -74,7 +74,7 @@ export function eventStyle(kind) {
 
 /** Groups people aboard the same ship; the pilot leads each group. */
 export function shipGroups(people) {
-  const shipId = (person) => (person.hud?.type === 'Ship' ? person.hud.shipId : null);
+  const shipId = (person) => (person.hud?.type === 'Ship' ? person.presence?.crew : null);
   const groups = [];
   for (const person of people) {
     const id = shipId(person);

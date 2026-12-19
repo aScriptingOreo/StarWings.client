@@ -22,6 +22,8 @@
   let active = $derived(people.filter((person) => person.hud));
   let idle = $derived(people.filter((person) => !person.hud));
   let shards = $derived([...new Set(active.map((person) => person.presence?.shard ?? null))]);
+  // Everyone on a shard is on the same server, so any pilot's reading of it will do.
+  const serverFps = (shard) => active.find((person) => (person.presence?.shard ?? null) === shard && person.presence?.serverFps)?.presence.serverFps;
 </script>
 
 {#if shards.length === 0}
@@ -33,7 +35,7 @@
     {#if shard || shards.length > 1}
       <Status
         label="SHARD"
-        value={shard ? shortShard(shard) : 'UNKNOWN'}
+        value={(shard ? shortShard(shard) : 'UNKNOWN') + (shard && serverFps(shard) ? ` · SERVER ${serverFps(shard)} FPS` : '')}
         color={shards.length === 1 ? 'var(--green)' : 'var(--amber)'}
       />
     {/if}

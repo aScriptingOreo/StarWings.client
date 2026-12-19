@@ -1,51 +1,29 @@
 <script>
-  import { app, call, openUrl, inTauri } from '../lib/store.svelte.js';
-
-  const GUIDE = 'https://github.com/Sokren/sc-telemetry-deck#enabling-telemetry-in-star-citizen';
-  const windows = inTauri ? navigator.userAgent.includes('Windows') : true;
+  import { app, call, setSettings } from '../lib/store.svelte.js';
 
   let receiving = $derived(app.view.local.receiving);
-  let checked = $state(null);
-  let copied = $state('');
-  const copy = (text) => navigator.clipboard.writeText(text).then(() => (copied = text));
-  const check = async () => (checked = inTauri ? await call('check_telemetry') : false);
-  const WINE = `WINEPREFIX="/path/to/star-citizen-prefix" wine reg add 'HKCU\\Environment' /v GRPC_CLIENT_SERVER_ENABLED /t REG_SZ /d true /f`;
+  let passphrase = $state(app.view.settings.passphrase ?? '');
+  const save = () => setSettings({ passphrase: passphrase.trim() });
 </script>
-
-{#snippet command(text, label)}
-  <code>{text}</code>
-  <button onclick={() => copy(text)}>{copied === text ? 'Copied' : label}</button>
-{/snippet}
 
 <div class="backdrop">
   <div class="modal">
-    <h2>Enable game telemetry</h2>
+    <h2>Connect game telemetry</h2>
     <div class="body">
-      {#if windows}
-        <p>Close Star Citizen and the RSI Launcher completely. Run this in PowerShell, then reopen the launcher and start the game.</p>
-        {@render command('setx GRPC_CLIENT_SERVER_ENABLED true', 'Copy command')}
-      {:else}
-        <p>On desktops that use the systemd user environment, create ~/.config/environment.d/90-starwing-telemetry.conf and add this line. Sign out and back in, then reopen the RSI Launcher and StarWing.</p>
-        {@render command('GRPC_CLIENT_SERVER_ENABLED=true', 'Copy setting')}
-        <details>
-          <summary>Wine prefix setup</summary>
-          <p>Close the game and launcher. Replace the path with your Star Citizen Wine prefix, run this command, then restart Wine for that prefix. Start the game and spawn to verify the feed.</p>
-          {@render command(WINE, 'Copy Wine command')}
-        </details>
-      {/if}
-      <p><button class="link" onclick={() => openUrl(GUIDE)}>Setup for other game versions</button></p>
+      <p>In Star Citizen, open Options &gt; Comms, FOIP, VR &amp; Head Tracking and scroll to the end.</p>
+      <p>Set Game Telemetry and Game Telemetry Debug Info (shard, ping, server FPS) to Yes, click Game Telemetry Passphrase to copy it, and paste it here.</p>
+      <input type="text" spellcheck="false" autocomplete="off" bind:value={passphrase} onchange={save} placeholder="word-word-word" />
     </div>
     <hr />
     {#if receiving}
       <p class="ok">Receiving game telemetry.</p>
-    {:else if checked != null}
-      <p class={checked ? 'ok' : 'warn'}>
-        {checked ? 'Telemetry setting detected.' : 'StarWing can’t see the telemetry setting yet.'}
-      </p>
+    {:else if app.view.local.denied}
+      <p class="warn">The game refused this passphrase. Copy it again.</p>
+    {:else if app.view.settings.passphrase}
+      <p>Waiting for the game. Load into the universe.</p>
     {/if}
     <div class="row">
-      {#if !receiving}<button onclick={check}>Check again</button>{/if}
-      <button onclick={() => call('close_telemetry_setup')}>{receiving || checked ? 'Done' : 'Set up later'}</button>
+      <button onclick={() => call('close_telemetry_setup')}>{receiving ? 'Done' : 'Close'}</button>
     </div>
   </div>
 </div>
@@ -77,15 +55,8 @@
     font-weight: 600;
     color: var(--orange);
   }
-  code {
-    display: block;
-    margin: 4px 0;
-    font-family: Consolas, monospace;
-    font-size: 13px;
-    color: var(--white);
-    user-select: text;
-    -webkit-user-select: text;
-    word-break: break-all;
+  input {
+    width: 100%;
   }
   hr {
     border: none;
@@ -97,14 +68,6 @@
   }
   .warn {
     color: var(--amber);
-  }
-  .link,
-  .link:hover {
-    border: none;
-    background: none;
-    padding: 0;
-    color: var(--amber);
-    text-decoration: underline;
   }
   p {
     margin: 4px 0;

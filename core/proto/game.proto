@@ -2,7 +2,9 @@ syntax = "proto3";
 
 package sc.game.telemetry.v1;
 
-// Wire-compatible subset of the game's local, read-only telemetry RPC.
+// Wire-compatible subset of the game's local, read-only telemetry RPC (Alpha 5.0; full schema:
+// github.com/cig-oss/starcitizen-sdk). Every call sends `authorization: Bearer <passphrase>`.
+// Fields declared here are also the only ones relayed to wingmates: don't add private ones.
 service GameTelemetryService {
   rpc TelemetryStream(TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
 }
@@ -14,6 +16,7 @@ message TelemetryStreamResponse {
   WeaponsFrame weapons = 4;
   EventsFrame events = 5;
   ActorFrame actor = 6;
+  GameFrame game = 9;
 }
 
 message EventsFrame {
@@ -30,7 +33,7 @@ message VehicleFrame {
 }
 
 message VehicleState {
-  // Class plus the ship's entity id, e.g. RSI_Aurora_Mk2_100000000042: one per ship instance.
+  // Localized display name, e.g. "RSI Aurora Mk I MR": the same for every ship of a model.
   string name = 1;
   string class_name = 2;
   // 1 spaceship, 2 ground, 3 gravlev, 4 boat.
@@ -43,6 +46,7 @@ message VehicleState {
   Shields shields = 10;
   optional float health = 11;
   MasterMode master_mode = 12;
+  optional QuantumTravel quantum_travel = 13;
 }
 
 message Doors {
@@ -85,7 +89,7 @@ message MasterMode {
 }
 
 message Shields {
-  optional float level = 1;
+  float level = 1;
   repeated float faces = 2;
 }
 
@@ -120,7 +124,7 @@ message FlightSettings {
 
 message FlightInstruments {
   float speed = 1;
-  optional float hydrogen_fuel = 2;
+  float hydrogen_fuel = 2;
   optional float quantum_fuel = 3;
   Gauge g_meter = 4;
   ThrusterBoost boost = 5;
@@ -133,7 +137,7 @@ message FlightInstruments {
 
 message ThrusterBoost {
   bool engaged = 1;
-  optional float reserves = 3;
+  float reserves = 3;
   bool critical = 4;
 }
 
@@ -172,8 +176,8 @@ message ActorVitals {
   Gauge thirst = 4;
   Gauge body_temperature = 5;
   optional float heart_rate = 7;
-  optional float gravity = 8;
-  optional float pressure = 9;
+  float gravity = 8;
+  float pressure = 9;
   int32 intoxication_level = 10;
 }
 
@@ -188,9 +192,70 @@ message ActorState {
   Locomotion locomotion = 1;
   int32 crew_role = 2;
   string seat_name = 3;
+  optional ActorLocation location = 6;
+  optional ActorContract tracked_contract = 7;
+  uint32 crime_stat = 8;
+  string player_name = 9;
 }
 
 message Gauge {
   float current = 1;
   float max = 2;
+}
+
+// Where you are, what you track and where you're heading (`intel.rs`). Shared with the wing only
+// through `presence` and `missions`; stripped from the relayed frame.
+message LocationName {
+  // Stable record name; `display_name` is what the player sees.
+  string id = 1;
+  string display_name = 2;
+}
+
+message ActorLocation {
+  // Outermost first: system, planet, moon, local place.
+  repeated LocationName hierarchy = 1;
+  optional LocationName jurisdiction = 2;
+  bool armistice_zone = 3;
+}
+
+message ContractObjective {
+  string text = 1;
+}
+
+message ContractDetails {
+  string contract_id = 1;
+  string title = 2;
+  optional ContractObjective current_objective = 4;
+}
+
+message ActorContract {
+  uint32 revision = 1;
+  // Only sent when the revision changes: keep the last one.
+  optional ContractDetails details = 2;
+}
+
+// 1 off, 2 idle, 3 aligning, 4 traveling, 5 cooldown.
+message QuantumTravel {
+  int32 state = 1;
+  optional LocationName destination = 4;
+  optional float eta_seconds = 5;
+}
+
+// Only present with "Game Telemetry Debug Info" on.
+message GameFrame {
+  optional GameDebugInfo debug = 5;
+}
+
+message GameDebugInfo {
+  optional NetworkStats network = 7;
+  optional ServerPerformance server = 8;
+  optional string shard_id = 10;
+}
+
+message ServerPerformance {
+  float fps = 1;
+}
+
+message NetworkStats {
+  float ping_ms = 1;
 }

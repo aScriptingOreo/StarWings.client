@@ -1171,33 +1171,10 @@ pub fn crew_row(ui: &mut Ui, name: &str, telemetry: Option<&HudTelemetry>) {
     });
 }
 
-/// Groups indices of people aboard the same ship; the pilot leads each group.
+/// One row per person: the game no longer says which ship instance someone is in, and only the
+/// Tauri app groups crews by their channel.
 pub fn ship_groups(huds: &[Option<&HudTelemetry>]) -> Vec<Vec<usize>> {
-    let ship_id = |index: usize| match huds[index] {
-        Some(HudTelemetry::Ship(ship)) => ship.ship_id.as_deref(),
-        _ => None,
-    };
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for index in 0..huds.len() {
-        let existing = ship_id(index).and_then(|id| {
-            groups
-                .iter_mut()
-                .find(|group| ship_id(group[0]) == Some(id))
-        });
-        match existing {
-            Some(group) => group.push(index),
-            None => groups.push(vec![index]),
-        }
-    }
-    for group in &mut groups {
-        let pilot = group.iter().position(|&index| {
-            matches!(huds[index], Some(HudTelemetry::Ship(ship)) if ship.role == Some("Pilot"))
-        });
-        if let Some(pilot) = pilot {
-            group[..=pilot].rotate_right(1);
-        }
-    }
-    groups
+    (0..huds.len()).map(|index| vec![index]).collect()
 }
 
 fn gauges(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -1670,32 +1647,6 @@ mod tests {
     fn shards_shorten() {
         assert_eq!(short_shard("pub_use1b_13165946_110"), "USE1B-110");
         assert_eq!(short_shard("odd"), "ODD");
-    }
-
-    #[test]
-    fn crew_aboard_one_ship_share_a_card_led_by_the_pilot() {
-        let ship = |id: &str, role| {
-            HudTelemetry::Ship(ShipHud {
-                ship_id: Some(id.into()),
-                role: Some(role),
-                ..Default::default()
-            })
-        };
-        let gunner = ship("A_1", "Gunner");
-        let other = ship("B_2", "Pilot");
-        let pilot = ship("A_1", "Pilot");
-        let walker = HudTelemetry::Actor(ActorHud::default());
-        let huds = [
-            Some(&gunner),
-            Some(&other),
-            None,
-            Some(&pilot),
-            Some(&walker),
-        ];
-        assert_eq!(
-            ship_groups(&huds),
-            vec![vec![3, 0], vec![1], vec![2], vec![4]]
-        );
     }
 
     #[test]

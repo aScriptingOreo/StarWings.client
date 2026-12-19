@@ -1,12 +1,11 @@
-//! Tails Star Citizen's `Game.log` for what the telemetry API doesn't carry:
-//! shard, jurisdiction, location, contracts and notable events.
+//! Tails Star Citizen's `Game.log` for what the telemetry API doesn't carry (see `intel.rs`):
+//! crew channel, monitored space, accepted contracts and ship losses, kills and disconnects.
 //! Patterns checked against build 13220821 (Nov 2026). Unknown lines are ignored.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     fs::File,
     io::{Read, Seek, SeekFrom},
-    net::Ipv4Addr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -34,10 +33,13 @@ pub struct Presence {
     pub location: Option<String>,
     pub qt_destination: Option<String>,
     pub crew_channel: Option<String>,
-    /// Round trip to the shard's cloud region (`netprobe`), not from the log. Only sent to
-    /// servers that accept it (`StarWing-Intel: 2`); older ones reject unknown keys.
+    /// Round trip to the game server, from telemetry. Only sent to servers that accept it
+    /// (`StarWing-Intel: 2`); older ones reject unknown keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ping_ms: Option<u32>,
+    /// Game server frames per second, from telemetry. Only sent with `StarWing-Perf: 1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_fps: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -73,9 +75,6 @@ pub struct LogIntel {
     pub missions: Vec<Mission>,
     /// Newest last. Only lines written after StarWing started reading the file.
     pub events: VecDeque<LogEvent>,
-    /// The shard server (the game's "replicant") this client is connected to. Stays local:
-    /// only the ping measured toward its region is shared.
-    pub server: Option<Ipv4Addr>,
 }
 
 #[derive(Default)]
@@ -108,15 +107,6 @@ fn timestamp(line: &str) -> &str {
 /// Display name for a location code from the log.
 pub fn place_name(code: &str) -> String {
     crate::places::name(code)
-}
-
-/// The shard server a channel line names: `hostType="Replicant" remoteAddr=136.70.187.74:64315`.
-fn replicant(line: &str) -> Option<Ipv4Addr> {
-    if !line.contains("hostType=\"Replicant\"") {
-        return None;
-    }
-    let address = between(line, "remoteAddr=", " ")?;
-    address.rsplit_once(':')?.0.parse().ok()
 }
 
 /// `ANVL_Hornet_F7A_Mk2` → `ANVL Hornet F7A Mk2`; numeric instance ids are dropped.
@@ -168,15 +158,7 @@ impl Parser {
                 field(between(line, "selected point ", " as their destination"));
         } else if line.contains("<Quantum Drive Arrived - Arrived at Final Destination>") {
             if let Some(destination) = self.intel.presence.qt_destination.take() {
-                let text = format!("Arrived at {}", place_name(&destination));
                 self.intel.presence.location = Some(destination);
-                self.event(
-                    line,
-                    format!("qt:{}", timestamp(line)),
-                    "qt_arrived",
-                    text,
-                    None,
-                );
             }
         } else if line.contains("<MissionEnded>") {
             if let Some(id) = between(line, "mission_id ", " ") {
@@ -184,17 +166,7 @@ impl Parser {
             }
         } else if line.contains("<Vehicle Destroyed>") {
             self.vehicle_destroyed(line);
-        } else if line.contains("<Channel Connection Complete>") {
-            // The frontend's channel is `<local>`; joining a shard names the server.
-            if let Some(server) = replicant(line) {
-                self.intel.server = Some(server);
-            }
-        } else if line.contains("<SystemQuit>") {
-            self.intel.server = None;
         } else if line.contains("<Channel Disconnected>") {
-            if replicant(line).is_some_and(|server| self.intel.server == Some(server)) {
-                self.intel.server = None;
-            }
             let reason = between(line, "reason=\"", "\"").unwrap_or("unknown");
             // The frontend→universe hop tears down a local channel too.
             if reason != "Nub destroyed" {
@@ -247,21 +219,9 @@ impl Parser {
                     presence.crew_channel = None;
                 }
             }
-            "Incapacitated" => {
-                self.event(line, key("down"), "down", "Incapacitated".into(), None);
-            }
             "Standby, Local Emergency Services Are En Route" => {
                 let text = "Emergency services en route".into();
                 self.event(line, key("rescue"), "rescue", text, None);
-            }
-            "CrimeStat Rating Increased" => {
-                self.event(
-                    line,
-                    key("crime"),
-                    "crime",
-                    "CrimeStat increased".into(),
-                    None,
-                );
             }
             "Contract Accepted" => {
                 if let Some(id) = mission.map(|id| clip(id, 40)) {
@@ -521,11 +481,9 @@ impl Tail {
 }
 
 /// `chosen` is the path set in Settings (None: find it); it wins over everything else.
-/// `ping` is the shard round trip from `netprobe`, folded into the presence it publishes.
 pub async fn collect(
     output: watch::Sender<LogIntel>,
     mut chosen: watch::Receiver<Option<PathBuf>>,
-    mut ping: watch::Receiver<Option<u32>>,
 ) {
     let mut tail: Option<Tail> = None;
     for polls in 0u32.. {
@@ -544,15 +502,13 @@ pub async fn collect(
             }
         }
         if let Some(mut current) = tail.take() {
-            let (mut current, changed) = tokio::task::spawn_blocking(move || {
+            let (current, changed) = tokio::task::spawn_blocking(move || {
                 let changed = current.poll().unwrap_or(false);
                 (current, changed)
             })
             .await
             .expect("log reader task");
-            let pinged = ping.has_changed().unwrap_or(false);
-            current.parser.intel.presence.ping_ms = *ping.borrow_and_update();
-            if changed || pinged {
+            if changed {
                 output.send_if_modified(|intel| {
                     let differs = *intel != current.parser.intel;
                     if differs {
@@ -637,28 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shard_server_comes_and_goes_with_its_replicant_channel() {
-        // Trimmed from a 4.x log: the frontend's local channel, then the shard's.
-        const SESSION: &str = r#"<2026-11-27T22:54:50.700Z> [Notice] <Channel Connection Complete> map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=<local>:12300 localAddr=<local>:16 connection={1, 0} uptime_secs=0.019664 [Team_Network][Network][Gateway]
-<2026-11-27T22:56:24.130Z> [Notice] <Channel Disconnected> cause=30010 reason="Nub destroyed" frame=5528 isRemote=0 viewState=eCVS_InGame map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=<local>:12300 localAddr=<local>:16 connection={1, 0} [Team_Network][Network][Gateway]
-<2026-11-27T22:56:24.316Z> [Notice] <Channel Connection Complete> map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=136.70.187.74:64315 localAddr=0.0.0.0:64090 connection={3, 0} uptime_secs=0.178380 [Team_Network][Network][Gateway]"#;
-        let mut parser = Parser::default();
-        parse(&mut parser, SESSION);
-        assert_eq!(parser.intel.server, Some(Ipv4Addr::new(136, 70, 187, 74)));
-        parse(
-            &mut parser,
-            r#"<2026-11-27T23:40:44.804Z> [Notice] <SystemQuit> CSystem::Quit invoked with - cause=30016, reason=User closed the application, exitCode=0 [Team_Unknown][System]"#,
-        );
-        assert_eq!(parser.intel.server, None, "quitting leaves the shard");
-        parse(&mut parser, SESSION);
-        parse(
-            &mut parser,
-            r#"<2026-11-27T23:50:00.000Z> [Notice] <Channel Disconnected> cause=30000 reason="Timeout" frame=1 isRemote=1 viewState=eCVS_InGame map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=136.70.187.74:64315 localAddr=0.0.0.0:64090 connection={3, 0} [Team_Network][Network][Gateway]"#,
-        );
-        assert_eq!(parser.intel.server, None, "losing the shard's channel too");
-    }
-
-    #[test]
     fn live_lines_raise_events() {
         let mut parser = Parser::default();
         parse(&mut parser, HISTORY);
@@ -694,7 +628,6 @@ mod tests {
         assert_eq!(
             events,
             [
-                ("qt_arrived", "Arrived at Levski", None),
                 (
                     "ship_lost",
                     "RSI Constellation Mk5 Centaurus destroyed by Raider",
@@ -702,8 +635,6 @@ mod tests {
                 ),
                 ("ship_kill", "CRUS Starlifter A2 PU AI CRIM destroyed", None),
                 ("rescue", "Emergency services en route", None),
-                ("down", "Incapacitated", None),
-                ("crime", "CrimeStat increased", None),
                 ("disconnect", "Disconnected: Connection timed out", None),
             ]
         );

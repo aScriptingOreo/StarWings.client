@@ -6,7 +6,7 @@ mod hotkeys;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
-use starwing_core::{auth::OrgAction, datapack, live::Command, setup, strings};
+use starwing_core::{auth::OrgAction, datapack, live::Command, strings};
 use std::{sync::Mutex, time::Duration};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Window,
@@ -144,7 +144,6 @@ fn main() {
             list_monitors,
             comms,
             suspend_hotkeys,
-            check_telemetry,
             close_telemetry_setup,
             open_telemetry_setup,
             open_url,
@@ -758,15 +757,10 @@ fn list_monitors(app: AppHandle) -> Vec<String> {
 }
 
 #[tauri::command]
-fn check_telemetry() -> bool {
-    setup::configured()
-}
-
-#[tauri::command]
 fn close_telemetry_setup(app: AppHandle) {
     with_core(&app, |core| {
         core.telemetry_setup = false;
-        core.settings.telemetry_setup_seen = true;
+        core.settings.passphrase_prompt_seen = true;
         core.dirty = true;
     });
 }

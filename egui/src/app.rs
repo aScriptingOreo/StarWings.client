@@ -181,12 +181,13 @@ impl StarWing {
             .options_mut(|options| options.zoom_with_keyboard = false);
         let (notify, events) = mpsc::channel();
         let (game_output, game) = watch::channel(game::GameState::default());
-        runtime.spawn(game::collect(game_output));
+        // Old window: no passphrase field, set STARWING_PASSPHRASE.
+        let (_, passphrase) =
+            watch::channel(std::env::var("STARWING_PASSPHRASE").unwrap_or_default());
+        runtime.spawn(game::collect(game_output, passphrase));
         let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
-        // The egui window doesn't show the shard ping; its reader just gets a quiet channel.
-        let (_, no_ping) = watch::channel(None);
-        runtime.spawn(gamelog::collect(intel_output, chosen_log, no_ping));
+        runtime.spawn(gamelog::collect(intel_output, chosen_log));
         let telemetry_setup = (!settings.telemetry_setup_seen && !telemetry_setup::configured())
             .then(telemetry_setup::Prompt::default);
         let mut app = Self {

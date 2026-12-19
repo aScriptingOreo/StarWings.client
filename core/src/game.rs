@@ -1,6 +1,6 @@
 use prost::{
     Message,
-    bytes::{Buf, Bytes},
+    bytes::Bytes,
     encoding::{decode_key, skip_field},
 };
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,6 @@ use tokio::{
     sync::watch,
     time::{Instant, sleep, timeout},
 };
-use tonic::codec::{BufferSettings, Codec, DecodeBuf, Decoder};
 
 pub mod wire {
     tonic::include_proto!("sc.game.telemetry.v1");
@@ -20,11 +19,52 @@ use wire::{
     TelemetryStreamResponse, VehicleState, WeaponsFrame,
 };
 
+/// The parts of the feed that aren't gauges: where you are, what you track, your connection.
+#[derive(Clone, Debug, Default)]
+pub struct Situation {
+    pub(crate) location: Option<wire::ActorLocation>,
+    pub(crate) contract: Option<wire::ContractDetails>,
+    pub(crate) quantum: Option<wire::QuantumTravel>,
+    pub(crate) crime_stat: u32,
+    pub(crate) player_name: String,
+    pub(crate) shard: Option<String>,
+    pub(crate) ping_ms: Option<f32>,
+    pub(crate) server_fps: Option<f32>,
+}
+
+impl Situation {
+    fn apply(&mut self, frame: &TelemetryStreamResponse) {
+        if let Some(state) = frame.actor.as_ref().and_then(|actor| actor.state.as_ref()) {
+            self.location.clone_from(&state.location);
+            match &state.tracked_contract {
+                // Details only come when they change.
+                Some(contract) => {
+                    if let Some(details) = &contract.details {
+                        self.contract = Some(details.clone());
+                    }
+                }
+                None => self.contract = None,
+            }
+            self.crime_stat = state.crime_stat;
+            self.player_name.clone_from(&state.player_name);
+        }
+        self.quantum = frame
+            .vehicle
+            .as_ref()
+            .and_then(|vehicle| vehicle.state.as_ref()?.quantum_travel.clone());
+        let debug = frame.game.as_ref().and_then(|game| game.debug.as_ref());
+        self.shard = debug.and_then(|debug| debug.shard_id.clone());
+        self.ping_ms = debug.and_then(|debug| Some(debug.network.as_ref()?.ping_ms));
+        self.server_fps = debug.and_then(|debug| Some(debug.server.as_ref()?.fps));
+    }
+}
+
 const GAME_ENDPOINT: &str = "http://127.0.0.1:2942";
 const STALE: Duration = Duration::from_secs(3);
 const VEHICLE_SECTION: u32 = 3;
 const WEAPONS_SECTION: u32 = 4;
 const EVENTS_SECTION: u32 = 5;
+const ACTOR_SECTION: u32 = 6;
 const SPAWN: i32 = 1;
 const DEAD: i32 = 2;
 const ENTER_SEAT: i32 = 3;
@@ -33,43 +73,69 @@ const RESPAWN: i32 = 5;
 const DOWNED: i32 = 6;
 pub const MAX_SNAPSHOT: usize = 256 * 1024;
 
-pub(crate) struct GameFrame {
-    parsed: TelemetryStreamResponse,
-    sections: BTreeMap<u32, Vec<u8>>,
-}
-
-impl GameFrame {
-    fn decode(raw: &[u8]) -> Result<Self, prost::DecodeError> {
-        let parsed = TelemetryStreamResponse::decode(raw)?;
-        let mut sections: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
-        let mut remaining = raw;
-        // Preserve fields our display schema does not know how to decode.
-        while !remaining.is_empty() {
-            let start = remaining;
-            let (tag, wire) = decode_key(&mut remaining)?;
-            skip_field(wire, tag, &mut remaining, Default::default())?;
-            sections
-                .entry(tag)
-                .or_default()
-                .extend_from_slice(&start[..start.len() - remaining.len()]);
-        }
-        Ok(Self { parsed, sections })
-    }
-}
-
 /// Raw protobuf bytes per top-level field tag of a `TelemetryStreamResponse`.
 pub type Sections = BTreeMap<u32, Bytes>;
 
 /// Splits a relayed snapshot back into its sections; `None` if it isn't valid protobuf.
 pub fn split(raw: &[u8]) -> Option<Sections> {
-    let frame = GameFrame::decode(raw).ok()?;
+    let mut sections: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    let mut remaining = raw;
+    // Preserve fields our display schema does not know how to decode.
+    while !remaining.is_empty() {
+        let start = remaining;
+        let (tag, wire) = decode_key(&mut remaining).ok()?;
+        skip_field(wire, tag, &mut remaining, Default::default()).ok()?;
+        sections
+            .entry(tag)
+            .or_default()
+            .extend_from_slice(&start[..start.len() - remaining.len()]);
+    }
     Some(
-        frame
-            .sections
+        sections
             .into_iter()
             .map(|(tag, bytes)| (tag, bytes.into()))
             .collect(),
     )
+}
+
+/// This frame as the sections we relay. Re-encoded from our schema, so what it doesn't declare
+/// (aUEC, player name, contract, location, debug stats) never leaves this PC.
+fn sections(frame: &TelemetryStreamResponse) -> impl Iterator<Item = (u32, Vec<u8>)> {
+    let only = TelemetryStreamResponse::default;
+    [
+        frame.vehicle.clone().map(|mut vehicle| {
+            if let Some(state) = &mut vehicle.state {
+                state.quantum_travel = None;
+            }
+            let part = TelemetryStreamResponse {
+                vehicle: Some(vehicle),
+                ..only()
+            };
+            (VEHICLE_SECTION, part.encode_to_vec())
+        }),
+        frame.weapons.clone().map(|weapons| {
+            let part = TelemetryStreamResponse {
+                weapons: Some(weapons),
+                ..only()
+            };
+            (WEAPONS_SECTION, part.encode_to_vec())
+        }),
+        frame.actor.clone().map(|mut actor| {
+            if let Some(state) = &mut actor.state {
+                state.location = None;
+                state.tracked_contract = None;
+                state.crime_stat = 0;
+                state.player_name.clear();
+            }
+            let part = TelemetryStreamResponse {
+                actor: Some(actor),
+                ..only()
+            };
+            (ACTOR_SECTION, part.encode_to_vec())
+        }),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub fn join(sections: &Sections) -> Bytes {
@@ -78,35 +144,6 @@ pub fn join(sections: &Sections) -> Bytes {
         .flat_map(|bytes| bytes.iter().copied())
         .collect::<Vec<_>>()
         .into()
-}
-
-struct GameCodec;
-
-impl Codec for GameCodec {
-    type Encode = TelemetryStreamRequest;
-    type Decode = GameFrame;
-    type Encoder = tonic_prost::ProstEncoder<Self::Encode>;
-    type Decoder = Self;
-
-    fn encoder(&mut self) -> Self::Encoder {
-        Self::Encoder::new(BufferSettings::default())
-    }
-
-    fn decoder(&mut self) -> Self::Decoder {
-        Self
-    }
-}
-
-impl Decoder for GameCodec {
-    type Item = GameFrame;
-    type Error = tonic::Status;
-
-    fn decode(&mut self, buffer: &mut DecodeBuf<'_>) -> Result<Option<Self::Item>, Self::Error> {
-        let raw = buffer.copy_to_bytes(buffer.remaining());
-        GameFrame::decode(&raw)
-            .map(Some)
-            .map_err(|_| tonic::Status::data_loss("Invalid game telemetry"))
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -170,8 +207,6 @@ fn deployment(raw: Option<i32>) -> Option<Deployment> {
 #[serde(rename_all = "camelCase")]
 pub struct ShipHud {
     pub model: Option<String>,
-    /// One per ship instance; crew aboard the same ship share it.
-    pub ship_id: Option<String>,
     pub kind: Option<&'static str>,
     pub role: Option<&'static str>,
     /// Kept for grouping/debugging, not displayed.
@@ -355,11 +390,11 @@ fn ship_hud(
         seat: actor
             .and_then(|actor| short_label(&actor.state.as_ref()?.seat_name.replace('_', " "))),
         speed: speed(flight),
-        hydrogen: flight.and_then(|flight| fuel(flight.hydrogen_fuel)),
+        hydrogen: flight.and_then(|flight| fuel(Some(flight.hydrogen_fuel))),
         quantum: flight.and_then(|flight| fuel(flight.quantum_fuel)),
         hull: vehicle.and_then(|vehicle| fuel(vehicle.health)),
-        shields: vehicle.and_then(|vehicle| fuel(vehicle.shields.as_ref()?.level)),
-        boost: flight.and_then(|flight| fuel(flight.boost.as_ref()?.reserves)),
+        shields: vehicle.and_then(|vehicle| fuel(Some(vehicle.shields.as_ref()?.level))),
+        boost: flight.and_then(|flight| fuel(Some(flight.boost.as_ref()?.reserves))),
         heading: within(flight.and_then(|flight| flight.heading), 0., 360.)
             .map(|heading| heading.rem_euclid(360.)),
         radar_altitude: flight.and_then(|flight| within(flight.radar_altitude, 0., 100_000_000.)),
@@ -385,7 +420,6 @@ fn ship_hud(
         ..Default::default()
     };
     if let Some(vehicle) = vehicle {
-        ship.ship_id = short_label(&vehicle.name);
         ship.kind = match vehicle.r#type {
             2 => Some("Ground"),
             3 => Some("Gravlev"),
@@ -496,11 +530,11 @@ fn actor_hud(actor: &ActorFrame, activity: Option<Locomotion>) -> ActorHud {
     let gravity = actor
         .vitals
         .as_ref()
-        .and_then(|vitals| within(vitals.gravity, 0., 100.));
+        .and_then(|vitals| within(Some(vitals.gravity), 0., 100.));
     let pressure = actor
         .vitals
         .as_ref()
-        .and_then(|vitals| within(vitals.pressure, 0., 1000.));
+        .and_then(|vitals| within(Some(vitals.pressure), 0., 1000.));
     ActorHud {
         gravity,
         pressure,
@@ -588,14 +622,20 @@ pub struct GameState {
     sections: BTreeMap<u32, (Bytes, Instant)>,
     /// Last DOWNED/DEAD event and the health it happened at. Events fire once, so this sticks.
     life: Option<(i32, Option<f32>)>,
+    /// The game refused the passphrase.
+    pub denied: bool,
+    pub(crate) situation: Situation,
 }
 
 impl GameState {
-    pub(crate) fn apply(&mut self, mut frame: GameFrame, now: Instant) {
-        frame.sections.remove(&EVENTS_SECTION);
-        let health_now = health(frame.parsed.actor.as_ref())
+    pub(crate) fn downed(&self) -> bool {
+        self.life.is_some_and(|(kind, _)| kind == DOWNED)
+    }
+
+    pub(crate) fn apply(&mut self, frame: TelemetryStreamResponse, now: Instant) {
+        let health_now = health(frame.actor.as_ref())
             .or_else(|| health(self.actor.as_ref().map(|(actor, _)| actor)));
-        let events = frame.parsed.events.iter().flat_map(|frame| &frame.events);
+        let events = frame.events.iter().flat_map(|frame| &frame.events);
         let mut happened = false;
         for event in events {
             match event.r#type {
@@ -614,7 +654,7 @@ impl GameState {
             self.life = None;
         }
         let previous = self.actor.as_ref().and_then(|(actor, _)| locomotion(actor));
-        let next = frame.parsed.actor.as_ref().and_then(locomotion);
+        let next = frame.actor.as_ref().and_then(locomotion);
         let changed_seat = previous
             .zip(next)
             .is_some_and(|(old, new)| (old == Locomotion::Seated) != (new == Locomotion::Seated));
@@ -623,26 +663,23 @@ impl GameState {
             self.sections.remove(&VEHICLE_SECTION);
             self.sections.remove(&WEAPONS_SECTION);
         }
-        if let Some(vehicle) = frame.parsed.vehicle.as_ref() {
+        if let Some(vehicle) = frame.vehicle.as_ref() {
             let previous_model = self.vehicle.as_ref().map(|(state, _)| &state.class_name);
             let next_model = vehicle.state.as_ref().map(|state| &state.class_name);
             if previous_model != next_model {
                 self.sections.remove(&WEAPONS_SECTION);
             }
         }
-        if let Some(actor) = frame.parsed.actor {
+        self.situation.apply(&frame);
+        self.sections.retain(|_, (_, at)| now - *at < STALE);
+        self.sections
+            .extend(sections(&frame).map(|(tag, bytes)| (tag, (Bytes::from(bytes), now))));
+        if let Some(actor) = frame.actor {
             self.actor = Some((actor, now));
         }
-        if let Some(vehicle) = frame.parsed.vehicle {
+        if let Some(vehicle) = frame.vehicle {
             self.vehicle = vehicle.state.map(|state| (state, now));
         }
-        self.sections.retain(|_, (_, at)| now - *at < STALE);
-        self.sections.extend(
-            frame
-                .sections
-                .into_iter()
-                .map(|(tag, bytes)| (tag, (Bytes::from(bytes), now))),
-        );
         if self
             .sections
             .values()
@@ -715,7 +752,7 @@ impl GameState {
         let reading = Reading {
             ship_model: vehicle.and_then(|vehicle| model(&vehicle.class_name)),
             speed_mps: speed(instruments),
-            hydrogen_pct: instruments.and_then(|instruments| fuel(instruments.hydrogen_fuel)),
+            hydrogen_pct: instruments.and_then(|instruments| fuel(Some(instruments.hydrogen_fuel))),
             quantum_pct: instruments.and_then(|instruments| fuel(instruments.quantum_fuel)),
             health_pct: vitals.and_then(|vitals| gauge(vitals.health.as_ref())),
             oxygen_pct: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
@@ -754,21 +791,47 @@ fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
         .then(|| (gauge.current / gauge.max * 100.).clamp(0., 100.).round())
 }
 
-pub async fn collect(output: watch::Sender<GameState>) {
+/// Reads the game's feed with the passphrase from the game's options, reconnecting when it changes.
+pub async fn collect(output: watch::Sender<GameState>, mut passphrase: watch::Receiver<String>) {
     // Dev override so the preview server can run beside a live game.
     let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
+    loop {
+        let key = passphrase.borrow_and_update().trim().to_owned();
+        // The game refuses everything without one, and bursts of wrong ones lock out other tools.
+        let changed = tokio::select! {
+            changed = passphrase.changed() => changed,
+            () = follow(&endpoint, &key, &output), if !key.is_empty() => Ok(()),
+        };
+        if changed.is_err() {
+            return;
+        }
+        output.send_replace(GameState::default());
+    }
+}
+
+async fn follow(endpoint: &str, passphrase: &str, output: &watch::Sender<GameState>) {
     let mut retry = Duration::from_secs(1);
     loop {
         let mut state = GameState::default();
-        if let Ok(mut stream) = game_stream(&endpoint).await {
-            while let Ok(Ok(Some(frame))) = timeout(Duration::from_secs(10), stream.message()).await
-            {
-                retry = Duration::from_secs(1);
-                state.apply(frame, Instant::now());
-                output.send_replace(state.clone());
-            }
-        }
-        output.send_replace(GameState::default());
+        let error = match game_stream(endpoint, passphrase).await {
+            Ok(mut stream) => loop {
+                match timeout(Duration::from_secs(10), stream.message()).await {
+                    Ok(Ok(Some(frame))) => {
+                        retry = Duration::from_secs(1);
+                        state.apply(frame, Instant::now());
+                        output.send_replace(state.clone());
+                    }
+                    Ok(Err(status)) => break Some(status),
+                    _ => break None,
+                }
+            },
+            Err(error) => error.downcast::<tonic::Status>().ok().map(|status| *status),
+        };
+        // Regenerating the passphrase in game closes the stream with this too.
+        output.send_replace(GameState {
+            denied: error.is_some_and(|status| status.code() == tonic::Code::Unauthenticated),
+            ..Default::default()
+        });
         sleep(retry).await;
         retry = (retry * 2).min(Duration::from_secs(5));
     }
@@ -776,12 +839,17 @@ pub async fn collect(output: watch::Sender<GameState>) {
 
 async fn game_stream(
     endpoint: &str,
-) -> Result<tonic::Streaming<GameFrame>, Box<dyn std::error::Error + Send + Sync>> {
+    passphrase: &str,
+) -> Result<tonic::Streaming<TelemetryStreamResponse>, Box<dyn std::error::Error + Send + Sync>> {
     let channel = tonic::transport::Endpoint::from_shared(endpoint.to_owned())?
         .connect_timeout(Duration::from_secs(3))
         .connect()
         .await?;
     let mut client = tonic::client::Grpc::new(channel).max_decoding_message_size(MAX_SNAPSHOT);
+    let mut request = tonic::Request::new(TelemetryStreamRequest {});
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {passphrase}").parse()?);
     let response = timeout(Duration::from_secs(5), async {
         client
             .ready()
@@ -789,11 +857,12 @@ async fn game_stream(
             .map_err(|_| tonic::Status::unavailable("Game telemetry is unavailable"))?;
         client
             .server_streaming(
-                tonic::Request::new(TelemetryStreamRequest {}),
+                request,
                 tonic::codegen::http::uri::PathAndQuery::from_static(
                     "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream",
                 ),
-                GameCodec,
+                tonic_prost::ProstCodec::<TelemetryStreamRequest, TelemetryStreamResponse>::default(
+                ),
             )
             .await
     })
@@ -827,18 +896,59 @@ pub(crate) mod tests {
     #[ignore]
     async fn raw_vehicle() {
         let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
-        let mut stream = game_stream(&endpoint)
+        let passphrase = std::env::var("STARWING_PASSPHRASE").expect("STARWING_PASSPHRASE");
+        let mut stream = game_stream(&endpoint, &passphrase)
             .await
             .expect("game telemetry on :2942");
         for _ in 0..20 {
             let Ok(Some(frame)) = stream.message().await else {
                 break;
             };
-            if let Some(state) = frame.parsed.vehicle.and_then(|vehicle| vehicle.state) {
+            if let Some(state) = frame.vehicle.and_then(|vehicle| vehicle.state) {
                 println!(
                     "{} health={:?} shields={:?}",
                     state.class_name, state.health, state.shields
                 );
+            }
+        }
+    }
+    /// `STARWING_PASSPHRASE=… cargo test dump_frame -- --ignored --nocapture` prints where the
+    /// game says you are, what you track and your shard, a few times over a minute.
+    #[tokio::test]
+    #[ignore]
+    async fn dump_frame() {
+        let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
+        let passphrase = std::env::var("STARWING_PASSPHRASE").expect("STARWING_PASSPHRASE");
+        let mut stream = game_stream(&endpoint, &passphrase)
+            .await
+            .expect("game telemetry on :2942");
+        let mut last = String::new();
+        for _ in 0..100 {
+            let Ok(Some(frame)) = stream.message().await else {
+                break;
+            };
+            let mut situation = Situation::default();
+            situation.apply(&frame);
+            println!(
+                "ping {:?} server fps {:?}",
+                situation.ping_ms, situation.server_fps
+            );
+            let state = frame.actor.and_then(|actor| actor.state);
+            let quantum = frame
+                .vehicle
+                .and_then(|vehicle| vehicle.state?.quantum_travel);
+            let text = format!(
+                "{:#?}\n{quantum:#?}\n{:#?}",
+                state.map(|s| (
+                    s.location,
+                    s.tracked_contract.and_then(|c| c.details),
+                    s.crime_stat
+                )),
+                frame.game.and_then(|game| game.debug?.shard_id),
+            );
+            if text != last {
+                println!("{text}");
+                last = text;
             }
         }
     }
@@ -858,8 +968,16 @@ pub(crate) mod tests {
 
         async fn telemetry_stream(
             &self,
-            _: tonic::Request<TelemetryStreamRequest>,
+            request: tonic::Request<TelemetryStreamRequest>,
         ) -> Result<tonic::Response<Self::TelemetryStreamStream>, tonic::Status> {
+            if request
+                .metadata()
+                .get("authorization")
+                .map(|v| v.as_bytes())
+                != Some(b"Bearer one-two-three")
+            {
+                return Err(tonic::Status::unauthenticated("passphrase"));
+            }
             let actor = ActorFrame {
                 vitals: Some(ActorVitals {
                     health: Some(Gauge {
@@ -882,7 +1000,7 @@ pub(crate) mod tests {
                     flight: Some(VehicleFlight {
                         instruments: Some(FlightInstruments {
                             speed: 0.,
-                            hydrogen_fuel: None,
+                            hydrogen_fuel: 0.71,
                             quantum_fuel: Some(0.5),
                             heading: Some(12.),
                             radar_altitude: Some(45.),
@@ -892,7 +1010,7 @@ pub(crate) mod tests {
                     }),
                     health: Some(0.84),
                     shields: Some(Shields {
-                        level: Some(0.47),
+                        level: 0.47,
                         faces: vec![1., 0.5, 0., 0.25],
                     }),
                     ..Default::default()
@@ -963,7 +1081,7 @@ pub(crate) mod tests {
 
     pub(crate) async fn fixture() -> (
         tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
-        tonic::Streaming<GameFrame>,
+        tonic::Streaming<TelemetryStreamResponse>,
     ) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -972,7 +1090,13 @@ pub(crate) mod tests {
                 .add_service(GameTelemetryServiceServer::new(Fixture))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
-        let stream = game_stream(&format!("http://{address}")).await.unwrap();
+        let url = format!("http://{address}");
+        let wrong = game_stream(&url, "wrong").await.err().unwrap();
+        assert_eq!(
+            wrong.downcast::<tonic::Status>().unwrap().code(),
+            tonic::Code::Unauthenticated
+        );
+        let stream = game_stream(&url, "one-two-three").await.unwrap();
         (server, stream)
     }
 
@@ -1007,25 +1131,22 @@ pub(crate) mod tests {
 
     #[test]
     fn life_events_stick_until_healed_or_respawned() {
-        let frame = |health: Option<f32>, event: Option<i32>| {
-            let response = TelemetryStreamResponse {
-                actor: health.map(|current| ActorFrame {
-                    vitals: Some(ActorVitals {
-                        health: Some(Gauge { current, max: 100. }),
-                        ..Default::default()
-                    }),
-                    state: Some(ActorState {
-                        locomotion: Locomotion::OnFoot as i32,
-                        ..Default::default()
-                    }),
+        let frame = |health: Option<f32>, event: Option<i32>| TelemetryStreamResponse {
+            actor: health.map(|current| ActorFrame {
+                vitals: Some(ActorVitals {
+                    health: Some(Gauge { current, max: 100. }),
                     ..Default::default()
                 }),
-                events: event.map(|kind| EventsFrame {
-                    events: vec![GameEvent { r#type: kind }],
+                state: Some(ActorState {
+                    locomotion: Locomotion::OnFoot as i32,
+                    ..Default::default()
                 }),
                 ..Default::default()
-            };
-            GameFrame::decode(&response.encode_to_vec()).unwrap()
+            }),
+            events: event.map(|kind| EventsFrame {
+                events: vec![GameEvent { r#type: kind }],
+            }),
+            ..Default::default()
         };
         let life = |state: &GameState| match state.raw_snapshot(Instant::now()) {
             Some(bytes) => match HudTelemetry::from_snapshot(&bytes) {
@@ -1050,28 +1171,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn retains_latest_wire_sections_including_unknown_fields() {
+    fn relays_only_declared_fields_and_expires_them() {
         let mut state = GameState::default();
         let now = Instant::now();
-        let actor = [0x32, 0x04, 0x12, 0x02, 0x28, 0x7f];
-        let unknown = [0x7a, 0x01, 0x02];
-        let updated = [0x7a, 0x01, 0x03];
+        let actor = [0x32, 0x04, 0x12, 0x02, 0x08, 0x01];
+        // Same actor with an aUEC balance (field 4), plus a top-level section we don't declare.
+        let private = [
+            0x32, 0x06, 0x12, 0x04, 0x08, 0x01, 0x20, 0x7f, 0x7a, 0x01, 0x02,
+        ];
         state.apply(
-            GameFrame::decode(&[actor.as_slice(), &unknown, &unknown].concat()).unwrap(),
+            TelemetryStreamResponse::decode(private.as_slice()).unwrap(),
             now,
         );
-        assert_eq!(
-            state.raw_snapshot(now).unwrap(),
-            [actor.as_slice(), &unknown, &unknown].concat()
-        );
-        let next = now + Duration::from_secs(1);
-        state.apply(GameFrame::decode(&updated).unwrap(), next);
-        assert_eq!(
-            state.raw_snapshot(next).unwrap(),
-            [actor.as_slice(), &updated].concat()
-        );
-        assert_eq!(state.raw_snapshot(now + STALE).unwrap(), updated.as_slice());
-        assert!(state.raw_snapshot(next + STALE).is_none());
+        assert_eq!(state.raw_snapshot(now).unwrap(), actor.as_slice());
+        assert!(state.raw_snapshot(now + STALE).is_none());
     }
 
     #[tokio::test]
@@ -1088,7 +1201,7 @@ pub(crate) mod tests {
         assert_eq!(reading.ship_model.as_deref(), Some("Prospector"));
         assert_eq!(reading.health_pct, Some(0.));
         assert_eq!(reading.speed_mps, Some(0.));
-        assert_eq!(reading.hydrogen_pct, None);
+        assert_eq!(reading.hydrogen_pct, Some(71.));
         assert_eq!(reading.quantum_pct, Some(50.));
         let Some(HudTelemetry::Ship(ship)) = state.hud(now + Duration::from_secs(2)) else {
             panic!("expected ship telemetry");

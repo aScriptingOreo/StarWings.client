@@ -6,8 +6,8 @@ use starwing_core::{
     auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Wing},
     game::{self, HudTelemetry},
     gamelog::{self, LogEvent, LogIntel, Mission, Presence, place_name},
+    intel,
     live::{self, ChatLine, Chrono, Command, Connection, ReadyCheck, WingView, wall_ms},
-    netprobe, setup,
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::mpsc};
 use tauri::{AppHandle, Manager};
@@ -37,7 +37,10 @@ pub struct Settings {
     pub overlay_widgets: BTreeMap<String, WidgetLayout>,
     pub hotkeys: Hotkeys,
     pub hud_background_transparency: f64,
-    pub telemetry_setup_seen: bool,
+    /// The "paste your passphrase" card was dismissed.
+    pub passphrase_prompt_seen: bool,
+    /// Game Telemetry Passphrase, from the game's options.
+    pub passphrase: String,
     /// How much the overlay bends toward the screen edge, like the game's visor HUD.
     pub visor_curve: f64,
     /// Full cards in the overlay instead of one line per pilot.
@@ -152,7 +155,8 @@ impl Default for Settings {
             overlay_widgets: BTreeMap::new(),
             hotkeys: Hotkeys::default(),
             hud_background_transparency: 0.,
-            telemetry_setup_seen: false,
+            passphrase_prompt_seen: false,
+            passphrase: String::new(),
             visor_curve: 0.12,
             overlay_detailed: false,
             game_log: String::new(),
@@ -264,6 +268,7 @@ pub struct Core {
     game: watch::Receiver<game::GameState>,
     intel: watch::Receiver<LogIntel>,
     game_log: watch::Sender<Option<PathBuf>>,
+    passphrase: watch::Sender<String>,
     pub telemetry_setup: bool,
     live: Option<Live>,
     /// The last wing view before an access change, shown until the new link has a roster.
@@ -305,13 +310,14 @@ impl Core {
         settings.clamp();
         let (notify, events) = mpsc::channel();
         let (game_output, game) = watch::channel(game::GameState::default());
-        runtime.spawn(game::collect(game_output));
-        let (intel_output, intel) = watch::channel(LogIntel::default());
+        let (passphrase, pass) = watch::channel(settings.passphrase.clone());
+        runtime.spawn(game::collect(game_output, pass));
+        let (log_output, log) = watch::channel(LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
-        let (ping_output, ping) = watch::channel(None);
-        runtime.spawn(gamelog::collect(intel_output, chosen_log, ping));
-        runtime.spawn(netprobe::run(intel.clone(), ping_output));
-        let telemetry_setup = !settings.telemetry_setup_seen && !setup::configured();
+        runtime.spawn(gamelog::collect(log_output, chosen_log));
+        let (intel_output, intel) = watch::channel(LogIntel::default());
+        runtime.spawn(intel::merge(log, game.clone(), intel_output));
+        let telemetry_setup = !settings.passphrase_prompt_seen && settings.passphrase.is_empty();
         let mut core = Self {
             runtime,
             settings,
@@ -333,6 +339,7 @@ impl Core {
             game,
             intel,
             game_log,
+            passphrase,
             telemetry_setup,
             live: None,
             held: None,
@@ -366,6 +373,9 @@ impl Core {
         settings.main_window = self.settings.main_window;
         if settings.chosen_log() != self.settings.chosen_log() {
             self.game_log.send_replace(settings.chosen_log());
+        }
+        if settings.passphrase != self.settings.passphrase {
+            self.passphrase.send_replace(settings.passphrase.clone());
         }
         self.dirty |= settings != self.settings;
         std::mem::replace(&mut self.settings, settings)
@@ -780,6 +790,7 @@ impl Core {
             let game = self.game.borrow();
             (game.hud(now), game.has_telemetry(now))
         };
+        let denied = self.game.borrow().denied;
         let intel = self.intel.borrow().clone();
         let own_id = self.own_member_id();
         // The server never echoes your own reading, so your row comes from local data.
@@ -843,6 +854,7 @@ impl Core {
             local: LocalView {
                 hud,
                 receiving,
+                denied,
                 presence: PresenceView::from(&intel.presence),
                 missions: intel.missions.clone(),
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
@@ -855,7 +867,6 @@ impl Core {
                 chat: self.solo_chat.iter().cloned().collect(),
             },
             telemetry_setup: self.telemetry_setup,
-            telemetry_supported: setup::SUPPORTED,
             wayland: self.wayland,
             linux: cfg!(target_os = "linux"),
             strings: StringsView {
@@ -938,7 +949,6 @@ pub struct View {
     chat_focus: u32,
     solo: SoloView,
     telemetry_setup: bool,
-    telemetry_supported: bool,
     wayland: bool,
     linux: bool,
     /// StarStrings build in use, and a newer one waiting for a restart.
@@ -983,6 +993,7 @@ struct SessionView {
 struct LocalView {
     hud: Option<HudTelemetry>,
     receiving: bool,
+    denied: bool,
     presence: PresenceView,
     missions: Vec<Mission>,
     log_source: Option<String>,
@@ -1000,8 +1011,11 @@ struct PresenceView {
     place_code: Option<String>,
     qt_code: Option<String>,
     jurisdiction: Option<String>,
-    /// Round trip to the shard's cloud region, in ms (`netprobe`).
+    /// Round trip to the game server, in ms.
     ping: Option<u32>,
+    server_fps: Option<u32>,
+    /// The ship's crew channel: whoever shares it is aboard the same ship.
+    crew: Option<String>,
 }
 
 impl From<&Presence> for PresenceView {
@@ -1015,6 +1029,8 @@ impl From<&Presence> for PresenceView {
             qt_code: presence.qt_destination.clone(),
             jurisdiction: presence.jurisdiction.clone(),
             ping: presence.ping_ms,
+            server_fps: presence.server_fps,
+            crew: presence.crew_channel.clone(),
         }
     }
 }

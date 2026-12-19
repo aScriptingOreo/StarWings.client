@@ -44,7 +44,11 @@
 
 <Card name="YOU" hud={view.local.hud} status="NO GAME DATA" presence={view.local.presence}>
   {#if !view.local.hud}
-    <Status label="GAME FEED" value="AWAITING 127.0.0.1:2942" color="var(--grey)" />
+    {#if view.local.denied}
+      <Status label="GAME FEED" value="PASSPHRASE REFUSED" color="var(--red)" />
+    {:else}
+      <Status label="GAME FEED" value="AWAITING 127.0.0.1:2942" color="var(--grey)" />
+    {/if}
   {/if}
   <Contracts people={[{ name: 'YOU', missions: view.local.missions }]} />
 </Card>

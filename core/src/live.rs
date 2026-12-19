@@ -442,6 +442,8 @@ struct Report {
     /// The server accepts `presence.pingMs` (`StarWing-Intel: 2`); older ones close the
     /// socket over unknown keys.
     ping: bool,
+    /// The server accepts `presence.serverFps` (`StarWing-Perf: 1`).
+    perf: bool,
     /// The server accepts `acceptedAt` on missions (`StarWing-Contracts: 1`).
     contracts: bool,
     /// `None` until the server says; `Some(0)` means nobody else is listening.
@@ -522,6 +524,7 @@ struct Link {
     org_view: bool,
     intel: bool,
     ping: bool,
+    perf: bool,
     contracts: bool,
     comms: bool,
 }
@@ -553,6 +556,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Wings", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Perf", "1".parse().expect("static header"));
     request
         .headers_mut()
         .insert("StarWing-Comms", "1".parse().expect("static header"));
@@ -590,6 +596,7 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 org_view: header("StarWing-View", "org"),
                 intel: header("StarWing-Intel", "1") || header("StarWing-Intel", "2"),
                 ping: header("StarWing-Intel", "2"),
+                perf: header("StarWing-Perf", "1"),
                 contracts: header("StarWing-Contracts", "1"),
                 comms: header("StarWing-Comms", "1"),
             })
@@ -617,6 +624,7 @@ async fn drive(
         org_view,
         intel: speaks_intel,
         ping,
+        perf,
         contracts,
         comms,
     } = link;
@@ -642,6 +650,7 @@ async fn drive(
     let mut report = Report {
         intel: speaks_intel,
         ping,
+        perf,
         contracts,
         ..Default::default()
     };
@@ -711,7 +720,7 @@ async fn publish(
         return Ok(());
     }
     let (retry, intel) = (report.retry, report.intel);
-    let shared = shared_presence(&log.presence, report.ping);
+    let shared = shared_presence(&log.presence, report.ping, report.perf);
     let presence =
         (intel && (retry || report.presence.as_ref() != Some(&shared))).then_some(&shared);
     let contracts = shared_missions(&log.missions, report.contracts);
@@ -781,9 +790,10 @@ async fn publish(
 }
 
 /// Your presence as this server may see it: older servers close the socket over `pingMs`.
-fn shared_presence(presence: &Presence, ping: bool) -> Presence {
+fn shared_presence(presence: &Presence, ping: bool, perf: bool) -> Presence {
     Presence {
         ping_ms: presence.ping_ms.filter(|_| ping),
+        server_fps: presence.server_fps.filter(|_| perf),
         ..presence.clone()
     }
 }
@@ -1095,7 +1105,7 @@ mod tests {
             ping_ms: Some(165),
             ..Default::default()
         };
-        let sent = |ping| serde_json::to_value(shared_presence(&presence, ping)).unwrap();
+        let sent = |ping| serde_json::to_value(shared_presence(&presence, ping, false)).unwrap();
         assert_eq!(sent(true)["pingMs"], 165);
         assert!(
             sent(false).get("pingMs").is_none(),
@@ -1104,7 +1114,7 @@ mod tests {
         assert_eq!(sent(false)["shard"], "pub_use1b_1");
         let unmeasured = Presence::default();
         assert!(
-            serde_json::to_value(shared_presence(&unmeasured, true))
+            serde_json::to_value(shared_presence(&unmeasured, true, true))
                 .unwrap()
                 .get("pingMs")
                 .is_none()
@@ -1516,7 +1526,7 @@ mod tests {
         let packet = sent.recv().await.unwrap();
         assert_eq!(packet["telemetry"]["shipModel"], "Prospector");
         assert_eq!(packet["telemetry"]["healthPct"], 0.);
-        assert_eq!(packet["telemetry"]["hydrogenPct"], Value::Null);
+        assert_eq!(packet["telemetry"]["hydrogenPct"], 71.);
         if snapshots {
             view.wait_for(|view| {
                 view.members.iter().any(|member| {

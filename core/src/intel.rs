@@ -1,0 +1,326 @@
+//! What we know about you, for the card and the wing: the game's telemetry wins, `Game.log` fills
+//! what it doesn't carry (crew channel, monitored space, other accepted contracts, ship losses
+//! and kills, disconnects) and stands in for the shard while the game's debug info is off.
+use crate::{
+    game::{GameState, Situation},
+    gamelog::{LogEvent, LogIntel, Mission},
+};
+use std::{
+    collections::VecDeque,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{sync::watch, time::Instant};
+
+/// Ping and server FPS jitter every second, and each change is a message to the wing.
+const SAMPLE: Duration = Duration::from_secs(30);
+const MAX_EVENTS: usize = 20;
+const MAX_MISSIONS: usize = 8;
+/// An arrival is a travel that ended this close to its planned time; anything else was cut short.
+const ARRIVING: f32 = 5.;
+const TRAVELING: i32 = 4;
+
+/// What outlives a frame: the last known place, and the previous state to spot changes in.
+#[derive(Default)]
+struct Tracker {
+    location: Option<String>,
+    jurisdiction: Option<String>,
+    armistice: Option<bool>,
+    events: VecDeque<LogEvent>,
+    crime: Option<(Option<String>, u32)>,
+    downed: bool,
+    /// Destination and whether the planned arrival was close, while traveling.
+    travel: Option<(Option<String>, bool)>,
+    sample: Option<Sample>,
+}
+
+struct Sample {
+    ping: Option<u32>,
+    fps: Option<u32>,
+    shard: Option<String>,
+    at: Instant,
+}
+
+fn clip(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|character| !character.is_control())
+        .take(max)
+        .collect()
+}
+
+/// UTC now, `2026-12-19T10:50:12.000Z`, like the log's own timestamps.
+fn now_iso() -> String {
+    iso(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64)
+}
+
+fn iso(millis: i64) -> String {
+    let (seconds, millis) = (millis.div_euclid(1000), millis.rem_euclid(1000));
+    let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        time / 3600,
+        time / 60 % 60,
+        time % 60
+    )
+}
+
+impl Tracker {
+    fn event(&mut self, kind: &str, text: String) {
+        let at = now_iso();
+        if self.events.len() == MAX_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(LogEvent {
+            key: format!("{kind}:{at}"),
+            at,
+            kind: kind.into(),
+            text,
+            who: None,
+        });
+    }
+
+    fn update(&mut self, game: &Situation, downed: bool, now: Instant) {
+        if let Some(location) = &game.location {
+            if let Some(place) = location.hierarchy.last() {
+                self.location = Some(clip(&place.id, 120));
+            }
+            self.jurisdiction = location
+                .jurisdiction
+                .as_ref()
+                .map(|law| clip(&law.display_name, 120));
+            self.armistice = Some(location.armistice_zone);
+            // CrimeStat is per jurisdiction: a different number across a border is no news.
+            let crime = (self.jurisdiction.clone(), game.crime_stat);
+            if let Some((law, before)) = &self.crime
+                && *law == crime.0
+                && *before < crime.1
+            {
+                self.event("crime", "CrimeStat increased".into());
+            }
+            self.crime = Some(crime);
+        }
+        if downed && !self.downed {
+            self.event("down", "Incapacitated".into());
+        }
+        self.downed = downed;
+
+        if let Some(quantum) = &game.quantum {
+            if quantum.state == TRAVELING {
+                let known = self.travel.take().and_then(|(destination, _)| destination);
+                let destination = quantum.destination.as_ref().map(|to| clip(&to.id, 120));
+                let arriving = quantum.eta_seconds.is_some_and(|eta| eta <= ARRIVING);
+                self.travel = Some((destination.or(known), arriving));
+            } else if let Some((destination, true)) = self.travel.take() {
+                let place = destination.or_else(|| self.location.clone());
+                if let Some(place) = place {
+                    let name = crate::gamelog::place_name(&place);
+                    self.event("qt_arrived", format!("Arrived at {name}"));
+                    self.location = Some(place);
+                }
+            }
+        }
+
+        if let Some(last) = &self.sample
+            && last.shard == game.shard
+            && last.ping.is_some()
+            && last.fps.is_some()
+            && now - last.at < SAMPLE
+        {
+            return;
+        }
+        let round = |value: f32| {
+            (value.is_finite() && value > 0.)
+                .then(|| ((value / 5.).round() * 5.).min(10_000.) as u32)
+        };
+        let ping = game.ping_ms.and_then(round);
+        let fps = game.server_fps.and_then(round);
+        self.sample = Some(Sample {
+            ping,
+            fps,
+            shard: game.shard.clone(),
+            at: now,
+        });
+    }
+
+    fn overlay(&self, log: &LogIntel, game: &Situation) -> LogIntel {
+        let mut intel = log.clone();
+        let presence = &mut intel.presence;
+        if !game.player_name.is_empty() {
+            presence.handle = Some(clip(&game.player_name, 120));
+        }
+        presence.location = self.location.clone().or(presence.location.take());
+        presence.jurisdiction = self.jurisdiction.clone().or(presence.jurisdiction.take());
+        presence.armistice = self.armistice.or(presence.armistice);
+        if let Some(shard) = &game.shard {
+            presence.shard = Some(clip(shard, 120));
+        }
+        let destination = game.quantum.as_ref().and_then(|q| q.destination.as_ref());
+        if let Some(to) = destination {
+            presence.qt_destination = Some(clip(&to.id, 120));
+        }
+        if let Some(sample) = &self.sample {
+            (presence.ping_ms, presence.server_fps) = (sample.ping, sample.fps);
+        }
+        if let Some(contract) = &game.contract {
+            track(&mut intel.missions, contract);
+        }
+        intel.events.extend(self.events.iter().cloned());
+        intel
+    }
+}
+
+/// Puts the tracked contract first, with the game's objective. The log may know it already
+/// (under its instance id, with HUD markup in the title).
+fn track(missions: &mut Vec<Mission>, contract: &crate::game::wire::ContractDetails) {
+    let plain = |text: &str| {
+        let mut depth = 0;
+        let kept: String = text
+            .chars()
+            .filter(|&c| {
+                depth += i32::from(c == '<' || c == '[');
+                let keep = depth == 0;
+                depth -= i32::from((c == '>' || c == ']') && depth > 0);
+                keep
+            })
+            .collect();
+        kept.trim().to_lowercase()
+    };
+    let title = plain(&contract.title);
+    if title.is_empty() {
+        return;
+    }
+    let mut mission = match missions.iter().position(|m| plain(&m.title) == title) {
+        Some(found) => missions.remove(found),
+        None => Mission {
+            id: clip(&contract.contract_id, 40),
+            title: clip(&contract.title, 160),
+            objective: None,
+            accepted_at: None,
+        },
+    };
+    if let Some(objective) = &contract.current_objective {
+        mission.objective = Some(clip(&objective.text, 160));
+    }
+    missions.insert(0, mission);
+    missions.truncate(MAX_MISSIONS);
+}
+
+pub async fn merge(
+    mut log: watch::Receiver<LogIntel>,
+    mut game: watch::Receiver<GameState>,
+    output: watch::Sender<LogIntel>,
+) {
+    let mut tracker = Tracker::default();
+    loop {
+        let (situation, downed) = {
+            let game = game.borrow_and_update();
+            (game.situation.clone(), game.downed())
+        };
+        tracker.update(&situation, downed, Instant::now());
+        let merged = tracker.overlay(&log.borrow_and_update(), &situation);
+        output.send_if_modified(|intel| {
+            let differs = *intel != merged;
+            if differs {
+                *intel = merged;
+            }
+            differs
+        });
+        let changed = tokio::select! {
+            changed = log.changed() => changed,
+            changed = game.changed() => changed,
+        };
+        if changed.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::wire::{
+        ActorLocation, ContractDetails, ContractObjective, LocationName, QuantumTravel,
+    };
+
+    #[test]
+    fn telemetry_wins_and_changes_become_events() {
+        assert_eq!(iso(1_797_677_412_005), "2026-12-19T10:50:12.005Z");
+        let place = |id: &str| LocationName {
+            id: id.into(),
+            display_name: id.into(),
+        };
+        let mut game = Situation {
+            location: Some(ActorLocation {
+                hierarchy: vec![place("StantonSolarSystem")],
+                jurisdiction: Some(place("UEE")),
+                armistice_zone: true,
+            }),
+            quantum: Some(QuantumTravel {
+                state: TRAVELING,
+                destination: Some(place("RR_JP_StantonMagnus")),
+                eta_seconds: Some(3.),
+            }),
+            contract: Some(ContractDetails {
+                contract_id: "c1".into(),
+                title: "Patrol".into(),
+                current_objective: Some(ContractObjective {
+                    text: "Go there".into(),
+                }),
+            }),
+            ping_ms: Some(42.),
+            server_fps: Some(29.4),
+            ..Default::default()
+        };
+        let mut log = LogIntel::default();
+        log.presence.location = Some("Old_Place".into());
+        log.presence.crew_channel = Some("Ship : Me".into());
+        log.missions.push(Mission {
+            id: "instance".into(),
+            title: "Patrol <EM4>[BP]</EM4>".into(),
+            objective: None,
+            accepted_at: None,
+        });
+        let now = Instant::now();
+        let mut tracker = Tracker::default();
+        tracker.update(&game, false, now);
+        let intel = tracker.overlay(&log, &game);
+        assert_eq!(
+            intel.presence.location.as_deref(),
+            Some("StantonSolarSystem")
+        );
+        assert_eq!(intel.presence.crew_channel.as_deref(), Some("Ship : Me"));
+        assert_eq!(intel.presence.ping_ms, Some(40));
+        assert_eq!(intel.presence.server_fps, Some(30));
+        assert_eq!(intel.missions.len(), 1);
+        assert_eq!(intel.missions[0].id, "instance");
+        assert_eq!(intel.missions[0].objective.as_deref(), Some("Go there"));
+        assert!(intel.events.is_empty());
+
+        game.quantum = Some(QuantumTravel {
+            state: 5,
+            destination: None,
+            eta_seconds: None,
+        });
+        game.crime_stat = 1;
+        tracker.update(&game, true, now);
+        let intel = tracker.overlay(&log, &game);
+        let kinds: Vec<_> = intel.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["crime", "down", "qt_arrived"]);
+        assert_eq!(
+            intel.presence.location.as_deref(),
+            Some("RR_JP_StantonMagnus")
+        );
+    }
+}

@@ -46,10 +46,12 @@
   {#if view.local.receiving}
     <Status label="GAME FEED" value="RECEIVING" color="var(--green)" />
   {:else}
-    <Status label="GAME FEED" value="AWAITING 127.0.0.1:2942" color="var(--grey)">
-      {#if view.telemetrySupported}
-        <button onclick={() => call('open_telemetry_setup')}>Telemetry setup</button>
-      {/if}
+    <Status
+      label="GAME FEED"
+      value={view.local.denied ? 'PASSPHRASE REFUSED' : 'AWAITING 127.0.0.1:2942'}
+      color={view.local.denied ? 'var(--red)' : 'var(--grey)'}
+    >
+      <button onclick={() => call('open_telemetry_setup')}>Telemetry setup</button>
     </Status>
   {/if}
   {#if view.local.logSource}

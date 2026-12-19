@@ -4,10 +4,10 @@ StarWing is a desktop overlay for sharing Star Citizen telemetry with your wing.
 
 ## Getting started
 
-1. Run `StarWing.exe` on Windows x64 or extract the Linux x64 archive and run `./starwing`. StarWing checks telemetry setup on first launch and shows instructions if it can’t detect the setting. You can reopen **Telemetry setup** whenever the game feed is idle.
-2. Enable [local telemetry for your game version](https://github.com/Sokren/sc-telemetry-deck#enabling-telemetry-in-star-citizen), then start the game and spawn a character. The client reads the stream at `127.0.0.1:2942`. Sign in with Discord and confirm the pairing code in your browser.
+1. Run `StarWing.exe` on Windows x64 or extract the Linux x64 archive and run `./starwing`. StarWing asks for your telemetry passphrase on first launch; reopen **Telemetry setup** whenever the game feed is idle.
+2. In Star Citizen (Alpha 5.0 or later), open **Options > Comms, FOIP, VR & Head Tracking**, set **Game Telemetry** and **Game Telemetry Debug Info** (shard, ping, server FPS) to **Yes**, click **Game Telemetry Passphrase** to copy it and paste it into StarWing. The client reads the stream at `127.0.0.1:2942`. Then sign in with Discord and confirm the pairing code in your browser.
 3. Choose an organization. You can join eligible Discord organizations from the chooser. Your org owner assigns your wing.
-4. Enable **Share full game telemetry** when you want your wing to receive your game data. This includes every field the game sends, including aUEC balance when available. Switching organizations pauses sharing.
+4. Your wing receives vitals, crew seat, environment, vehicle and weapon state. Your aUEC balance, player name, tracked contract, location and debug statistics from the game feed are never sent.
 
 Use borderless or windowed Star Citizen for the click-through overlay on Windows or a composited X11 desktop. Enable **Reposition overlay**, drag the overlay by its heading, then clear the setting. Wayland uses a companion window.
 

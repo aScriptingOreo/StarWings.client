@@ -1,14 +1,14 @@
 <script>
   import { pingColor } from '../lib/hud.js';
 
-  /** Shard ping under a pilot's health: the round trip to the cloud region their shard runs in. */
+  /** Ping under a pilot's health: their round trip to the game server. */
   let { ms } = $props();
 </script>
 
 <span
   class="ping"
   style:color={pingColor(ms)}
-  title="Shard ping: round trip to the shard's cloud region, measured by StarWing every 30 s"
+  title="Ping to the game server"
 >{ms}<small>MS</small></span>
 
 <style>

@@ -4,8 +4,8 @@ pub mod auth;
 pub mod datapack;
 pub mod game;
 pub mod gamelog;
+pub mod intel;
 pub mod live;
-pub mod netprobe;
 pub mod places;
 #[cfg(test)]
 mod preview;
