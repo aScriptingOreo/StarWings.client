@@ -11,14 +11,13 @@
   import { plain } from '../lib/markup.js';
 
   /** Compact overlay panel: badge ringed by health, the number under it; name, state and place, then vitals. */
-  let { name, hud, presence, myShard, background, crew = false, stale = false } = $props();
+  let { name, hud, presence, myShard, background, stale = false } = $props();
 
   let [label, accent] = $derived(state(hud, ''));
 </script>
 
 <Panel {accent} {background}>
   <div class="row">
-    {#if crew}<span class="arrow">↳</span>{/if}
     <div class="side">
       <Badge mode={mode(hud)} size={0.8} health={health(hud)} />
       <span class="hp" style:color={health(hud) == null ? GREY : level(health(hud))}>{fixed(health(hud))}</span>
@@ -35,7 +34,7 @@
           {#if hud.oxygen != null}<Bar label="O2" value={hud.oxygen} />{/if}
           {#if hud.hunger != null}<Bar label="FOOD" value={hud.hunger} />{/if}
           {#if hud.thirst != null}<Bar label="WATER" value={hud.thirst} />{/if}
-        {:else if hud?.type === 'Ship' && !crew}
+        {:else if hud?.type === 'Ship'}
           {#if hud.hull != null}<Bar label="HULL" value={hud.hull} />{/if}
           <!-- {#if hud.shields != null}<Bar label="SHD" value={hud.shields} />{/if} shields read wrong for now -->
           {#if hud.quantum != null}<Bar label="QT" value={hud.quantum} />{/if}
@@ -51,10 +50,6 @@
     display: flex;
     gap: 6px;
     align-items: flex-start;
-  }
-  .arrow {
-    color: var(--orange);
-    font-size: 14px;
   }
   .hp {
     margin-top: -2px;

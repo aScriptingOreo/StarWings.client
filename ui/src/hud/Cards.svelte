@@ -1,11 +1,10 @@
 <script>
   import Card from './Card.svelte';
-  import CrewRow from './CrewRow.svelte';
-  import { shipGroups } from '../lib/hud.js';
   import { appear, arrive, leave, shown, still, vanish } from '../lib/move.js';
 
   /**
-   * One card per person, except crew aboard the same ship share the pilot's card.
+   * One card per person, with all of their telemetry. Never grouped by ship: nothing says reliably when
+   * someone left one, so people on foot would be shown aboard.
    * people: [{ key, name, hud, status, presence }]; `extra(person)` adds rows under a person.
    * `column` keeps one card per row (the overlay); otherwise wide windows lay them side by side.
    */
@@ -20,19 +19,12 @@
   const kind = (person) => (person.hud ? 'ingame' : person.status === 'OFFLINE' ? 'lost' : 'online');
 
   // Offline people last; the sort is stable so everyone else keeps their order.
-  let groups = $derived(
-    shipGroups(people).sort((a, b) => (a[0].status === 'OFFLINE') - (b[0].status === 'OFFLINE')),
-  );
+  let sorted = $derived([...people].sort((a, b) => (a.status === 'OFFLINE') - (b.status === 'OFFLINE')));
 </script>
 
-{#snippet card(lead, crew)}
-  <Card id={lead.key} wing={lead.wing} name={lead.name} hud={lead.hud} status={lead.status} presence={lead.presence} stale={lead.stale} {background}>
-    {#if extra}{@render extra(lead)}{/if}
-    {#if crew.length}<span class="label crew-label">CREW</span>{/if}
-    {#each crew as person (person.key)}
-      <CrewRow name={person.name} hud={person.hud} />
-      {#if extra}{@render extra(person)}{/if}
-    {/each}
+{#snippet card(person)}
+  <Card id={person.key} wing={person.wing} name={person.name} hud={person.hud} status={person.status} presence={person.presence} stale={person.stale} {background}>
+    {#if extra}{@render extra(person)}{/if}
   </Card>
 {/snippet}
 
@@ -40,13 +32,13 @@
 <div class="cards" class:column>
   {#if appearing}
     <!-- Out is local: the widget (or a visor strip copy) unmounting never lingers. -->
-    {#each groups as [lead, ...crew] (lead.key)}
-      <div data-key={lead.key} data-plate-kind={kind(lead)} in:appear|global={{ key: lead.key, born }} out:vanish={{ key: lead.key }}>{@render card(lead, crew)}</div>
+    {#each sorted as person (person.key)}
+      <div data-key={person.key} data-plate-kind={kind(person)} in:appear|global={{ key: person.key, born }} out:vanish={{ key: person.key }}>{@render card(person)}</div>
     {/each}
   {:else}
-    {#each groups as [lead, ...crew] (lead.key)}
-      <div data-key={lead.key} data-plate-kind={kind(lead)} in:enter|global={{ key: lead.key }} out:exit|global={{ key: lead.key }}>
-        {@render card(lead, crew)}
+    {#each sorted as person (person.key)}
+      <div data-key={person.key} data-plate-kind={kind(person)} in:enter|global={{ key: person.key }} out:exit|global={{ key: person.key }}>
+        {@render card(person)}
       </div>
     {/each}
   {/if}
@@ -61,8 +53,5 @@
   }
   .column {
     grid-template-columns: max-content;
-  }
-  .crew-label {
-    font-size: 11px;
   }
 </style>

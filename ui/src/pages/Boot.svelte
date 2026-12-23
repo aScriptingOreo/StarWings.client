@@ -1,6 +1,7 @@
 <script>
   // Launch card: plays once per app run (sessionStorage survives Vite reloads), click to skip.
   import { tick } from 'svelte';
+  import { calm } from '../lib/calm.svelte.js';
   import { app, recall, keep } from '../lib/store.svelte.js';
 
   /** `ondone`: the card is leaving (or never played), so the window can print in under its fade. */
@@ -11,8 +12,7 @@
   const HOLD_MS = 100; // on screen after NOMINAL lands
   const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#/<>=+';
 
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const play = !recall('booted', false) && !reduced;
+  const play = !recall('booted', false) && !calm();
   let phase = $state('gone');
   // Playback speed relative to SHOW_MS; boot(ms) changes it for a replay.
   let rate = 1;

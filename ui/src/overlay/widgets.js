@@ -6,13 +6,17 @@ import HostilesWidget from './HostilesWidget.svelte';
 import ChronoWidget from './ChronoWidget.svelte';
 import ChatWidget from './ChatWidget.svelte';
 import ReadyWidget from './ReadyWidget.svelte';
+import AlertsWidget from './AlertsWidget.svelte';
+import TimersWidget from './TimersWidget.svelte';
+import NotesWidget from './NotesWidget.svelte';
+import MaterialsWidget from './MaterialsWidget.svelte';
 import { commsSource } from '../lib/hud.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
 
 // "Only on update" (`layout.onUpdate`, unset = `updates`): in passive mode the widget wipes out
 // `hold` ms after `update(view)` last changed and back in when it changes again. Widgets without
-// `update` (ready checks only appear while one runs) are always on.
+// `update` (ready checks only appear while one runs, alerts for a few seconds) are always on.
 const roster = (view) =>
   (view.wing?.members ?? []).map((m) => [m.memberId, m.connected, m.hud?.type, m.hud?.life, m.presence?.place].join()).join('|');
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
@@ -24,6 +28,10 @@ export const WIDGETS = [
   { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), hold: 15_000, updates: false },
   { id: 'chat', label: 'CHAT', component: ChatWidget, update: (view) => last(commsSource(view).chat), hold: 20_000, updates: false },
   { id: 'ready', label: 'READY CHECK', component: ReadyWidget },
+  { id: 'alerts', label: 'ALERTS', component: AlertsWidget },
+  { id: 'materials', label: 'MATERIALS', component: MaterialsWidget },
+  { id: 'timers', label: 'TIMERS', component: TimersWidget },
+  { id: 'notes', label: 'NOTES', component: NotesWidget },
 ];
 
 /** Whether a widget's layout says "only on update" (its default until the user picks). */

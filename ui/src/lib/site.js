@@ -1,6 +1,7 @@
 // The survey view's data (pages/Survey.svelte): a place's parts and their meshes from its map file, the
 // ground under them, its contour lines. Metres: x east, y north, z up from the place. Checked by
 // `node ui/src/lib/site.check.js`.
+import { project, unproject } from './map.js';
 
 /**
  * `[shape, x, y, z, turn, ground]` rows → parts; shape -1 only says where the ground is. `turn` is degrees
@@ -44,7 +45,9 @@ export function furnish(file, families) {
     const [family, key] = name.split('/');
     return families[family]?.[key];
   };
-  const shapes = file.shapes.map((shape) => (typeof shape === 'string' ? find(shape) : shape));
+  // Nyx I's building tiles are named after their set ("Ht Plaza 64x64").
+  const plainly = (shape) => shape && { ...shape, name: shape.name?.replace(/^(tile )?ht /i, '') };
+  const shapes = file.shapes.map((shape) => plainly(typeof shape === 'string' ? find(shape) : shape));
   return { ...file, shapes, parts: file.parts.map((row) => (row[0] < 0 || shapes[row[0]] ? row : [-1, ...row.slice(1)])) };
 }
 
@@ -112,20 +115,112 @@ export async function unpack({ low, step, count: [corners, triangles], data }) {
 
 /** What the graphics card draws of a mesh: triangles (x, y, z and the face's direction per corner). */
 export function drawable({ points, faces }) {
+  const { order, sizes } = bySize(points, faces);
+  faces = order;
   const solid = new Float32Array(faces.length * 6);
-  const at = (corner) => [points[corner * 3], points[corner * 3 + 1], points[corner * 3 + 2]];
-  for (let face = 0; face < faces.length; face += 3) {
-    const [a, b, c] = [at(faces[face]), at(faces[face + 1]), at(faces[face + 2])];
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    const cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const length = Math.hypot(...cross) || 1;
-    [a, b, c].forEach((spot, index) => {
-      solid.set(spot, (face + index) * 6);
-      solid.set(cross.map((part) => part / length), (face + index) * 6 + 3);
-    });
+  const sides = facings(points, faces);
+  for (let corner = 0; corner < faces.length; corner++) {
+    const [from, side] = [faces[corner] * 3, Math.floor(corner / 3) * 3];
+    for (let axis = 0; axis < 3; axis++) {
+      solid[corner * 6 + axis] = points[from + axis];
+      solid[corner * 6 + 3 + axis] = sides[side + axis];
+    }
   }
-  return { solid };
+  return { solid, sizes };
+}
+
+/**
+ * The faces with the biggest loose parts first, and how big: `sizes` are `[m across, corners so far]`. So a view can
+ * leave out what's too small to read (`draw` in lib/scene.js), and show it once you're close.
+ */
+export function bySize(points, faces) {
+  const root = Uint32Array.from({ length: points.length / 3 }, (_, index) => index);
+  const find = (at) => {
+    while (root[at] !== at) at = root[at] = root[root[at]];
+    return at;
+  };
+  for (let face = 0; face < faces.length; face += 3) {
+    const own = find(faces[face]);
+    root[find(faces[face + 1])] = own;
+    root[find(faces[face + 2])] = own;
+  }
+  const parts = new Map();
+  for (let face = 0; face < faces.length; face += 3) {
+    const own = find(faces[face]);
+    let part = parts.get(own);
+    if (!part) parts.set(own, (part = { low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity], faces: [] }));
+    part.faces.push(face);
+    for (let corner = 0; corner < 3; corner++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = points[faces[face + corner] * 3 + axis];
+        if (value < part.low[axis]) part.low[axis] = value;
+        if (value > part.high[axis]) part.high[axis] = value;
+      }
+    }
+  }
+  const sorted = [...parts.values()].map((part) => ({ ...part, size: Math.max(...part.high.map((value, axis) => value - part.low[axis])) })).sort((a, b) => b.size - a.size);
+  const order = new Uint32Array(faces.length);
+  const sizes = [];
+  let at = 0;
+  for (const part of sorted) {
+    for (const face of part.faces) {
+      order.set(faces.subarray ? faces.subarray(face, face + 3) : faces.slice(face, face + 3), at);
+      at += 3;
+    }
+    sizes.push([part.size, at]);
+  }
+  return { order, sizes };
+}
+
+const SMOOTH = Math.cos((28 * Math.PI) / 180);
+/**
+ * Where each face looks, evened out with the faces around it that look nearly the same way (bigger ones count more).
+ * Simplified meshes have panels in slivers a few degrees apart: each its own tone and crease, they read as noise.
+ */
+export function facings(points, faces, rounds = 3) {
+  const count = faces.length / 3;
+  let now = new Float32Array(count * 3);
+  const area = new Float32Array(count);
+  for (let face = 0; face < count; face++) {
+    const [a, b, c] = [faces[face * 3] * 3, faces[face * 3 + 1] * 3, faces[face * 3 + 2] * 3];
+    const [ux, uy, uz] = [points[b] - points[a], points[b + 1] - points[a + 1], points[b + 2] - points[a + 2]];
+    const [vx, vy, vz] = [points[c] - points[a], points[c + 1] - points[a + 1], points[c + 2] - points[a + 2]];
+    const [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const length = Math.sqrt(x * x + y * y + z * z) || 1;
+    now.set([x / length, y / length, z / length], face * 3);
+    area[face] = length;
+  }
+  // The faces at each corner, one list after the other.
+  const starts = new Uint32Array(points.length / 3 + 1);
+  for (const corner of faces) starts[corner + 1]++;
+  for (let corner = 1; corner < starts.length; corner++) starts[corner] += starts[corner - 1];
+  const next = starts.slice();
+  const around = new Uint32Array(faces.length);
+  faces.forEach((corner, index) => (around[next[corner]++] = Math.floor(index / 3)));
+  const own = now;
+  for (let round = 0; round < rounds; round++) {
+    const out = new Float32Array(now.length);
+    for (let face = 0; face < count; face++) {
+      const [ox, oy, oz] = [own[face * 3], own[face * 3 + 1], own[face * 3 + 2]];
+      let [x, y, z] = [0, 0, 0];
+      for (let corner = 0; corner < 3; corner++) {
+        const spot = faces[face * 3 + corner];
+        for (let at = starts[spot]; at < starts[spot + 1]; at++) {
+          const other = around[at] * 3;
+          const same = ox * now[other] + oy * now[other + 1] + oz * now[other + 2];
+          if (Math.abs(same) < SMOOTH) continue;
+          const weight = Math.sign(same) * area[around[at]]; // wound the other way round: turned
+          x += now[other] * weight;
+          y += now[other + 1] * weight;
+          z += now[other + 2] * weight;
+        }
+      }
+      const length = Math.sqrt(x * x + y * y + z * z);
+      out.set(length ? [x / length, y / length, z / length] : [ox, oy, oz], face * 3);
+    }
+    now = out;
+  }
+  return now;
 }
 
 /** The box around a part: `low` and `high` corners on the map. */
@@ -146,6 +241,43 @@ const median = (values) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
 };
+
+/** The parts most of a place stands among, without a wind turbine or a gun far outside it (`middle` and `width` set). */
+export function crowd(parts) {
+  const at = [0, 1].map((axis) => median(parts.map((part) => part.middle[axis])));
+  const away = (part) => Math.hypot(part.middle[0] - at[0], part.middle[1] - at[1]) - part.width / 2;
+  const most = parts.map(away).sort((a, b) => a - b)[Math.floor(parts.length * 0.75)];
+  return parts.filter((part) => away(part) <= Math.max(60, most * 2.5));
+}
+
+/**
+ * Where a camera turned by `tilt` looks to have all of `seen` in the middle: `[part, band]`, a band (`low` to `high`,
+ * drawn `lift` higher) cutting what's counted, or null. By what is really there, not the boxes around it, which are
+ * mostly air. `room` is half of what it takes up on screen, in metres across and down.
+ */
+export function framing(tilt, seen, shapes) {
+  const flat = { ...tilt, target: [0, 0, 0], scale: 1 };
+  // Every few corners are plenty.
+  const every = Math.max(1, Math.ceil(seen.reduce((sum, [part]) => sum + shapes[part.shape].mesh.points.length / 3, 0) / 150_000)) * 3;
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  for (const [{ x, y, z, turn, shape }, band] of seen) {
+    const { points } = shapes[shape].mesh;
+    for (let at = 0; at < points.length; at += every) {
+      const [a, b, c] = [points[at], points[at + 1], points[at + 2]];
+      const up = z + a * turn[0][2] + b * turn[1][2] + c * turn[2][2];
+      if (band && (up <= band.low || up >= band.high)) continue;
+      const spot = project(flat, [x + a * turn[0][0] + b * turn[1][0] + c * turn[2][0], y + a * turn[0][1] + b * turn[1][1] + c * turn[2][1], up + (band?.lift ?? 0)]);
+      [spot.x, spot.y, spot.depth].forEach((value, axis) => {
+        if (value < low[axis]) low[axis] = value;
+        if (value > high[axis]) high[axis] = value;
+      });
+    }
+  }
+  if (low[0] > high[0]) return { ...tilt, target: [0, 0, 0], room: [3, 3] };
+  const [x, y, depth] = low.map((value, axis) => (value + high[axis]) / 2);
+  return { ...tilt, target: unproject(flat, { x, y, depth }), room: [(high[0] - low[0]) / 2 + 2, (high[1] - low[1]) / 2 + 2] };
+}
 
 /** The middle of all these boxes, and half the width of the cube that holds them, some margin included. */
 export function extent(boxes) {

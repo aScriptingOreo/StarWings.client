@@ -18,13 +18,17 @@ pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
 pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
 /// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
 /// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
-const WIDGETS: [(&str, bool, f64, f64); 6] = [
+const WIDGETS: [(&str, bool, f64, f64); 10] = [
     ("wing", true, 0.02, 0.04),
     ("feed", true, 0.02, 0.6),
     ("hostiles", false, 0.98, 0.04),
     ("chrono", true, 0.5, 0.02),
     ("chat", true, 0.02, 0.98),
     ("ready", true, 0.5, 0.3),
+    ("alerts", true, 0.5, 0.72),
+    ("materials", false, 0.98, 0.5),
+    ("timers", false, 0.98, 0.98),
+    ("notes", false, 0.98, 0.25),
 ];
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -60,6 +64,10 @@ pub struct Settings {
     pub main_window: Option<WindowPlace>,
     /// Vehicles marked as owned (DATABASE > VEHICLES): vehicle id -> how, "pledge" or "auec".
     pub fleet: BTreeMap<String, String>,
+    /// Blueprints marked in the app: blueprint id -> "owned" or "want".
+    pub blueprints: BTreeMap<String, String>,
+    /// Overlay alert limits the player changed (`DEFAULTS` in ui/src/lib/alerts.js has the rest); 0 = off.
+    pub alerts: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -167,6 +175,8 @@ impl Default for Settings {
             close_to_tray: true,
             main_window: None,
             fleet: BTreeMap::new(),
+            blueprints: BTreeMap::new(),
+            alerts: BTreeMap::new(),
         }
     }
 }
@@ -424,6 +434,11 @@ impl Core {
     /// The org picked now, for calls that act on it (`org_fleet`).
     pub fn active_org_id(&self) -> Option<String> {
         self.active_org().map(|org| org.org_id.clone())
+    }
+
+    /// The Game.log being read.
+    pub fn log_source(&self) -> Option<PathBuf> {
+        self.intel.borrow().source.clone()
     }
 
     pub fn data_access(&self) -> Option<(Api, Option<String>)> {
@@ -858,6 +873,7 @@ impl Core {
                 presence: PresenceView::from(&intel.presence),
                 missions: intel.missions.clone(),
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
+                tally: intel.tally.clone(),
             },
             settings: self.settings.clone(),
             overlay_mode: self.overlay_mode,
@@ -997,6 +1013,8 @@ struct LocalView {
     presence: PresenceView,
     missions: Vec<Mission>,
     log_source: Option<String>,
+    /// This game session so far (`gamelog::Tally`).
+    tally: starwing_core::gamelog::Tally,
 }
 
 /// Game.log presence with place codes already turned into names.
@@ -1014,8 +1032,6 @@ struct PresenceView {
     /// Round trip to the game server, in ms.
     ping: Option<u32>,
     server_fps: Option<u32>,
-    /// The ship's crew channel: whoever shares it is aboard the same ship.
-    crew: Option<String>,
 }
 
 impl From<&Presence> for PresenceView {
@@ -1030,7 +1046,6 @@ impl From<&Presence> for PresenceView {
             jurisdiction: presence.jurisdiction.clone(),
             ping: presence.ping_ms,
             server_fps: presence.server_fps,
-            crew: presence.crew_channel.clone(),
         }
     }
 }
@@ -1043,6 +1058,7 @@ struct WingState {
     members: Vec<MemberView>,
     feed: Vec<FeedView>,
     wings: Vec<Wing>,
+    board: f64,
     comms: bool,
     clock_offset: f64,
     chronos: std::collections::BTreeMap<String, Chrono>,
@@ -1117,6 +1133,7 @@ impl From<&WingView> for WingState {
             connection: view.connection,
             org_view: view.org_view,
             wings: view.wings.clone(),
+            board: view.board,
             comms: view.comms,
             clock_offset: view.clock_offset_ms,
             chronos: view.chronos.clone(),

@@ -1,5 +1,5 @@
 //! What we know about you, for the card and the wing: the game's telemetry wins, `Game.log` fills
-//! what it doesn't carry (crew channel, monitored space, other accepted contracts, ship losses
+//! what it doesn't carry (monitored space, other accepted contracts, ship losses
 //! and kills, disconnects) and stands in for the shard while the game's debug info is off.
 use crate::{
     game::{GameState, Situation},
@@ -285,7 +285,6 @@ mod tests {
         };
         let mut log = LogIntel::default();
         log.presence.location = Some("Old_Place".into());
-        log.presence.crew_channel = Some("Ship : Me".into());
         log.missions.push(Mission {
             id: "instance".into(),
             title: "Patrol <EM4>[BP]</EM4>".into(),
@@ -300,7 +299,6 @@ mod tests {
             intel.presence.location.as_deref(),
             Some("StantonSolarSystem")
         );
-        assert_eq!(intel.presence.crew_channel.as_deref(), Some("Ship : Me"));
         assert_eq!(intel.presence.ping_ms, Some(40));
         assert_eq!(intel.presence.server_fps, Some(30));
         assert_eq!(intel.missions.len(), 1);

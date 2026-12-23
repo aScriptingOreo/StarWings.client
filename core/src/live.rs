@@ -285,6 +285,8 @@ pub struct WingView {
     /// Names and colors of the wings this link sees, pushed when they change.
     /// Empty from servers that don't send them.
     pub wings: Vec<Wing>,
+    /// When the server last said the org board changed (local wall time, ms): read it again.
+    pub board: f64,
     /// The server takes chrono, chat and ready messages (`StarWing-Comms: 1`).
     pub comms: bool,
     /// Server time minus local wall time, in ms, from the clock exchange on connect.
@@ -395,6 +397,8 @@ enum ServerMessage {
     Wings {
         wings: Vec<Wing>,
     },
+    /// The org board changed, or this link just opened (only sent when asked with `StarWing-Board: 1`).
+    Board,
     /// The rest only go to clients that asked with `StarWing-Comms: 1`.
     Clock {
         t: f64,
@@ -559,6 +563,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Perf", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Board", "1".parse().expect("static header"));
     request
         .headers_mut()
         .insert("StarWing-Comms", "1".parse().expect("static header"));
@@ -963,6 +970,7 @@ fn receive(
         ServerMessage::Event(entry) => view.record(entry),
         ServerMessage::Events { events } => events.into_iter().for_each(|entry| view.record(entry)),
         ServerMessage::Wings { wings } => view.wings = wings,
+        ServerMessage::Board => view.board = wall_ms(),
         ServerMessage::Clock { t, now } => {
             // NTP-style: the server stamped `now` about halfway through the round trip.
             view.clock_offset_ms = now - (t + wall_ms()) / 2.;
@@ -1119,6 +1127,18 @@ mod tests {
                 .get("pingMs")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_board_change_moves_its_mark() {
+        let mut view = WingView::default();
+        let changed = receive(
+            Some(Ok(Message::Text(r#"{"v":1,"type":"board"}"#.into()))),
+            &mut view,
+            &mut Report::default(),
+        );
+        assert_eq!(changed, Ok(true));
+        assert!(view.board > 0.);
     }
 
     #[test]

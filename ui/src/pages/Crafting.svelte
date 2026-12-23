@@ -2,10 +2,15 @@
   import Section from '../hud/Section.svelte';
   import NoData from './NoData.svelte';
   import Search from '../hud/Search.svelte';
+  import Mark from '../hud/Mark.svelte';
   import Scanning from '../hud/Scanning.svelte';
   import { revealer } from '../lib/reveal.svelte.js';
   import { app, gameData, remembered, remember } from '../lib/store.svelte.js';
-  import { applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
+  import { amount, applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
+  import { queue } from '../lib/queue.svelte.js';
+
+  /** `mined`: material name -> ore id, for those that can be mined; `onfind(id)` opens it in FIND ORE. */
+  let { mined = new Map(), onfind } = $props();
 
   // Blueprints from the game files (crafting.json); the math lives in lib/crafting.js.
   let data = $state(null);
@@ -92,7 +97,6 @@
   }
   const clampQuality = (value) => Math.max(0, Math.min(1000, Math.round(Number(value) || 0)));
   const name = (property) => data.properties[property]?.text.name ?? property;
-  const amount = (material) => (material.kind === 'resource' ? `${+material.quantity.toFixed(3)} SCU` : `× ${+material.quantity.toFixed(2)}`);
   const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
   /** `×1.075` → `+7.5%`; whole-number steps as `+1`. */
   function change({ kind, value }) {
@@ -108,9 +112,42 @@
   <Section title="CRAFTING">
     <Search {items} bind:value={id} onenter={replay} placeholder="Item, material or stat, e.g. gallant" />
     {#if blueprint}
-      <p class="dim">{blueprint.category} · {time(blueprint.seconds)} to craft</p>
+      <p class="dim">{blueprint.category} · {time(blueprint.seconds)} to craft <Mark id={blueprint.id} />
+        <button class="add" onclick={() => queue.add(blueprint.id, blueprint.text.name, out.materials)}>ADD TO SHOPPING LIST</button></p>
     {/if}
   </Section>
+
+  {#if queue.list.length}
+    <Section title="SHOPPING LIST">
+      <div class="queue">
+        <div>
+          {#each queue.list as one (one.id)}
+            <div class="item">
+              <input type="number" min="0" max="99" aria-label="How many" value={one.count} onchange={(event) => queue.set(one.id, Math.min(99, Math.round(+event.currentTarget.value) || 0))} />
+              <button class="open" title="Open the recipe" onclick={() => ((id = one.id), replay())}>{one.name}</button>
+              <button class="open" title="Take it off the list" onclick={() => queue.set(one.id, 0)}>×</button>
+            </div>
+          {/each}
+          <button onclick={() => queue.clear()}>CLEAR</button>
+        </div>
+        <table>
+          <thead><tr><th></th><th>MATERIAL</th><th>AMOUNT</th><th>QUALITY</th><th></th></tr></thead>
+          <tbody>
+            {#each queue.needs as need (need.key)}
+              <tr class:got={need.got}>
+                <td><input type="checkbox" aria-label="Got it" checked={need.got} onchange={() => queue.tick(need.key)} /></td>
+                <td>{need.text.name}</td>
+                <td>{amount(need)}</td>
+                <td class="dim">{need.quality ? `${need.quality}+` : '–'}</td>
+                <td>{#if mined.has(need.text.name)}<button class="open find" onclick={() => onfind(mined.get(need.text.name))}>Find ore</button>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <p class="dim">Quality is the highest any item on the list was set to. Turn on the MATERIALS widget in SETTINGS to tick these off over the game.</p>
+    </Section>
+  {/if}
 
   {#if reveal.busy}
     <Scanning height={90} />
@@ -201,6 +238,43 @@
   }
   .value {
     color: var(--amber);
+  }
+  .add {
+    margin-left: 8px;
+    font-size: 12px;
+  }
+  .queue {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) 2fr;
+    gap: 0 24px;
+    align-items: start;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 3px;
+  }
+  .item input {
+    width: 54px;
+    padding: 1px 6px;
+  }
+  .open {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--white);
+    text-align: left;
+  }
+  .open:hover {
+    color: var(--amber);
+  }
+  .find {
+    color: var(--cyan);
+  }
+  .got td {
+    color: var(--grey);
+    text-decoration: line-through;
   }
   .quality {
     width: 80px;

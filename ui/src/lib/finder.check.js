@@ -1,10 +1,10 @@
 // Run: node ui/src/lib/finder.check.js
 import assert from 'node:assert/strict';
-import { index, lootOf, search, suggestions } from './finder.js';
+import { cratesOf, index, lootOf, search, suggestions } from './finder.js';
 
 const data = index({
   taken: 0,
-  loot: { places: [['kareah', { key: '', name: 'Kareah' }, 'stanton', 'station'], ['stanton1', { key: '', name: 'Hurston' }, 'stanton', 'planet'], ['kareah2', { key: '', name: 'Kareah' }, 'stanton', 'station']], sources: [[[1, 9, 2]], [[0, 4, 4], [1, 3, 1], [2, 4, 3]]] },
+  loot: { places: [['kareah', { key: '', name: 'Kareah' }, 'stanton', 'station'], ['stanton1', { key: '', name: 'Hurston' }, 'stanton', 'planet'], ['kareah2', { key: '', name: 'Kareah' }, 'stanton', 'station']], sources: [[[1, 9, 2]], [[0, 4, 4], [1, 3, 1], [2, 4, 3]]], crates: ['box', 'rack'], held: [[[1, 9]], [[0, 3], [1, 0.1]]] },
   shops: [
     ['Cubby Blast', 'Area 18', 'Stanton', 'stanton3_area18'],
     ['Grand Barter', 'Levski', 'Nyx', null],
@@ -24,6 +24,8 @@ assert.deepEqual(names(search(data, 'arclight', [], 'shop')), ['Arclight Pistol'
 assert.deepEqual(names(search(data, 'arclight', [], 'loot')), ['Arclight Trophy']);
 assert.deepEqual(lootOf(data, data.items[2]).map((spot) => [spot.where, spot.spots, spot.odds, spot.count]), [['Kareah', 4, 2, 2], ['Hurston', 9, 0.7, 1]]);
 assert.deepEqual(lootOf(data, data.items[2], [{ kind: 'PLACE', value: 'Hurston' }]).map((spot) => spot.where), ['Hurston']);
+assert.deepEqual(cratesOf(data, data.items[2]), ['box', 'rack']); // 3 × 0.5 beats 9 × 0.1 + 0.05
+assert.deepEqual(cratesOf(data, data.items[1]), []);
 assert.deepEqual(names(search(data, '', [{ kind: 'PLACE', value: 'Kareah' }])), ['Arclight Trophy']);
 assert.deepEqual(names(search(data, 'Arclight  trophy', [])), ['Arclight Trophy']);
 assert.equal(names(search(data, 'arclight trophy', []))[0], 'Arclight Trophy');

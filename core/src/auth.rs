@@ -93,6 +93,23 @@ pub struct RosterMember {
 }
 
 /// Sent by the front end as `{ "type": "assign", ... }`.
+/// One change to the org board. The server checks what an entry holds.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum BoardChange {
+    Post {
+        entries: Vec<serde_json::Value>,
+    },
+    /// `action`: take, drop or done.
+    Move {
+        id: String,
+        action: String,
+    },
+    Remove {
+        id: String,
+    },
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "type",
@@ -296,17 +313,19 @@ impl Api {
         Ok(response)
     }
 
-    /// The org's shared fleet (`{ members: [{ discordId, name, vehicles }] }`), after replacing your
-    /// own share with `share` when given (`{}` withdraws it).
-    pub async fn fleet(
+    /// What the org's members shared of one kind, `fleet` (`{ members: [{ discordId, name, vehicles }] }`)
+    /// or `blueprints` (same shape, `blueprints`), after replacing your own share with `share` when
+    /// given (`{}` withdraws it). `field` is the word the bodies use.
+    pub async fn shares(
         &self,
         token: &str,
         org_id: &str,
+        (kind, field): (&str, &str),
         share: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, ApiError> {
-        let path = format!("/api/desktop/organizations/{org_id}/fleet");
-        if let Some(vehicles) = share {
-            let body = serde_json::json!({ "vehicles": vehicles });
+        let path = format!("/api/desktop/organizations/{org_id}/{kind}");
+        if let Some(marks) = share {
+            let body = serde_json::json!({ field: marks });
             self.send(Method::PUT, &path, Some(token), Some(body))
                 .await?;
         }
@@ -314,7 +333,7 @@ impl Api {
             .await?
             .json()
             .await
-            .map_err(|_| ApiError::new("The StarWing server sent an unreadable fleet."))
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable list."))
     }
 
     /// The org's build library (`{ publish, builds: [{ id, vehicle, name, code, author, authorId, at }] }`),
@@ -341,6 +360,45 @@ impl Api {
             .json()
             .await
             .map_err(|_| ApiError::new("The StarWing server sent an unreadable build list."))
+    }
+
+    /// The org board (`{ you, manage, entries: [...] }`), after `change` when given.
+    pub async fn board(
+        &self,
+        token: &str,
+        org_id: &str,
+        change: Option<BoardChange>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let path = format!("/api/desktop/organizations/{org_id}/board");
+        if let Some(BoardChange::Move { id, .. } | BoardChange::Remove { id }) = &change
+            && !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        {
+            return Err(ApiError::new("That board entry doesn't exist."));
+        }
+        let sent = match change {
+            None => None,
+            Some(BoardChange::Post { entries }) => Some((
+                Method::POST,
+                path.clone(),
+                Some(serde_json::json!({ "entries": entries })),
+            )),
+            Some(BoardChange::Move { id, action }) => Some((
+                Method::PUT,
+                format!("{path}/{id}"),
+                Some(serde_json::json!({ "action": action })),
+            )),
+            Some(BoardChange::Remove { id }) => {
+                Some((Method::DELETE, format!("{path}/{id}"), None))
+            }
+        };
+        if let Some((method, path, body)) = sent {
+            self.send(method, &path, Some(token), body).await?;
+        }
+        self.request(Method::GET, &path, Some(token))
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable board."))
     }
 
     /// Loads an org's management view, applying `action` first when given.

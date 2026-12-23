@@ -6,8 +6,12 @@
   import Scanning from '../hud/Scanning.svelte';
   import { revealer, endless } from '../lib/reveal.svelte.js';
   import Segments from '../hud/Segments.svelte';
+  import BreakRock from './BreakRock.svelte';
   import Crafting from './Crafting.svelte';
+  import Timers from './Timers.svelte';
+  import Keybinds from './Keybinds.svelte';
   import { app, gameData, recall, keep, remembered, remember } from '../lib/store.svelte.js';
+  import { indexed, placesOf } from '../lib/mining.js';
   import { show, shown } from '../lib/move.js';
 
   // Mining data (from the server), reloaded when a sync brings a new build.
@@ -16,11 +20,11 @@
   let build = $derived(app.view.dataVersion); // bumped by every sync that wrote files
   $effect(() => {
     build;
-    gameData('mining')
-      .then((data) => {
+    Promise.all([gameData('mining'), gameData('crafting').catch(() => null)])
+      .then(([data, crafting]) => {
         // The first load lands after the tab's print-in pass ended: print the page in now, in order.
         if (!mining && data) show();
-        mining = data && named(data);
+        mining = data && indexed(named(data), crafting);
       })
       .catch((error) => console.error('game_data', error));
   });
@@ -41,16 +45,18 @@
   const TOOLS = [
     ['scan', 'SCAN'],
     ['find', 'FIND ORE'],
+    ['break', 'BREAK ROCK'],
     ['ores', 'ORES'],
     ['refining', 'REFINING'],
     ['craft', 'CRAFTING'],
+    ['keys', 'KEYBINDS'],
+    ['timers', 'TIMERS'],
   ];
-  const presetTool = preset.has('blueprint') ? 'craft' : preset.has('ore') ? 'find' : preset.has('scan') ? 'scan' : null;
+  const presetTool = preset.has('keys') ? 'keys' : preset.has('blueprint') ? 'craft' : preset.has('ore') ? 'find' : preset.has('scan') ? 'scan' : null;
   // A tab remembered from older versions (LOCATION) opens SCAN.
   const known = (id) => (TOOLS.some(([tab]) => tab === id) ? id : 'scan');
   let tool = $state(known(preset.get('tool') ?? presetTool ?? remembered('toolsTab', 'scan')));
   $effect(() => remember('toolsTab', tool));
-  const MODES = { SpaceShip_Mineables: 'SHIP', GroundVehicle_Mineables: 'ROC', FPS_Mineables: 'HAND' };
   // Enter or a pick in a search re-prints its results (lib/move.js `show`).
   const reveal = revealer(350);
   // Cards drawn so far: more print in as the list scrolls (waterfall); a new search starts over.
@@ -80,6 +86,8 @@
       }),
     ).values(),
   ]);
+  // Recipes ask for refined materials: both names lead to the ore.
+  let mined = $derived(new Map(ores.flatMap((element) => [element.refined?.name, element.text.name].filter(Boolean).map((name) => [name, element.id]))));
   let oreName = $derived(elements.get(ore)?.text.name);
 
   // SCAN: a cluster's radar signature is a whole number of rocks of one kind.
@@ -104,30 +112,18 @@
   let ore = $state(preset.get('ore') ?? recall('toolsOre', ''));
   $effect(() => keep('toolsOre', ore));
   let places = $derived.by(() => {
-    if (!mining || !ore) return [];
-    return mining.locations
-      .map((location) => {
-        const chances = {};
-        for (const group of location.groups) {
-          const mode = MODES[group.name] ?? group.name;
-          let chance = 0;
-          for (const { composition, share } of group.deposits) {
-            const parts = deposits.get(composition)?.parts.filter((part) => elements.get(part.element)?.text.name === oreName) ?? [];
-            chance += share * (1 - parts.reduce((missing, part) => missing * (1 - part.probability), 1));
-          }
-          if (chance > 0) chances[mode] = Math.max(chances[mode] ?? 0, chance);
-        }
-        return { name: location.text.name, chances, best: Math.max(0, ...Object.values(chances)) };
-      })
-      .filter((place) => place.best > 0)
-      .sort((a, b) => b.best - a.best);
+    return mining && oreName ? placesOf(mining, oreName) : [];
   });
 </script>
 
 <div style:--pin="{strip}px">
 <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={TOOLS} tab={tool} size={13} onselect={pick} /></div>
 {#if tool === 'craft'}
-  <Crafting />
+  <Crafting {mined} onfind={(id) => ((ore = id), pick('find'))} />
+{:else if tool === 'keys'}
+  <Keybinds />
+{:else if tool === 'timers'}
+  <Timers />
 {:else if !mining}
   <NoData />
 {:else}
@@ -170,9 +166,12 @@
       <Scanning height={70} />
     {:else if ore}
       {#key reveal.round}
-        <p class="dim">Chance that a deposit there carries {oreName ?? 'this ore'}, best first.</p>
+        <p class="dim">Chance that a deposit there carries {oreName ?? 'this ore'}, best first.{places[0]?.rich == null ? '' : ' RICHNESS also counts how thick rocks lie, against the best place in its list.'}</p>
+        {#each [false, true] as space (space)}
+        {@const listed = places.slice(0, limit).filter((spot) => spot.space === space)}
+        {#if listed.length}<span class="label">{space ? 'IN SPACE' : 'ON THE GROUND'}</span>{/if}
         <div class="grid">
-          {#each places.slice(0, limit) as spot (spot.name)}
+          {#each listed as spot (spot.id)}
             <article class="card" data-plate-kind="deposit" in:shown|global>
               <h3>{spot.name}</h3>
               <div class="modes">
@@ -184,12 +183,19 @@
                   </div>
                 {/each}
               </div>
+              {#if spot.rich != null}
+                <div class="rich"><span class="label">RICHNESS</span><Segments value={spot.rich * 100} /><span class="value">{spot.rich > 0.995 ? 'BEST' : `${spot.rich.toFixed(2)}× best`}</span></div>
+              {/if}
             </article>
           {/each}
         </div>
+        {/each}
       {/key}
       {#if places.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
     {/if}
+
+  {:else if tool === 'break'}
+    <BreakRock {mining} items={oreItems} bind:ore />
 
   {:else if tool === 'ores'}
     <div class="grid">
@@ -318,6 +324,13 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    font-size: 13px;
+  }
+  .rich {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 5px;
     font-size: 13px;
   }
   dl {

@@ -72,23 +72,6 @@ export function eventStyle(kind) {
   );
 }
 
-/** Groups people aboard the same ship; the pilot leads each group. */
-export function shipGroups(people) {
-  const shipId = (person) => (person.hud?.type === 'Ship' ? person.presence?.crew : null);
-  const groups = [];
-  for (const person of people) {
-    const id = shipId(person);
-    const group = id && groups.find((group) => shipId(group[0]) === id);
-    if (group) group.push(person);
-    else groups.push([person]);
-  }
-  for (const group of groups) {
-    const pilot = group.findIndex((person) => person.hud?.type === 'Ship' && person.hud.role === 'Pilot');
-    if (pilot > 0) group.unshift(...group.splice(pilot, 1));
-  }
-  return groups;
-}
-
 /** Who destroyed the wing's ships, most recent first: [{ who, count, last }] from feed entries. */
 export function hostiles(feed) {
   const byName = new Map();

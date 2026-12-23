@@ -70,10 +70,17 @@ console.log('loadout ok');
 
 // Hover card rows: the hovered module against the fitted one, empty rows dropped.
 {
-  const { versus } = await import('./loadout.js');
+  const { brief, shown, versus } = await import('./loadout.js');
   const a = { type: 'Cooler', cool: 10, hp: 100, em: 5 };
   const b = { type: 'Cooler', cool: 14, hp: 80 };
   assert.deepEqual(versus(a, b).map((row) => [row.label, row.now, row.then]), [['Cooling', 10, 14], ['Hull HP', 100, 80], ['EM', 5, null]]);
   assert.deepEqual(versus(null, b).map((row) => row.label), ['Cooling', 'Hull HP']);
+  // Mining gear: a factor reads as a change, and one that's missing as none.
+  const focus = { type: 'MiningModifier', stats: { power: 0.85, window: 1.3 } };
+  const surge = { type: 'MiningModifier', stats: { power: 1.5, resistance: 0.85, life: 15 } };
+  assert.deepEqual(versus(focus, surge).map((row) => [row.label, shown(row.now, row.unit), shown(row.then, row.unit)]),
+    [['Power', '-15 %', '+50 %'], ['Resistance', '0 %', '-15 %'], ['Window', '+30 %', '0 %'], ['Lasts', '–', '15 s']]);
+  assert.equal(brief(surge), 'power +50 % · resistance -15 %');
+  assert.equal(brief({ type: 'MiningModifier' }), '', 'packs from before say nothing');
   console.log('versus ok');
 }

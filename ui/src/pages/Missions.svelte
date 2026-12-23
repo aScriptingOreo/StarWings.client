@@ -3,18 +3,21 @@
   import NoData from './NoData.svelte';
   import Search from '../hud/Search.svelte';
   import Tag from '../hud/Tag.svelte';
+  import Mark from '../hud/Mark.svelte';
   import Rich from '../hud/Rich.svelte';
   import { plain } from '../lib/markup.js';
   import Scanning from '../hud/Scanning.svelte';
   import { shown } from '../lib/move.js';
   import { revealer, endless } from '../lib/reveal.svelte.js';
   import { untrack } from 'svelte';
-  import { remembered, remember } from '../lib/store.svelte.js';
+  import { mapFile, remembered, remember } from '../lib/store.svelte.js';
   import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
   import { enemies, chance, groupsOf } from '../lib/fleet.js';
+  import { ladder, merged, open, spanText } from '../lib/contracts.js';
 
   // Contracts (missions.json, from the server), reloaded after each sync.
   let data = $derived(missionPack());
+  let cards = $derived(data ? merged(data.missions) : []);
 
   // One omnisearch: typed words filter every field; a pick from its list becomes a chip
   // (`{ kind, value, name }`), and chips narrow together.
@@ -44,6 +47,18 @@
   let faction = $derived(chips.find((chip) => chip.kind === 'FACTION')?.value ?? '');
   let order = $state(remembered('missionSort', ''));
   $effect(() => remember('missionSort', order));
+  // Your rank with the searched faction (a standing id): keeps what that rank is offered.
+  let ranks = $derived(data && faction ? ladder(data, data.missions, faction) : []);
+  let rank = $state('');
+  let myRank = $derived(ranks.find((one) => one.id === rank));
+
+  // The game's own briefing under a card, from a file of its own, fetched when the first one opens.
+  let briefings = $state.raw(null);
+  let briefed = $state({});
+  async function brief(mission) {
+    briefed[mission.id] = !briefed[mission.id];
+    briefings ??= await mapFile('briefings').catch(() => null);
+  }
   // Cards drawn so far: more print in as the list scrolls (waterfall).
   const PAGE = 24;
   let limit = $state(PAGE);
@@ -83,6 +98,7 @@
   const ORDER = {
     rep: repOf,
     pace: (mission) => (mission.minutes ? repOf(mission) / mission.minutes : -1),
+    pay: (mission) => mission.aUEC ?? -1,
     few: (mission) => -(enemies(mission) ?? Infinity),
     many: (mission) => enemies(mission) ?? -1,
   };
@@ -124,11 +140,12 @@
   let matches = $derived.by(() => {
     if (!data) return [];
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = data.missions.filter((mission) => {
+    const found = cards.filter((mission) => {
       const list = drops(mission);
       if (onlyBlueprints && !list.some((drop) => drop.bp)) return false;
+      if (myRank && !open(data, mission, myRank.rep)) return false;
       if (!chips.every((chip) => CHIP[chip.kind]?.(mission, chip.value) ?? true)) return false;
-      const haystack = [plain(mission.text.name), mission.giver, mission.system, mission.difficulty, ...factions(mission), ...list.map((drop) => plain(drop.name))]
+      const haystack = [plain(mission.text.name), mission.variant, mission.giver, mission.system, mission.difficulty, ...factions(mission), ...list.map((drop) => plain(drop.name))]
         .join(' ')
         .toLowerCase();
       return words.every((word) => haystack.includes(word));
@@ -156,11 +173,20 @@
           <option value="">As listed</option>
           <option value="rep">Most rep</option>
           <option value="pace">Most rep per minute</option>
+          <option value="pay">Most aUEC (where the files say)</option>
           <option value="few">Fewest enemy ships</option>
           <option value="many">Most enemy ships</option>
         </select>
       </label>
-      <span class="count">{matches.length} of {data.missions.length}</span>
+      {#if ranks.length}
+        <label class="check">MY RANK
+          <select bind:value={rank} onchange={search}>
+            <option value="">Any</option>
+            {#each ranks as one (one.id)}<option value={one.id}>{one.name} ({one.rep.toLocaleString('en-US')})</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <span class="count">{matches.length} of {cards.length}</span>
     </div>
   </Section></div>
 
@@ -177,12 +203,14 @@
         in:shown|global>
         <header>
           <h3><Rich text={mission.text.name} /></h3>
+          {#if mission.variant}<div class="variant" title="What sets it apart from others with this title (the game's own name for it)">{mission.variant}</div>{/if}
           <div class="meta">
             <span>{mission.giver}</span>
             {#if mission.system}<span>{mission.system}</span>{/if}
             {#if mission.difficulty}<span>{mission.difficulty}</span>{/if}
-            {#if mission.minutes}<span>{Math.round(mission.minutes)} min</span>{/if}
+            {#if mission.span}<span>{spanText(mission.span)}</span>{/if}
             {#if rankOf(mission)}<span class="rank" title="Lowest rank that can take it">{rankOf(mission)}+</span>{/if}
+            {#if mission.times > 1}<span class="dim" title="Contracts in the game files that differ in nothing listed here">× {mission.times} alike</span>{/if}
           </div>
         </header>
         <div class="drops">
@@ -192,6 +220,7 @@
                 <Tag text="BP" color="var(--amber)" size={10} />
                 <span class="name"><Rich text={drop.name} /></span>
                 <span class="share">{drop.chance < 1 ? `${percent(drop.chance)} × ` : ''}{percent(drop.share)}</span>
+                <Mark id={drop.id} />
               {:else}
                 <span class="item">ITEM</span>
                 <span class="name"><Rich text={drop.name} /></span>
@@ -213,6 +242,12 @@
             {#if ship}<span class="chance" title="Estimate: each ship that fits a spawn is taken as equally likely">{data.ships[ship]?.name} ~{percent(chance(data, mission, ship))}</span>{/if}
           </div>
         {/if}
+        {#if mission.about !== undefined}
+          <button class="brief" aria-expanded={Boolean(briefed[mission.id])} onclick={() => brief(mission)}>{briefed[mission.id] ? '▾' : '▸'} BRIEFING</button>
+          {#if briefed[mission.id]}
+            <p class="briefing">{#if briefings}<Rich text={briefings.texts[mission.about]?.name ?? ''} />{:else}Loading…{/if}</p>
+          {/if}
+        {/if}
         <footer>
           <div>
             <span class="label">aUEC</span>
@@ -222,7 +257,7 @@
           </div>
           <div class="rep">
             <span class="label">REP</span>
-            {#each mission.rep as { faction, amount } (faction.name)}
+            {#each mission.rep.filter((rep) => rep.amount) as { faction, amount } (faction.name)}
               <span class="value">+{amount}</span><span class="dim"><Rich text={faction.name} /></span>
             {:else}<span class="dim">–</span>{/each}
           </div>
@@ -307,6 +342,30 @@
     text-transform: uppercase;
     letter-spacing: 0.02em;
   }
+  .variant {
+    margin: -2px 14px 2px 0;
+    font-size: 13px;
+    color: var(--amber);
+  }
+  .brief {
+    align-self: flex-start;
+    margin-bottom: 4px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .briefing {
+    max-height: 200px;
+    margin: 0 0 6px;
+    overflow-y: auto;
+    white-space: pre-line;
+    font-size: 13px;
+    line-height: 1.35;
+    user-select: text;
+  }
   .meta {
     display: flex;
     flex-wrap: wrap;
@@ -358,7 +417,7 @@
     justify-content: space-between;
     gap: 10px;
     border-top: 1px solid var(--line);
-    margin: 0 -10px;
+    margin: auto -10px 0;
     padding: 4px 10px 5px;
     font-size: 13px;
   }

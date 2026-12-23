@@ -7,6 +7,8 @@
   import { untrack } from 'svelte';
   import { cubicInOut } from 'svelte/easing';
   import NoData from './NoData.svelte';
+  import Notice from '../hud/Notice.svelte';
+  import Deposits from './Deposits.svelte';
   import Interior from './Interior.svelte';
   import Survey from './Survey.svelte';
   import Scanning from '../hud/Scanning.svelte';
@@ -15,20 +17,32 @@
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import { plain } from '../lib/markup.js';
+  import Jump from '../hud/Jump.svelte';
+  import HangarClock from '../hud/HangarClock.svelte';
+  import { PLACE as EXEC } from '../lib/hangar.js';
+  import { askHangar } from '../lib/hangar.svelte.js';
   import { add, chain, declutter, distance, facing, index, length, merge, orbit, project, resolve, sphere, systemOf } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
+  import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, plot, typing } from '../lib/mapfx.js';
-  import { app, mapFile, remember, remembered } from '../lib/store.svelte.js';
-  import { jump } from '../lib/missions.svelte.js';
+  import { app, gameData, mapFile, remember, remembered } from '../lib/store.svelte.js';
+  import { indexed, placesOf, rocksAt } from '../lib/mining.js';
+  import { jump, openBreak, percent } from '../lib/missions.svelte.js';
+  import { MARKS, mark } from '../lib/board.js';
+  import { board } from '../lib/board.svelte.js';
+  import { hhmm } from '../lib/hud.js';
 
   // Places and their positions come from the game files (map files, from the server: the systems at
   // once, each body's places and each place's survey when you get to them); your own spot
   // is the last place Game.log named, with altitude and heading from telemetry. The game shares no
   // coordinates, so between two named places the pin stays on the last one.
   let map = $state.raw(null);
+  let loading = $state(true); // no verdict on missing data until the first load is over
   let version = $derived(app.view.dataVersion);
   $effect(() => {
-    load(version).catch((error) => console.error('map_file', error));
+    load(version)
+      .catch((error) => console.error('map_file', error))
+      .finally(() => (loading = false));
   });
   let systems = {}; // id → system file
   let bodies = {}; // id → body file
@@ -181,14 +195,14 @@
     clearTimeout(clock);
     plotting = false;
     phase = 'points';
-    clock = setTimeout(() => (phase = 'idle'), 3000);
+    clock = setTimeout(() => (phase = 'idle'), lasting(3000));
   }
   function printIn() {
     clearTimeout(clock);
     phase = 'wires';
     plotting = true;
     round++;
-    clock = setTimeout(points, 700);
+    clock = setTimeout(points, lasting(700));
   }
   $effect(() => () => clearTimeout(clock));
 
@@ -211,7 +225,7 @@
     const from = camera;
     const start = performance.now();
     const step = (now) => {
-      const t = Math.min(1, (now - start) / 500);
+      const t = calm() ? 1 : Math.min(1, (now - start) / 500);
       const part = cubicInOut(t);
       camera = {
         ...camera,
@@ -230,11 +244,16 @@
   }
   $effect(() => () => cancelAnimationFrame(flight));
 
+  /** Places in one of Nyx I's towns sit in the town, which sits on the planet. */
+  const inTown = (place) => map.byId.get(place.parent)?.kind === 'poi';
   /** The camera that frames a place: a body whole, what sits at a body with that body, the rest in the system. */
   function frame(place) {
     if (place.kind === 'star') return { target: place.at, scale: wide };
     if (place.radius) return { target: place.at, scale: fit(place.radius * 1.5) };
     const parent = map.byId.get(place.parent);
+    const around = place.kind === 'poi' ? map.places.filter((spot) => spot.parent === place.id && spot.pos) : [];
+    if (around.length) return { target: place.at, scale: fit(Math.max(3000, ...around.map((spot) => Math.hypot(...spot.pos) * 1.2))) };
+    if (inTown(place)) return { target: parent.at, scale: fit(Math.max(3000, Math.hypot(...place.pos) * 1.3)) };
     if (parent?.radius && parent.kind !== 'star') {
       return { target: parent.at, scale: fit(Math.max(parent.radius, Math.hypot(...place.pos)) * 1.3) };
     }
@@ -286,12 +305,17 @@
     untrack(async () => {
       const sent = map.byId.get(jump.place ?? preset.get('focus'));
       jump.place = null;
-      const body = sent?.loose && chain(map, sent).find((spot) => spot.radius);
-      if (body) await need(body.id);
-      const start = map.byId.get(sent?.id) ?? (drifting && !found ? null : you);
+      const first = sent ?? (drifting && !found ? null : you);
+      const body = first?.loose && chain(map, first).find((spot) => spot.radius);
+      if (body) {
+        system = first.system; // its files may take a moment
+        await need(body.id);
+      }
+      const start = map.byId.get(first?.id) ?? null;
       system = preset.get('system') ?? start?.system ?? drifting ?? system;
       camera = { ...camera, ...(start ? frame(start) : { target: star.at, scale: wide }) };
-      if (sent && !start.loose && map.byId.get(start.parent)?.radius) camera = { ...camera, yaw: facing(start.pos) };
+      const ground = sent && !start.loose && chain(map, start).slice(1).find((spot) => spot.radius);
+      if (ground && ground.kind !== 'star') camera = { ...camera, yaw: facing(start.at.map((part, axis) => part - ground.at[axis])) };
       picked = start?.id ?? null;
       printIn();
     });
@@ -331,7 +355,7 @@
   // What's on screen. A place shows once it stands clear of what it sits at, so zooming in reveals
   // more. Lagrange and jump points that hold a station show as that station.
   let staffed = $derived(new Set(spots.filter((place) => place.kind === 'station').map((place) => place.parent)));
-  let marked = $derived(new Set([picked, you?.id, bound?.id]));
+  let marked = $derived(new Set([picked, you?.id, bound?.id, ...board.of('marker').map((entry) => entry.item)]));
   let drawn = $derived.by(() => {
     const out = [];
     for (const place of spots) {
@@ -350,14 +374,15 @@
       if (Math.abs(spot.x) > width / 2 + size + 20 || Math.abs(spot.y) > height / 2 + size + 20) continue;
       let behind = false;
       if (parent && parent.kind !== 'star') {
-        const home = project(camera, parent.at);
         const reach = (parent.radius ?? 0) * camera.scale;
         const surface = parent.radius && Math.hypot(...place.pos) < parent.radius * 1.1;
         const apart = Math.hypot(...place.pos) * camera.scale;
         // Surface places wait for a body big enough to read, the rest until they clear its edge.
         const point = parent.kind === 'lagrange' || parent.kind === 'jump';
         if (!pinned && !point && (surface ? reach < 60 : apart < reach + 14)) continue;
-        behind = Boolean(parent.radius) && spot.depth < home.depth && Math.hypot(spot.x - home.x, spot.y - home.y) < reach;
+        const ball = chain(map, parent).find((held) => held.radius);
+        const middle = ball && ball.kind !== 'star' && project(camera, ball.at);
+        behind = Boolean(middle) && spot.depth < middle.depth && Math.hypot(spot.x - middle.x, spot.y - middle.y) < ball.radius * camera.scale;
       }
       out.push({ place, ...spot, size, behind, dot: body ? (place.kind === 'moon' ? 3 : 4.5) : 3 });
     }
@@ -391,6 +416,37 @@
   }
   let pin = $derived(pinAt(you));
   let goal = $derived(pinAt(bound));
+  // Wingmates (everyone in ORG VIEW) at the last place their own app named, one mark per place.
+  let mates = $derived.by(() => {
+    const at = new Map();
+    for (const { memberId, displayName, presence } of map ? (app.view.wing?.members ?? []) : []) {
+      const place = memberId !== app.view.ownId && resolve(map, presence?.placeCode, { jurisdiction: presence?.jurisdiction });
+      const spot = place && pinAt(place);
+      if (!spot) continue;
+      // Below the spot: your own pin stands on top.
+      const mark = at.get(place.id) ?? { id: place.id, x: spot.x, y: project(camera, (place.loose ? map.byId.get(place.parent) : place).at).y, names: [] };
+      mark.names.push(displayName);
+      at.set(place.id, mark);
+    }
+    return [...at.values()];
+  });
+  // Marks the org put on places (rally, hostile, loot), gone after two hours. Read again when one changes.
+  board.refresh();
+  let flags = $derived.by(() => {
+    const at = new Map();
+    for (const entry of map ? board.of('marker') : []) {
+      const spot = pinAt(map.byId.get(entry.item));
+      if (!spot) continue;
+      const { kind, text, color } = mark(entry);
+      const flag = at.get(entry.item) ?? { id: entry.item, ...spot, color, lines: [] };
+      flag.lines.push(text ? `${kind}: ${text}` : kind);
+      at.set(entry.item, flag);
+    }
+    return [...at.values()];
+  });
+  let markText = $state('');
+  const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${markText.trim()}`.trim() })) && (markText = '');
+  const crowd = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '));
   // Bodies big enough to read, and those of the marked places, fetch what's on them.
   $effect(() => {
     for (const { place, size } of drawn) if (place.radius && size > 20) need(place.id);
@@ -407,15 +463,38 @@
     previewed = true;
     openSurvey(chosen);
   });
+  // What can be mined: the picked place's own rocks, or those of the body it stands on. A star shows
+  // its system's belts. `seek` = the ore being looked for (its name), marked on every body that has it.
+  let mining = $state.raw(null);
+  $effect(() => {
+    version;
+    Promise.all([gameData('mining'), gameData('crafting').catch(() => null)])
+      .then(([data, crafting]) => (mining = indexed(data, crafting)))
+      .catch((error) => console.error('game_data', error));
+  });
+  let seek = $state(preset.get('seek'));
+  let fields = $derived.by(() => {
+    if (!mining || !chosen) return [];
+    const ground = chosen.radius ? chosen : chain(map, chosen).find((spot) => spot.radius);
+    return ground && (ground === chosen || ground.kind !== 'star') ? rocksAt(mining, ground.id) : [];
+  });
+  let bearing = $derived(mining && seek ? placesOf(mining, seek) : []);
+  let holding = $derived.by(() => {
+    const best = new Map();
+    for (const { at, best: chance } of bearing) if (at) best.set(at, Math.max(best.get(at) ?? 0, chance));
+    return best;
+  });
   let pinText = $derived(found ? 'YOU' : 'LAST KNOWN');
 
   const edge = (spot) => Math.max(spot.dot, spot.size >= WIRE ? spot.size : 0);
-  const rank = ({ place }) => (marked.has(place.id) ? -1 : RANK.indexOf(place.kind));
+  const rank = ({ place }) => (marked.has(place.id) ? -1 : RANK.indexOf(place.kind) + (place.hidden ? RANK.length : 0));
   let labels = $derived(
     new Set(
       declutter(
         [
-          // Your pin and its label keep their spot.
+          // Your pin, your wing's and their labels keep their spots.
+          ...flags.flatMap((flag) => flag.lines.slice(0, 3).map((text, index) => ({ x: flag.x + 20, y: flag.y - 41 - index * 13, text }))),
+          ...mates.map((mate) => ({ x: mate.x - crowd(mate.names).length * 3, y: mate.y + 25, text: crowd(mate.names) })),
           ...(pin ? [{ x: pin.x - 14, y: pin.y - 25, text: pinText }, { x: pin.x - 9, y: pin.y - 11, text: '' }] : []),
           ...drawn
             .filter((spot) => !spot.behind || marked.has(spot.place.id))
@@ -428,21 +507,27 @@
   const tag = (spot) => spot.place.id === hovered || labels.has(spot.place.id);
 
   let chosen = $derived(picked && map ? map.byId.get(picked) : null);
+  $effect(() => {
+    if (chosen?.text.name === EXEC) askHangar();
+  });
   const path = (place) => chain(map, place).slice(1).map((spot) => plain(spot.text.name)).join(' · ');
+  // Ores are in the search too; several records can share a name.
+  let ores = $derived([...new Map((mining?.elements ?? []).filter((ore) => ore.text).map(({ text }) => [text.name, { id: `ore:${text.name}`, name: text.name, kind: 'ORE', ore: true }])).values()]);
   let items = $derived(
     (map?.places ?? [])
       .filter((place) => hidden || !place.hidden)
       .map((place) => ({ id: place.id, name: place.text.name, kind: place.kind.toUpperCase(), terms: [path(place)] }))
-      .sort((a, b) => RANK.indexOf(map.byId.get(a.id).kind) - RANK.indexOf(map.byId.get(b.id).kind)),
+      .sort((a, b) => RANK.indexOf(map.byId.get(a.id).kind) - RANK.indexOf(map.byId.get(b.id).kind))
+      .concat(ores),
   );
 </script>
 
 {#if !map}
-  <NoData />
+  {#if loading}<Notice text="Loading map…" color="var(--amber)" />{:else}<NoData />{/if}
 {:else}
   <div class="bar">
     <Tabs tabs={SYSTEMS} tab={system} size={13} onselect={(id) => overview(id)} />
-    <Search {items} onpick={(item) => visit(map.byId.get(item.id))} placeholder="Find a place, e.g. levski" />
+    <Search {items} onpick={(item) => (item.ore ? (seek = item.name) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
     <button onclick={() => overview()}>SYSTEM</button>
     <button disabled={!you} onclick={() => visit(you)}>LOCATE ME</button>
     <span class="layers">
@@ -503,6 +588,10 @@
             {:else}
               <path class="mark" d="M0 -3.5L3.5 0L0 3.5L-3.5 0Z" />
             {/if}
+            {#if holding.has(place.id)}
+              <circle class="holds" r={edge(spot) + 4} />
+              {#if phase !== 'wires' && tag(spot)}<text class="chance" x={edge(spot) + 6} y="17">{percent(holding.get(place.id))}</text>{/if}
+            {/if}
             {#if phase !== 'wires' && tag(spot)}<text x={edge(spot) + 4} y="4" in:typing|global={{ on: phase === 'points', delay: turnOf(index) + 300 }}>{plain(place.text.name).toUpperCase()}</text>{/if}
           </g>
         {/each}
@@ -510,6 +599,22 @@
           <g class="goal" in:blink|global={{ on: phase === 'points' }} transform="translate({goal.x.toFixed(1)} {goal.y.toFixed(1)})">
             <path d="M-11 -5V-11H-5M5 -11H11V-5M11 5V11H5M-5 11H-11V5" />
           </g>
+        {/if}
+        {#if phase !== 'wires'}
+          {#each mates as mate (mate.id)}
+            <g class="you mate" in:blink|global={{ on: phase === 'points' }} transform="translate({mate.x.toFixed(1)} {mate.y.toFixed(1)})">
+              <path d="M0 5L6 15H-6Z" />
+              <text y="28">{crowd(mate.names)}</text>
+            </g>
+          {/each}
+        {/if}
+        {#if phase !== 'wires'}
+          {#each flags as flag (flag.id)}
+            <g class="flag" style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
+              <path d="M0 -4V-46H16L12 -41L16 -36H0" />
+              {#each flag.lines.slice(0, 3) as text, index (index)}<text x="20" y={-37 - index * 13}>{text}</text>{/each}
+            </g>
+          {/each}
         {/if}
         {#if phase !== 'wires' && pin}
           <g class="you" in:blink|global={{ on: phase === 'points' }} transform="translate({pin.x.toFixed(1)} {pin.y.toFixed(1)})">
@@ -533,6 +638,7 @@
           <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
         {/if}
       </div>
+      <div class="side">
       {#if chosen && chosen.system === system}
         <div class="info chosen">
           <Tag text={chosen.kind.toUpperCase()} color={COLORS[chosen.kind]} />
@@ -541,11 +647,36 @@
           {#if chosen.radius}<span><i>RADIUS</i> {length(chosen.radius)}</span>{/if}
           {#if you && you.id !== chosen.id && you.system === chosen.system}
             <span><i>FROM YOU</i> {length(distance(you.at, chosen.at))}</span>
+            {#if distance(you.at, chosen.at) > 1e6}<Jump metres={distance(you.at, chosen.at)} />{/if}
           {/if}
+          {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
           <button onclick={() => visit(chosen)}>FOCUS</button>
           {#if chosen.site}<button onclick={() => enter(chosen)}>SURVEY AREA</button>{/if}
+          {#if app.view.session && app.view.activeOrg}
+            <div class="marks">
+              {#each board.of('marker').filter((entry) => entry.item === chosen.id) as entry (entry.id)}
+                {@const { kind, text, color } = mark(entry)}
+                <span><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {hhmm(entry.at)}</span>
+                  {#if entry.authorId === board.data.you || board.data.manage}<button aria-label="Remove mark" onclick={() => board.remove(entry.id)}>×</button>{/if}</span>
+              {/each}
+              <input maxlength="120" placeholder="Mark for the org: a note" aria-label="Note for the mark" bind:value={markText} />
+              <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} sees it here for two hours" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
+              {#if board.error}<span class="dim">{board.error}</span>{/if}
+            </div>
+          {/if}
         </div>
       {/if}
+      {#if mining && (seek || (fields.length && chosen.system === system))}
+        <Deposits
+          {mining}
+          {fields}
+          places={bearing}
+          bind:seek
+          onvisit={(id) => visit(map.byId.get(id))}
+          onbreak={(name) => openBreak(mining.elements.findLast((ore) => ore.text?.name === name)?.id ?? '')}
+        />
+      {/if}
+      </div>
       <span class="hint">DRAG turn · WHEEL zoom · DOUBLE-CLICK focus or survey{unsurveyed ? ` · Survey of ${plain(unsurveyed)} could not be loaded` : ''}</span>
       {#if surveyed && !survey}
         <div class="loading"><Scanning text="SURVEYING" small="測量中" /></div>
@@ -694,6 +825,36 @@
     text-anchor: middle;
     font-size: 13px;
   }
+  .flag {
+    pointer-events: none;
+  }
+  .flag path {
+    fill: var(--c);
+    stroke: var(--background);
+  }
+  .flag text {
+    fill: var(--c);
+    font-size: 13px;
+  }
+  .marks {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .marks button {
+    padding: 0 8px;
+  }
+  .kinds {
+    display: flex;
+    gap: 4px;
+  }
+  .mate path {
+    fill: var(--cyan);
+  }
+  .mate text {
+    fill: var(--cyan);
+  }
   .loading {
     position: absolute;
     inset: 0;
@@ -718,8 +879,36 @@
     border-left-color: var(--green);
     pointer-events: none;
   }
-  .chosen {
+  /* The picked place, then its rocks; the map stays draggable between and around them. */
+  .side {
+    position: absolute;
+    top: 4px;
     right: 0;
+    bottom: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    pointer-events: none;
+  }
+  .side > :global(*) {
+    pointer-events: auto;
+  }
+  .chosen {
+    background: var(--background);
+    position: static;
+    flex: none;
+    width: 270px;
+    max-width: none;
+  }
+  .holds {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 2;
+    pointer-events: none;
+  }
+  text.chance {
+    fill: var(--green);
   }
   .info b {
     font-size: 17px;

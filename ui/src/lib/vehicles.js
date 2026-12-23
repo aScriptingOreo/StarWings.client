@@ -14,18 +14,6 @@ export function matches(vehicle, query) {
   return words.every((word) => text.includes(word));
 }
 
-/** Who in the org owns each vehicle: id -> `[{ name, how, you }]`, from `orgFleet` (lib/store.svelte.js). */
-export function owners(shared) {
-  const out = {};
-  for (const member of shared?.members ?? []) {
-    for (const [id, how] of Object.entries(member.vehicles)) (out[id] ??= []).push({ name: member.name, how, you: member.discordId === shared.you });
-  }
-  return out;
-}
-
-/** Whether you share your fleet with the org now. */
-export const sharing = (shared) => Boolean(shared?.members?.some((member) => member.discordId === shared.you));
-
 const words = (name) => plain(name).toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter(Boolean);
 const within = (small, big) => small.every((word) => big.includes(word));
 
@@ -52,4 +40,44 @@ export function shopsFor(finder, list) {
     if (found.length === 1) out[vehicle.id] = found[0][0].offers.filter((offer) => offer.buy || offer.rent);
   }
   return out;
+}
+
+const MAKERS = /^(aegis( dynamics)?|anvil( aerospace)?|aopoa|argo( astronautics)?|banu|c\.?o\.?|cnou|consolidated outland|crusader( industries)?|drake( interplanetary)?|esperia|gatac( manufacture)?|greycat( industrial)?|kruger( intergalactic)?|mirai|misc|musashi industrial (&|and) starflight concern|origin( jumpworks)?|rsi|roberts space industries|tumbril( land systems)?|vanduul) /i;
+/** A ship's name without its maker and generation, so stores' and exports' shorter names fit too. */
+const bare = (name) => words(plain(name).trim().replace(MAKERS, '')).join(' ');
+const noMark = (name) => name.replace(/ mk (\d+|[iv]+)\b/, '');
+
+/**
+ * The ships an export of someone's RSI hangar names: `{ ids, unknown }`. Exports differ by tool and none is
+ * documented, so any JSON or CSV goes: every value (or column) that is exactly a vehicle's name counts, loaners
+ * don't. `unknown` are named entries that match none (skins, gear, ships not in the game files).
+ */
+export function hangarShips(text, list) {
+  const byName = new Map();
+  const put = (key, id) => byName.set(key, byName.has(key) && byName.get(key) !== id ? null : id); // null: could be either
+  list = [...new Map(list.map((one) => [one.text.name, one]).reverse()).values()].reverse(); // same name twice: the first
+  for (const { id, text: { name } } of list) put(bare(name), id);
+  const exact = new Set(byName.keys());
+  for (const { id, text: { name } } of list) if (!exact.has(noMark(bare(name)))) put(noMark(bare(name)), id);
+  const ids = new Set();
+  const unknown = new Set();
+  const see = (value) => {
+    const id = byName.get(bare(value)) ?? byName.get(noMark(bare(value)));
+    if (id) ids.add(id);
+    return Boolean(id);
+  };
+  const walk = (node) => {
+    if (typeof node === 'string') return void see(node);
+    if (!node || typeof node !== 'object' || node.loaner) return;
+    const before = ids.size;
+    const known = Object.values(node).some((value) => typeof value === 'string' && see(value));
+    if (!known && ids.size === before && typeof node.name === 'string') unknown.add(node.name);
+    Object.values(node).forEach(walk);
+  };
+  try {
+    walk(JSON.parse(text));
+  } catch {
+    text.split(/["',;\t\r\n]+/).forEach(see);
+  }
+  return { ids: [...ids], unknown: [...unknown] };
 }

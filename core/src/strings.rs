@@ -54,7 +54,25 @@ pub fn class_name(code: &str) -> Option<&'static str> {
         .filter(|part| !(part.len() > 6 && part.bytes().all(|byte| byte.is_ascii_digit())))
         .collect();
     let code = code.join("_");
-    get(&format!("vehicle_Name{code}")).or_else(|| get(&format!("item_Name{code}")))
+    let known = |code: &str| {
+        ["vehicle_Name", "item_Name", "item_Name_"]
+            .iter()
+            .find_map(|kind| get(&format!("{kind}{code}")))
+    };
+    // Some first colours are only named without their last numbers: `…_helmet_01_01_01` → `…_helmet_01`.
+    known(&code).or_else(|| {
+        let mut short = code.as_str();
+        while let Some((rest, tail)) = short.rsplit_once('_')
+            && tail.len() == 2
+            && tail.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            short = rest;
+            if let Some(name) = known(short) {
+                return Some(name);
+            }
+        }
+        None
+    })
 }
 
 pub fn build() -> Option<&'static str> {

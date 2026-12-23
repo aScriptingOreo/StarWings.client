@@ -5,9 +5,12 @@
   import SignIn from './pages/SignIn.svelte';
   import Pilot from './pages/Pilot.svelte';
   import OrgPicker from './pages/OrgPicker.svelte';
+  import Recap from './pages/Recap.svelte';
+  import Stash from './pages/Stash.svelte';
   import Me from './pages/Me.svelte';
   import Org from './pages/Org.svelte';
   import Intel from './pages/Intel.svelte';
+  import Ops from './pages/Ops.svelte';
   import Settings from './pages/Settings.svelte';
   import Tools from './pages/Tools.svelte';
   import Database from './pages/Database.svelte';
@@ -18,10 +21,13 @@
   import Scanning from './hud/Scanning.svelte';
   import { app, call, remembered, remember } from './lib/store.svelte.js';
   import { show } from './lib/move.js';
+  import { followLog } from './lib/marks.svelte.js';
+  import { board, followBoard } from './lib/board.svelte.js';
 
   const TABS = [
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
+    ['ops', 'OPS'],
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
     ['map', 'MAP'],
@@ -68,6 +74,10 @@
     picked = jump.tab;
     jump.tab = null;
   });
+  $effect(followLog);
+  $effect(followBoard);
+  // Requests waiting for you show on the tab.
+  let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'ops' ? `${name} (${board.waiting})` : name]) : TABS);
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
@@ -93,7 +103,7 @@
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? TABS : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? tabs : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
     <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
@@ -109,10 +119,14 @@
         {:else if !inOrg}
           <Pilot />
           <OrgPicker />
+          <Recap />
+          <Stash />
         {:else if tab === 'me'}
           <Me />
         {:else if tab === 'org'}
           <Org />
+        {:else if tab === 'ops'}
+          <Ops />
         {:else}
           <Settings />
         {/if}

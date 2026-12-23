@@ -8,11 +8,12 @@
   import Build from './Build.svelte';
   import Compare from './Compare.svelte';
   import Builds from './Builds.svelte';
-  import { app, liveFile, mapFile, openUrl, orgFleet, remember, remembered, setSettings } from '../lib/store.svelte.js';
+  import { app, liveFile, mapFile, openUrl, orgFleet, remember, remembered, setSettings, told } from '../lib/store.svelte.js';
   import { openPlace } from '../lib/missions.svelte.js';
   import { index } from '../lib/finder.js';
   import { unpack } from '../lib/site.js';
-  import { HOW, fleetOf, matches, owners, sharing, shopsFor } from '../lib/vehicles.js';
+  import { HOW, fleetOf, hangarShips, matches, shopsFor } from '../lib/vehicles.js';
+  import { owners, sharing } from '../lib/marks.js';
   import { shown as figure, slots, totals } from '../lib/loadout.js';
 
   // Every ship and ground vehicle (vehicles.json, server/data/vehicles.py), fetched when the page
@@ -78,12 +79,12 @@
   const share = (next) =>
     orgFleet(next)
       .then((answer) => ((shared = answer), (shareError = '')))
-      .catch((error) => (shareError = String(error)));
+      .catch((error) => (shareError = told(error)));
   $effect(() => {
     shared = null;
     if (org?.orgId) share(null);
   });
-  let held = $derived(owners(shared));
+  let held = $derived(owners(shared, 'vehicles'));
   let sharingNow = $derived(sharing(shared));
 
   const KEEP = { '': () => true, mine: (vehicle) => fleet[vehicle.id], org: (vehicle) => held[vehicle.id] };
@@ -108,6 +109,23 @@
     setSettings({ fleet: next });
     if (sharingNow) share(next);
   };
+  // Fill the fleet in from an export of the player's own RSI hangar. Marks already set stay as they are.
+  let imported = $state('');
+  async function importHangar(event) {
+    const [file] = event.currentTarget.files;
+    event.currentTarget.value = '';
+    if (!file) return;
+    const { ids, unknown } = hangarShips(await file.text(), list);
+    const fresh = ids.filter((id) => !fleet[id]);
+    if (fresh.length) {
+      const next = { ...fleet, ...Object.fromEntries(fresh.map((id) => [id, 'pledge'])) };
+      setSettings({ fleet: next });
+      if (sharingNow) share(next);
+    }
+    imported = ids.length
+      ? `${ids.length} ${ids.length === 1 ? 'ship' : 'ships'} found, ${fresh.length} newly marked as pledged.${unknown.length ? ` Not a ship here: ${unknown.slice(0, 8).join(', ')}${unknown.length > 8 ? ` and ${unknown.length - 8} more` : ''}.` : ''}`
+      : 'No ship names found in that file. Pick a JSON or CSV export of your hangar.';
+  }
   const claimText = ([wait, least, fee]) => `${minutes(wait)} wait · expedite ${fee.toLocaleString('en-US')} aUEC (${minutes(least)})`;
   const minutes = (value) => (value < 1 ? `${Math.round(value * 60)} s` : `${Math.round(value * 10) / 10} min`);
   const metres = (value) => `${Math.round(value * 10) / 10} m`;
@@ -140,6 +158,11 @@
               {#if org}<option value="org">Org fleet ({Object.keys(held).length})</option>{/if}
             </select>
           </div>
+          <label class="import" title="Pick a JSON or CSV export of your RSI hangar, made with a tool of your choice. It is read on this PC only.">
+            <input type="file" accept=".json,.csv,.txt" onchange={importHangar} />
+            <span>IMPORT MY HANGAR</span>
+          </label>
+          {#if imported}<p class="dim">{imported}</p>{/if}
           {#if org}
             <label class="check share" title="Members of {org.name} see what you marked as owned. Untick to take it back.">
               <input type="checkbox" checked={sharingNow} onchange={(event) => share(event.currentTarget.checked ? fleet : {})} />
@@ -298,6 +321,27 @@
     grid-template-columns: minmax(240px, 320px) 1fr;
     gap: 6px;
     align-items: start;
+  }
+  .import {
+    color: var(--amber);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .import input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+  .import span {
+    display: inline-block;
+    padding: 1px 8px;
+    border: 1px solid var(--orange);
+  }
+  .import:focus-within span,
+  .import:hover span {
+    border-color: var(--amber);
+    background: rgba(255, 153, 0, 0.15);
   }
   .filters {
     display: flex;

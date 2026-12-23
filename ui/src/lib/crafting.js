@@ -93,3 +93,22 @@ export function totals(materials) {
   }
   return [...sums.values()];
 }
+
+/**
+ * What a shopping list takes, by name: `[{ key, kind, text, quantity, quality }]` from `[{ count, materials }]`.
+ * Quality is the highest one any item on the list asks for, so one batch serves them all.
+ */
+export function needs(list) {
+  const sums = new Map();
+  for (const { count, materials } of list) {
+    for (const { kind, text, quantity, quality, minQuality } of materials) {
+      const key = `${kind}|${text.name}`;
+      const seen = sums.get(key) ?? { key, kind, text, quantity: 0, quality: 0 };
+      sums.set(key, { ...seen, quantity: seen.quantity + quantity * count, quality: Math.max(seen.quality, quality ?? 0, minQuality ?? 0) });
+    }
+  }
+  return [...sums.values()].sort((a, b) => a.text.name.localeCompare(b.text.name));
+}
+
+/** `0.08 SCU`, or `× 4` for items. */
+export const amount = ({ kind, quantity }) => (kind === 'resource' ? `${+quantity.toFixed(3)} SCU` : `× ${+quantity.toFixed(2)}`);

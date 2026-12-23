@@ -1,9 +1,10 @@
 //! Tails Star Citizen's `Game.log` for what the telemetry API doesn't carry (see `intel.rs`):
-//! crew channel, monitored space, accepted contracts and ship losses, kills and disconnects.
+//! monitored space, accepted contracts and ship losses, kills and disconnects.
 //! Patterns checked against build 13220821 (Nov 2026). Unknown lines are ignored.
+use crate::{places, strings};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -32,6 +33,8 @@ pub struct Presence {
     pub monitored: Option<bool>,
     pub location: Option<String>,
     pub qt_destination: Option<String>,
+    /// Always `None`: the log often misses people leaving a ship. The server still wants the key, and
+    /// older clients group whoever shares one.
     pub crew_channel: Option<String>,
     /// Round trip to the game server, from telemetry. Only sent to servers that accept it
     /// (`StarWing-Intel: 2`); older ones reject unknown keys.
@@ -75,11 +78,44 @@ pub struct LogIntel {
     pub missions: Vec<Mission>,
     /// Newest last. Only lines written after StarWing started reading the file.
     pub events: VecDeque<LogEvent>,
+    /// This game session so far. Stays on this PC.
+    pub tally: Tally,
+}
+
+/// What happened in one game session (one Game.log), for the recap on ME and for blueprint marks.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tally {
+    /// The log's first timestamp, ISO 8601 UTC.
+    pub started: String,
+    /// The log's last one; only set for past sessions (`history`).
+    pub ended: Option<String>,
+    pub accepted: u32,
+    /// Titles of the contracts completed, in order.
+    pub completed: Vec<String>,
+    pub failed: u32,
+    pub kills: Vec<String>,
+    pub losses: Vec<String>,
+    pub downs: u32,
+    /// Quantum jumps that reached the picked destination.
+    pub jumps: u32,
+    pub shards: u32,
+    /// Blueprints received, by the game's name.
+    pub blueprints: Vec<String>,
+    /// aUEC paid and taken at shop and commodity terminals.
+    pub spent: u64,
+    pub sold: u64,
 }
 
 #[derive(Default)]
 struct Parser {
     intel: LogIntel,
+    /// Ships already in the tally: one is logged disabled, then destroyed.
+    wrecks: HashSet<String>,
+    /// Accepted contracts by id, for the name of one that ends.
+    titles: HashMap<String, String>,
+    /// The last terminal deal (buying, aUEC): counted when sent, taken back if the shop refuses.
+    deal: Option<(bool, u64)>,
     /// False while replaying history: rebuild state, emit no events.
     live: bool,
 }
@@ -117,6 +153,15 @@ pub fn pretty(code: &str) -> String {
         .join(" ")
 }
 
+/// `AEGS_Gladius_PU_AI_CRIM_IK` → `AEGS_Gladius`: which AI flies it is no news, and only the bare ship has a name.
+fn airframe(class: &str) -> &str {
+    ["_PU_AI", "_AI_", "_GS_", "_Unmanned"]
+        .iter()
+        .filter_map(|mark| class.find(mark))
+        .min()
+        .map_or(class, |end| &class[..end])
+}
+
 impl Parser {
     fn event(&mut self, line: &str, key: String, kind: &str, text: String, who: Option<&str>) {
         if !self.live || self.intel.events.iter().any(|event| event.key == key) {
@@ -135,6 +180,9 @@ impl Parser {
     }
 
     fn line(&mut self, line: &str) {
+        if self.intel.tally.started.is_empty() {
+            self.intel.tally.started = clip(timestamp(line), 32);
+        }
         if line.contains("<SHUDEvent_OnNotification> Added notification \"") {
             self.notification(line);
         } else if line.contains("<AccountLoginCharacterStatus_Character>")
@@ -145,6 +193,7 @@ impl Parser {
             presence.geid = field(between(line, " geid ", " - "));
         } else if line.contains("<Join PU>") {
             self.intel.presence.shard = field(between(line, "shard[", "]"));
+            self.intel.tally.shards += 1;
         } else if line.contains("<RequestLocationInventory>") {
             self.intel.presence.location = field(between(line, "Location[", "]"));
         } else if line.contains("<Calculate Route>")
@@ -159,11 +208,30 @@ impl Parser {
         } else if line.contains("<Quantum Drive Arrived - Arrived at Final Destination>") {
             if let Some(destination) = self.intel.presence.qt_destination.take() {
                 self.intel.presence.location = Some(destination);
+                self.intel.tally.jumps += 1;
             }
         } else if line.contains("<MissionEnded>") {
             if let Some(id) = between(line, "mission_id ", " ") {
                 self.intel.missions.retain(|mission| mission.id != id);
+                let state = line.split("MISSION_STATE_").nth(1).unwrap_or_default();
+                let state = state.split(' ').next().unwrap_or_default();
+                self.mission_ended(line, id, state);
             }
+        } else if line.contains("> Sending SShop") {
+            // Prices are for the whole deal: 100 bottles at 7 read `client_price[700.000000]`.
+            let price = ["price[", "amount["]
+                .iter()
+                .find_map(|start| between(line, start, "]")?.parse::<f64>().ok());
+            if let Some(price) = price.filter(|price| (0. ..1e12).contains(price)) {
+                let buying = line.contains("BuyRequest");
+                self.deal = Some((buying, price as u64));
+                self.settle(|total, price| total + price);
+            }
+        } else if (line.contains("ShopFlowResponse") || line.contains("TransactionResponse"))
+            && !line.contains("result[Success]")
+        {
+            self.settle(u64::saturating_sub);
+            self.deal = None;
         } else if line.contains("<Vehicle Destroyed>") {
             self.vehicle_destroyed(line);
         } else if line.contains("<Channel Disconnected>") {
@@ -201,7 +269,10 @@ impl Parser {
             .trim_end_matches([' ', ':']);
         let key = |kind: &str| format!("{kind}:{}", timestamp(line));
         let presence = &mut self.intel.presence;
+        let tally = &mut self.intel.tally;
         match title {
+            "Incapacitated" => tally.downs += 1,
+            "Received Blueprint" => tally.blueprints.push(clip(detail, 160)),
             "Entering Armistice Zone - Combat Prohibited" => presence.armistice = Some(true),
             // The last known place stays: near it beats nothing when coordinating.
             "Leaving Armistice Zone - Caution Advised" => presence.armistice = Some(false),
@@ -210,21 +281,14 @@ impl Parser {
             _ if title.starts_with("Entered ") && title.ends_with(" Jurisdiction") => {
                 presence.jurisdiction = field(Some(&title[8..title.len() - 13]));
             }
-            // Channel names hold a colon (`Ship : owner`), so match the whole text.
-            _ if text.starts_with("You have joined channel '") => {
-                presence.crew_channel = field(between(text, "'", "'"));
-            }
-            _ if text.starts_with("You have left the channel '") => {
-                if presence.crew_channel == field(between(text, "'", "'")) {
-                    presence.crew_channel = None;
-                }
-            }
             "Standby, Local Emergency Services Are En Route" => {
                 let text = "Emergency services en route".into();
                 self.event(line, key("rescue"), "rescue", text, None);
             }
             "Contract Accepted" => {
+                tally.accepted += 1;
                 if let Some(id) = mission.map(|id| clip(id, 40)) {
+                    self.titles.insert(id.clone(), clip(detail, 160));
                     let missions = &mut self.intel.missions;
                     if !missions.iter().any(|mission| mission.id == id) {
                         if missions.len() == MAX_MISSIONS {
@@ -245,10 +309,6 @@ impl Parser {
                 let text = format!("Shared {detail}");
                 self.event(line, key("shared"), "contract", text, None);
             }
-            "Contract Complete" | "Contract Failed" | "Contract Abandoned" => {
-                let text = format!("{} {detail}", &title[9..]);
-                self.event(line, key("ended"), "contract", text, None);
-            }
             "New Objective" => {
                 let objective = Some(clip(detail, 160));
                 if let Some(found) = mission.and_then(|id| {
@@ -262,6 +322,40 @@ impl Parser {
             }
             _ => {}
         }
+    }
+
+    fn settle(&mut self, count: impl Fn(u64, u64) -> u64) {
+        if let Some((buying, price)) = self.deal {
+            let tally = &mut self.intel.tally;
+            let total = if buying {
+                &mut tally.spent
+            } else {
+                &mut tally.sold
+            };
+            *total = count(*total, price);
+        }
+    }
+
+    /// Alpha 5.0 shows no "Contract Complete" notification, but every version logs this.
+    fn mission_ended(&mut self, line: &str, id: &str, state: &str) {
+        // Each ends once; one never accepted here is a stage of another or someone else's.
+        let Some(title) = self.titles.remove(id) else {
+            return;
+        };
+        let tally = &mut self.intel.tally;
+        let word = match state {
+            "COMPLETED" => {
+                tally.completed.push(title.clone());
+                "Complete"
+            }
+            "FAILED" => {
+                tally.failed += 1;
+                "Failed"
+            }
+            _ => return,
+        };
+        let key = format!("ended:{id}");
+        self.event(line, key, "contract", format!("{word} {title}"), None);
     }
 
     fn vehicle_destroyed(&mut self, line: &str) {
@@ -280,6 +374,7 @@ impl Parser {
         let me = self.intel.presence.geid.clone();
         let me = me.as_deref();
         let mine = me.is_some() && (Some(owner) == me || driver == me);
+        let class = airframe(class);
         let ship = crate::strings::class_name(class).map_or_else(|| pretty(class), str::to_string);
         let wreck = if level == "1" {
             "disabled"
@@ -287,6 +382,16 @@ impl Parser {
             "destroyed"
         };
         let key = format!("ship:{id}:{level}");
+        let killed = !mine && me.is_some() && killer_id == me;
+        if (mine || killed) && self.wrecks.insert(id.to_string()) {
+            let tally = &mut self.intel.tally;
+            let list = if mine {
+                &mut tally.losses
+            } else {
+                &mut tally.kills
+            };
+            list.push(clip(&ship, 120));
+        }
         if mine {
             let (text, who) = if killer_id == me || killer_id == Some(owner) {
                 (format!("{ship} {wreck} ({reason})"), None)
@@ -294,7 +399,7 @@ impl Parser {
                 (format!("{ship} {wreck} by {killer}"), Some(killer))
             };
             self.event(line, key, "ship_lost", text, who);
-        } else if me.is_some() && killer_id == me {
+        } else if killed {
             let text = format!("{ship} {wreck}");
             self.event(line, key, "ship_kill", text, None);
         }
@@ -336,6 +441,167 @@ pub fn find_log() -> Option<PathBuf> {
         roots
     };
     newest_log(&roots)
+}
+
+/// Past game sessions, newest first: the game keeps the old logs in `logbackups` next to `Game.log`.
+pub fn history(log: Option<PathBuf>) -> Vec<Tally> {
+    let folder = log
+        .or_else(find_log)
+        .and_then(|log| Some(log.parent()?.join("logbackups")));
+    let files = folder.and_then(|folder| std::fs::read_dir(folder).ok());
+    let mut sessions: Vec<Tally> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|file| file.file_name().to_string_lossy().starts_with("Game"))
+        .filter_map(|file| session(&file.path()))
+        .collect();
+    sessions.sort_by(|a, b| b.started.cmp(&a.started));
+    sessions
+}
+
+/// An item last put into the storage of a landing zone or station, from the log's inventory moves.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Left {
+    /// The game's class code, and its name when the game text knows it.
+    pub item: String,
+    pub name: Option<String>,
+    pub place: String,
+    /// Moves in minus moves out: whole stacks count once, so it's a hint, not a stock.
+    pub count: u32,
+    /// The last move, ISO 8601 UTC.
+    pub at: String,
+}
+
+/// Where items were left, over every log the game still keeps, last moved first.
+pub fn stash(log: Option<PathBuf>) -> Vec<Left> {
+    let Some(log) = log.or_else(find_log) else {
+        return Vec::new();
+    };
+    let folder = log.parent().map(|parent| parent.join("logbackups"));
+    let mut files: Vec<_> = folder
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|file| file.file_name().to_string_lossy().starts_with("Game"))
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    files.sort();
+    let mut stash = Stash::default();
+    for path in files.into_iter().map(|(_, path)| path).chain([log]) {
+        if let Ok(bytes) = std::fs::read(path) {
+            stash.read(&String::from_utf8_lossy(&bytes));
+        }
+    }
+    stash.rows()
+}
+
+#[derive(Default)]
+struct Stash {
+    /// Storage id -> place code: the moves only name the id, the request before them the place.
+    places: HashMap<String, String>,
+    /// (storage id, item class) -> moves in minus moves out, and when last.
+    items: HashMap<(String, String), (i32, String)>,
+}
+
+impl Stash {
+    fn read(&mut self, text: &str) {
+        let mut asked = None;
+        for line in text.lines() {
+            if line.contains("<RequestLocationInventory>") {
+                asked = between(line, "Location[", "]");
+            } else if line.contains("<Add Inventory Management Move>") {
+                self.moved(line, asked);
+            }
+        }
+    }
+
+    fn moved(&mut self, line: &str, asked: Option<&str>) -> Option<()> {
+        let kind = between(line, "Type[", "]")?;
+        let storage = |field: &str| {
+            let (_, id) = between(line, field, "]")?.split_once(":Location:")?;
+            Some(id.to_string())
+        };
+        let (source, target) = (storage("SourceInventory["), storage("TargetInventory["));
+        for id in [&source, &target].into_iter().flatten() {
+            if let Some(place) = asked {
+                self.places.insert(id.clone(), place.to_string());
+            }
+        }
+        // "Store" names the storage an item from your hands goes into as its source.
+        let (id, step) = match (kind, source, target) {
+            ("Store", Some(id), _) => (id, 1),
+            ("Move" | "Stack", None, Some(id)) => (id, 1),
+            ("Move" | "Stack" | "Interaction" | "Drop", Some(id), None) => (id, -1),
+            _ => return None,
+        };
+        // One class, or several as `[[a] [b] ]`.
+        let classes = between(line, "ItemClass[", "] StoredEntity")?;
+        for class in classes
+            .split(['[', ']', ' '])
+            .filter(|class| !class.is_empty() && *class != "Default")
+        {
+            let row = self
+                .items
+                .entry((id.clone(), class.to_string()))
+                .or_default();
+            // What was there before the oldest log can be taken out too: never below none.
+            *row = ((row.0 + step).max(0), clip(timestamp(line), 32));
+        }
+        Some(())
+    }
+
+    fn rows(self) -> Vec<Left> {
+        let mut rows: Vec<Left> = self
+            .items
+            .into_iter()
+            .filter(|(_, (count, _))| *count > 0)
+            .filter_map(|((id, item), (count, at))| {
+                Some(Left {
+                    name: strings::class_name(&item).map(str::to_string),
+                    place: places::name(self.places.get(&id)?),
+                    count: count as u32,
+                    item,
+                    at,
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.item.cmp(&b.item)));
+        rows
+    }
+}
+
+/// One finished Game.log. None when nobody entered the universe in it.
+fn session(path: &Path) -> Option<Tally> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut parser = Parser::default();
+    let mut ended = "";
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.lines() {
+        parser.line(line);
+        // Continued lines can start with `<` too.
+        if timestamp(line).ends_with('Z') {
+            ended = timestamp(line);
+        }
+    }
+    let mut tally = parser.intel.tally;
+    tally.ended = Some(clip(ended, 32));
+    (tally.shards > 0).then_some(tally)
+}
+
+/// The player's rebinds (`actionmaps.xml`) of the install `log` belongs to, else the one
+/// `find_log` picks. Never written to.
+pub fn own_keybinds(log: Option<PathBuf>) -> Option<String> {
+    let log = log.or_else(find_log)?;
+    // Linux: the game's folders come in either case.
+    ["user/client", "USER/Client", "USER/client"]
+        .iter()
+        .find_map(|user| {
+            let file = format!("{user}/0/Profiles/default/actionmaps.xml");
+            std::fs::read(log.parent()?.join(file)).ok()
+        })
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Install folders the RSI Launcher has used, from its own log. It names
@@ -452,6 +718,8 @@ impl Tail {
             // A new game session truncated the log: start over, and it's all new.
             self.position = 0;
             self.partial.clear();
+            parser.wrecks.clear();
+            parser.titles.clear();
             parser.intel = LogIntel {
                 source: parser.intel.source.take(),
                 ..LogIntel::default()
@@ -563,6 +831,31 @@ mod tests {
     }
 
     #[test]
+    fn tally_counts_a_session() {
+        const BLUEPRINT: &str = r#"<2026-11-26T06:34:12.044Z> [Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: Skarnov "Raider Camo" Rifle: " [82] to queue. New queue size: 4, MissionId: [00000000-0000-0000-0000-000000000000], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]
+<2026-11-26T06:35:00.000Z> [Notice] <CEntityComponentShopUIProvider::SendShopBuyRequest> Sending SShopBuyRequest - playerId[1001] shopId[2] shopName[SCShop_Cargo_Office] kioskId[3] client_price[700.000000] itemClassGUID[72b91153-5a3e-4d71-af5c-f6c57ea2891a] itemName[Drink_bottle_cruz_01_lux_a] quantity[100]  [Team_CoreGameplayFeatures][Shops][UI]
+<2026-11-26T06:35:01.000Z> [Notice] <CEntityComponentShopUIProvider::RmShopFlowResponse> Received ShopFlowResponse - playerId[1001] shopId[2] shopName[SCShop_Cargo_Office] kioskId[3] kioskState[BuyRequestProcessing] result[Success] type[Buying] [Team_CoreGameplayFeatures][Shops][UI]
+<2026-11-26T06:36:00.000Z> [Notice] <CEntityComponentCommodityUIProvider::SendCommodityBuyRequest> Sending SShopCommodityBuyRequest - playerId[1001] shopId[4] shopName[SCShop_Admin_lt_base_g] kioskId[5] price[22200.000000] shopPricePerCentiSCU[2.312420] resourceGUID[b999ef65-35be-45bf-908a-5eac6e06ba12] autoLoading[1] quantity[9600.000000 cSCU] Cargo Box Data: boxSize[24.000000] | unitAmount[4] [Team_CoreGameplayFeatures][Shops][UI]
+<2026-11-26T06:36:09.000Z> [Error] <CEntityComponentCommodityUIProvider::RmToken_CommodityTransactionResponse> Commodity Transaction Response Error - playerId[1001] result[CargoCreationFailed] type[Buying] [Team_CoreGameplayFeatures][Shops]
+<2026-11-26T06:37:00.000Z> [Notice] <CEntityComponentCommodityUIProvider::SendCommoditySellRequest> Sending SShopCommoditySellRequest - playerId[1001] shopId[6] shopName[SCShop_Admin_lt_base_g] kioskId[7] amount[29248.000000] resourceGUID[b999ef65-35be-45bf-908a-5eac6e06ba12] autoLoading[1] quantity[160] transactionMode[CargoGrid] Cargo Box Data:  [boxSize[16] | unitAmount[4]] [Team_CoreGameplayFeatures][Shops][UI]
+"#;
+        let mut parser = Parser::default();
+        for text in [HISTORY, LIVE, BLUEPRINT] {
+            parse(&mut parser, text);
+        }
+        let tally = &parser.intel.tally;
+        assert_eq!(tally.started, "2026-11-26T05:18:30.776Z");
+        assert_eq!((tally.accepted, tally.shards, tally.downs), (2, 1, 1));
+        assert_eq!(tally.jumps, 1);
+        // The refused commodity deal doesn't count.
+        assert_eq!((tally.spent, tally.sold), (700, 29_248));
+        assert_eq!(tally.completed, ["Deliver Cargo"]);
+        // Each wreck once, however many lines it gets.
+        assert_eq!((tally.kills.len(), tally.losses.len()), (1, 1));
+        assert_eq!(tally.blueprints, ["Skarnov \"Raider Camo\" Rifle"]);
+    }
+
+    #[test]
     fn replay_rebuilds_state_without_events() {
         let mut parser = Parser::default();
         parse(&mut parser, HISTORY);
@@ -577,8 +870,8 @@ mod tests {
         assert_eq!(intel.presence.location.as_deref(), Some("Nyx_Levski"));
         assert_eq!(intel.presence.armistice, Some(true));
         assert_eq!(
-            intel.presence.crew_channel.as_deref(),
-            Some("RSI Constellation Mk V Centaurus : PilotOne")
+            intel.presence.crew_channel, None,
+            "joining a ship's channel says nothing"
         );
         assert_eq!(
             intel.missions,
@@ -633,7 +926,7 @@ mod tests {
                     "RSI Constellation Mk5 Centaurus destroyed by Raider",
                     Some("Raider")
                 ),
-                ("ship_kill", "CRUS Starlifter A2 PU AI CRIM destroyed", None),
+                ("ship_kill", "CRUS Starlifter A2 destroyed", None),
                 ("rescue", "Emergency services en route", None),
                 ("disconnect", "Disconnected: Connection timed out", None),
             ]
@@ -700,6 +993,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn stash_follows_items_in_and_out_of_storage() {
+        let line = |minute: u32, kind: &str, from: &str, to: &str, class: &str| {
+            format!(
+                "<2026-12-02T17:{minute:02}:00.000Z> [Notice] <Add Inventory Management Move> New Request[1] Player[me] Type[{kind}] SourceInventory[{from}] TargetInventory[{to}] ItemClass[{class}] StoredEntity[NULL] LocallyDetached[No] [Team_CoreGameplayFeatures][Inventory]\n"
+            )
+        };
+        let (bag, base) = ("961184888919:Container:0", "204771962663:Location:17");
+        let mut text = String::from(
+            "<2026-12-02T17:00:00.000Z> [Notice] <RequestLocationInventory> Player[me] requested inventory for Location[Stanton1_Lorville] [Inventory]\n",
+        );
+        text += &line(1, "Move", bag, base, "[gun_a] [mag_b] [mag_b] ");
+        text += &line(2, "Store", base, "INVALID", "helmet_c");
+        text += &line(3, "Interaction", base, "INVALID", "gun_a");
+        text += &line(4, "Drop", base, "INVALID", "never_seen");
+        text += &line(5, "Move", base, base, "helmet_c");
+        text += &line(6, "Move", bag, bag, "helmet_c");
+        let mut stash = Stash::default();
+        stash.read(&text);
+        let rows: Vec<_> = stash
+            .rows()
+            .into_iter()
+            .map(|row| (row.item, row.count, row.place, row.at))
+            .collect();
+        let place = places::name("Stanton1_Lorville");
+        let at = |minute| format!("2026-12-02T17:0{minute}:00.000Z");
+        assert_eq!(
+            rows,
+            [
+                ("helmet_c".into(), 1, place.clone(), at(2)),
+                ("mag_b".into(), 2, place, at(1)),
+            ]
+        );
+    }
+
+    /// `cargo test -p starwing-core real_stash -- --ignored --nocapture`: what your own logs yield.
+    #[test]
+    #[ignore]
+    fn real_stash() {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            strings::init(&PathBuf::from(appdata).join("dev.starwing.desktop/strings"));
+        }
+        for row in stash(None) {
+            println!("{row:?}");
+        }
+    }
+
     /// `cargo test real_log -- --ignored --nocapture` prints what your own Game.log yields.
     #[test]
     #[ignore]
@@ -709,5 +1049,10 @@ mod tests {
         tail.parser.live = true;
         tail.poll().unwrap();
         println!("{:#?}", tail.parser.intel);
+        let past = history(None);
+        println!("{} past sessions", past.len());
+        for tally in past.iter().take(8) {
+            println!("{tally:?}");
+        }
     }
 }

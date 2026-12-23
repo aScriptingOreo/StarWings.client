@@ -1,5 +1,5 @@
 // missions.json (from the server), shared by MISSIONS and the contract lines in intel.
-import { app, gameData, remember, remembered } from './store.svelte.js';
+import { app, gameData, keep, remember, remembered } from './store.svelte.js';
 import { plain } from './markup.js';
 
 let pack = $state(null);
@@ -75,7 +75,7 @@ export const percent = (share) => `${share < 0.1 ? +(share * 100).toFixed(1) : M
  * A jump to another tab: App.svelte takes `tab`, Database `page`, Missions `mission` (from a contract
  * line) or `chip` (from FINDER), StarMap `place`.
  */
-export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null });
+export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null, request: null });
 function openMissions() {
   jump.page = 'missions';
   jump.tab = 'database';
@@ -94,10 +94,22 @@ export function openPlace(id) {
   jump.place = id;
   jump.tab = 'map';
 }
+/** Ask the org for a craft: OPS with this blueprint filled in. */
+export function openRequest(blueprint) {
+  jump.request = blueprint;
+  jump.tab = 'ops';
+}
 /** A recipe in TOOLS > CRAFTING, which open on what they remember. */
 export function openBlueprint(id) {
   remember('toolsTab', 'craft');
   remember('craftBlueprint', id);
+  jump.tab = 'tools';
+}
+
+/** An ore in TOOLS > BREAK ROCK, by its id. */
+export function openBreak(ore) {
+  remember('toolsTab', 'break');
+  if (ore) keep('toolsOre', ore);
   jump.tab = 'tools';
 }
 

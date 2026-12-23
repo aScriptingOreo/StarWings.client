@@ -294,12 +294,11 @@ article[data-plate-kind] > .plate {
 }
 
 /* Windows "Show animations" off: cues still land, they just don't move. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    animation-delay: 0ms !important;
-  }
+.calm *,
+.calm *::before,
+.calm *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition: none !important;
 }

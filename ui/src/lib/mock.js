@@ -68,6 +68,7 @@ const actor = (extra) => ({
 
 const presence = (place, extra = {}) => ({ shard: 'pub_use1b_13165946_110', armistice: false, place, qt: null, ping: 165, serverFps: 30, ...extra });
 const missions = [{ id: 'm1', title: 'Yellow Level Contract: Routine Patrol <EM4>[100 Rep] [BP]*</EM4>', objective: 'Rendezvous with ship', acceptedAt: new Date(Date.now() - 25 * 60_000).toISOString() }];
+const hauling = (id, title, objective) => [{ id, title, objective, acceptedAt: new Date(Date.now() - 12 * 60_000).toISOString() }];
 const event = (kind, text, minutes, who = null) => ({
   at: new Date(Date.now() - minutes * 60_000).toISOString(),
   key: `${kind}-${minutes}`,
@@ -75,6 +76,11 @@ const event = (kind, text, minutes, who = null) => ({
   text,
   who,
 });
+
+if (new URLSearchParams(location.search).has('timers')) {
+  localStorage.setItem('hangarMark', JSON.stringify({ opened: Date.now() - 100 * 60_000 }));
+  localStorage.setItem('timers', JSON.stringify([{ id: 'r', name: 'Refinery: Quantanium', ends: Date.now() + 5_000_000 }, { id: 'c', name: 'Gladius claim', ends: Date.now() - 100_000 }]));
+}
 
 export function mock() {
   const member = (memberId, displayName, hud, place, extra = {}) => ({
@@ -119,10 +125,10 @@ export function mock() {
       connection: 'connected',
       orgView: true,
       members: [
-        member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon', crew: 'Constellation : zeOreo' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38 }), stale: new URLSearchParams(location.search).has('stale') }),
-        member('gunner', 'Remlco', ship({ role: 'Gunner', crewHealth: 64 }), 'Crusader', { presence: presence('Crusader', { crew: 'Constellation : zeOreo' }) }),
-        member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', presence: presence('Port Olisar', { ping: 245 }) }),
+        member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
+        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: 'Orison_LOC', shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38 }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
+        member('gunner', 'Remlco', new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector' }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville' }) }),
+        member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
         member('idle', 'Meistermind', null, null, { wingId: null }),
       ],
       feed: [
@@ -159,6 +165,10 @@ export function mock() {
       }),
       missions,
       logSource: 'D:\\StarCitizen\\LIVE\\Game.log',
+      tally: {
+        started: new Date(Date.now() - 95 * 60_000).toISOString(), ended: null, accepted: 5, completed: ['Criminal Clear Out', 'Remove Hostile Forces', 'Remove Hostile Forces'],
+        failed: 1, kills: ['Anvil Arrow', 'Anvil Arrow', 'Aegis Gladius', 'RSI Constellation Andromeda'], losses: ['Anvil F7C Hornet Mk II'], downs: 1, jumps: 4, spent: 46_950, sold: 211_300, shards: 1, blueprints: ['10-Series Greatsword Cannon'],
+      },
     },
     settings: {
       server: 'https://starwing.dev',
@@ -170,6 +180,10 @@ export function mock() {
         chrono: { on: true, x: 0.5, y: 0.02, scale: 1 },
         chat: { on: true, x: 0.02, y: 0.98, scale: 1 },
         ready: { on: true, x: 0.5, y: 0.3, scale: 1 },
+        alerts: { on: true, x: 0.5, y: 0.72, scale: 1 },
+        materials: { on: new URLSearchParams(location.search).has('materials'), x: 0.98, y: 0.5, scale: 1 },
+        notes: { on: new URLSearchParams(location.search).has('notes'), x: 0.98, y: 0.25, scale: 1 },
+        timers: { on: new URLSearchParams(location.search).has('timers'), x: 0.98, y: 0.98, scale: 1 },
       },
       hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N' },
       hudBackgroundTransparency: Number(new URLSearchParams(location.search).get('clear') ?? 0.2),
@@ -184,6 +198,8 @@ export function mock() {
       showOverlay: true,
       closeToTray: true,
       fleet: {},
+      blueprints: {},
+      alerts: new URLSearchParams(location.search).has('alerts') ? { quantum: 95, hydrogen: 95, hull: 95 } : {}, // `#overlay` with `?alerts`
     },
     // `#overlay?mode=layout` previews the overlay's other modes.
     overlayMode: new URLSearchParams(location.search).get('mode') ?? 'passive',

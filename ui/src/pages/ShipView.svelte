@@ -5,7 +5,7 @@
   import { scene } from '../lib/scene.js';
 
   /**
-   * One vehicle's model (server/data/vehicles.py), drawn like the survey's buildings (lib/scene.js):
+   * One vehicle's model (server/data/vehicles.py) or crate's (crates.py), drawn like the survey's buildings (lib/scene.js):
    * flat orange solids with outlines. Left drag turns it, right drag moves it, the wheel zooms.
    * `mesh` comes unpacked (`unpack` in lib/site.js). Keyed by the vehicle, so it never changes here.
    */
@@ -20,14 +20,26 @@
     return { part, half: Math.hypot(...packed.size) / 2 + 1, middle };
   });
 
+  // A crate's steps are centimetres: outlines from smaller jumps than a building's.
+  const edge = untrack(() => Math.min(0.12, Math.max(...packed.size) * 0.012));
+
   let width = $state(0);
   let tall = $state(0);
   let canvas;
   let stage3d = null;
   let failed = $state(false);
   let camera = $state.raw({ ...START, target: middle, scale: 1 });
-  // Scale 1 fits the longest side across the view (a turned model may reach a little past it).
-  let fit = $derived(Math.max(0.01, (Math.min(width, tall) / Math.max(...packed.size)) * 1.1));
+  // Scale 1 fits the model as it stands at first.
+  const [across, high] = untrack(() => {
+    const flat = { ...START, target: middle, scale: 1 };
+    let [x, y] = [0, 0];
+    for (let at = 0; at < mesh.points.length; at += 3) {
+      const spot = project(flat, [mesh.points[at], mesh.points[at + 1], mesh.points[at + 2]]);
+      [x, y] = [Math.max(x, Math.abs(spot.x)), Math.max(y, Math.abs(spot.y))];
+    }
+    return [x * 2, y * 2];
+  });
+  let fit = $derived(Math.max(0.01, Math.min(width / across, tall / high) * 0.92));
   let view = $derived({ ...camera, scale: camera.scale * fit });
   let bar = $derived(nice(90 / (view.scale || 1)));
 
@@ -38,7 +50,7 @@
   });
   $effect(() => {
     if (!stage3d || !width) return;
-    stage3d.draw({ view, width, tall, half, ground: 0, contour: 0, grow: () => 1, hidden: () => false, hovered: null });
+    stage3d.draw({ view, width, tall, half, ground: 0, contour: 0, grow: () => 1, hidden: () => false, hovered: null, edge });
   });
 
   // Same handling as Interior.svelte: what's under the pointer stays under it.

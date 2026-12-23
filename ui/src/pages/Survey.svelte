@@ -1,10 +1,11 @@
 <script>
+  import { calm } from '../lib/calm.svelte.js';
   import { onMount, untrack } from 'svelte';
   import Tag from '../hud/Tag.svelte';
   import { plain } from '../lib/markup.js';
   import { anchored, declutter, project, unproject } from '../lib/map.js';
   import { blink, typing } from '../lib/mapfx.js';
-  import { boxOf, contours, drawable, ground, nice, extent, partsOf, spacing, tiles } from '../lib/site.js';
+  import { boxOf, contours, crowd, drawable, framing, ground, nice, extent, partsOf, spacing, tiles } from '../lib/site.js';
   import { scene } from '../lib/scene.js';
 
   /**
@@ -29,6 +30,7 @@
   };
   const NAMED = ['pad', 'cargo', 'building', 'power', 'defence']; // labelled, in this order
   const LABELS = 14;
+  const TILT = { yaw: 0.5, pitch: 0.75 };
   const DRY = '#c79600'; // contours above the sea, and below it
   const WET = '#1f5cd6';
 
@@ -43,7 +45,9 @@
     const side = ({ box }, axis) => box.high[axis] - box.low[axis];
     const weigh = (part) => Math.max(side(part, 0), side(part, 1), side(part, 2)) + 0.1;
     // All of it has to fit, however far it spreads.
-    const { middle: center, half } = extent(framed.map((part) => part.box));
+    // A region has ground alone: its corners frame it.
+    const corners = () => [{ low: [...terrain[0][0].slice(0, 2), 0], high: [...terrain.at(-1).at(-1).slice(0, 2), 0] }];
+    const { middle: center, half } = extent(framed.length ? framed.map((part) => part.box) : corners());
     if (!space) center[2] = 0;
     for (const part of parts) {
       [part.x, part.y] = [part.x - center[0], part.y - center[1]];
@@ -92,10 +96,14 @@
     return z[Math.floor(z.length / 2)] ?? 0;
   })();
 
-  // Where the view starts: all of the place, or of an area the site that was picked, with the rest around it.
+  // Where the view starts: where most of the place stands, or of an area the site that was picked, with the rest around it.
   const start = untrack(() => {
     const own = sited.find(({ id }) => id === place.id);
-    if (!own) return { target: [0, 0, middle], scale: 0 };
+    if (!own) {
+      const built = drawn.filter((part) => shapes[part.shape].kind !== 'rock');
+      const seen = built.length ? built : drawn;
+      return seen.length ? { ...framing(TILT, crowd(seen).map((part) => [part, null]), shapes), scale: 0 } : { target: [0, 0, middle], scale: 0 };
+    }
     const away = (part, { at }) => Math.hypot(part.middle[0] - at[0], part.middle[1] - at[1]);
     const near = drawn.filter((part) => away(part, own) < 1500 && sited.every((other) => away(part, own) <= away(part, other)));
     if (!near.length) return { target: own.at, scale: half / 500 };
@@ -109,11 +117,13 @@
   let stage3d = null;
   let failed = $state(false); // no WebGL 2 here
   let off = $state([]); // kinds hidden
-  let camera = $state.raw({ yaw: 0.5, pitch: 0.75, ...start });
+  let camera = $state.raw({ ...TILT, ...start });
   let hovered = $state(null);
   let built = $state(0); // 0–1, how far the print-in got
   let fit = $derived(Math.min(width, tall) / 2 / (half * 1.08));
-  let view = $derived({ ...camera, scale: (camera.scale || 1) * fit });
+  // Until you zoom, where most is built fills the view.
+  let zoomed = $derived(camera.scale || (start.room ? Math.max(1, (Math.min((width - 60) / 2 / start.room[0], (tall - 60) / 2 / start.room[1]) * 0.94) / fit) : 1));
+  let view = $derived({ ...camera, scale: zoomed * fit });
 
   onMount(() => {
     // The hole in the middle of such a place: the ground isn't drawn over it.
@@ -123,7 +133,7 @@
     failed = !stage3d;
     const start = performance.now();
     let frame = requestAnimationFrame(function step(now) {
-      built = Math.min(1, (now - start) / 1500);
+      built = calm() ? 1 : Math.min(1, (now - start) / 1500);
       if (built < 1) frame = requestAnimationFrame(step);
     });
     return () => {
@@ -230,12 +240,12 @@
     const wheel = (event) => {
       event.preventDefault();
       // Zooming out past the whole place goes back to the map.
-      if (event.deltaY > 0 && (camera.scale || 1) <= 0.5) return onback();
+      if (event.deltaY > 0 && zoomed <= 0.5) return onback();
       const at = pointer(event, node);
       // One look for as long as the pointer rests: the spot stays under it.
       if (drag) aim = { at, point: drag.point };
       else if (!aim || Math.hypot(aim.at.x - at.x, aim.at.y - at.y) > 2) aim = { at, point: hit(at) ?? unproject(view, { ...at, depth: 0 }) };
-      const scale = Math.min(Math.max(40, half / 20), Math.max(0.5, (camera.scale || 1) * Math.exp(-event.deltaY * 0.0015)));
+      const scale = Math.min(Math.max(40, half / 20), Math.max(0.5, zoomed * Math.exp(-event.deltaY * 0.0015)));
       const spot = project(view, aim.point);
       const next = { ...camera, scale };
       camera = { ...next, target: anchored({ ...next, scale: scale * fit }, aim.point, { ...spot, depth: (spot.depth * scale * fit) / view.scale }) };
@@ -302,7 +312,7 @@
     <b>{plain(place.text.name)}</b>
     {#if failed}<span class="dim">Surveys need WebGL 2, which this PC doesn't offer.</span>{/if}
     {#if here}<span class="here">You are in this area</span>{/if}
-    <span class="dim">{drawn.length} parts{land ? ` · contours every ${every} m` : ''}</span>
+    <span class="dim">{drawn.length ? `${drawn.length} parts` : 'ground only'}{land ? ` · contours every ${every} m` : ''}</span>
     <button onclick={onback}>BACK TO MAP</button>
     {#if doors.length === 1}
       <button onclick={doors[0].open}>GO INSIDE</button>

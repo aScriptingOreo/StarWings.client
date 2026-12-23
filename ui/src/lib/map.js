@@ -12,7 +12,11 @@ export function merge(systems, bodies) {
   const details = new Map(Object.values(bodies).flatMap((file) => file.places.map((place) => [place.id, place])));
   return Object.entries(systems).flatMap(([system, file]) => [
     ...file.places.map((place) => ({ ...place })),
-    ...file.index.map((place) => ({ ...place, ...(details.get(place.id) ?? { pos: [0, 0, 0], loose: true }), system })),
+    // `ground`: a close-up of ground alone (a planet's regions).
+    ...file.index.map((place) => {
+      const found = details.get(place.id) ?? { pos: [0, 0, 0], loose: true };
+      return { ...place, ...found, ...(found.ground && { site: found.ground }), system };
+    }),
   ]);
 }
 

@@ -6,7 +6,12 @@ mod hotkeys;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
-use starwing_core::{auth::OrgAction, datapack, live::Command, strings};
+use starwing_core::{
+    auth::{Api, BoardChange, OrgAction},
+    datapack, gamelog,
+    live::Command,
+    strings,
+};
 use std::{sync::Mutex, time::Duration};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Window,
@@ -148,9 +153,14 @@ fn main() {
             open_telemetry_setup,
             open_url,
             game_data,
+            own_keybinds,
+            log_history,
+            log_stash,
             map_file,
             org_fleet,
+            org_blueprints,
             org_builds,
+            org_board,
             live_file,
             sync_data,
             close_window,
@@ -788,6 +798,57 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
         .flatten()
 }
 
+/// The player's own rebinds, as the game saved them (read only); null without a game install.
+#[tauri::command]
+async fn own_keybinds(state: tauri::State<'_, Shared>) -> Result<Option<String>, ()> {
+    let log = state.lock().expect("core lock").log_source();
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::own_keybinds(log));
+    Ok(read.await.ok().flatten())
+}
+
+/// Past game sessions from the old logs the game keeps (read only), newest first.
+#[tauri::command]
+async fn log_history(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Tally>, ()> {
+    let log = state.lock().expect("core lock").log_source();
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::history(log));
+    Ok(read.await.unwrap_or_default())
+}
+
+/// Where your gear was left, from the inventory moves in those logs and this session's.
+#[tauri::command]
+async fn log_stash(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Left>, ()> {
+    let log = state.lock().expect("core lock").log_source();
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::stash(log));
+    Ok(read.await.unwrap_or_default())
+}
+
+/// The server, your session and the active org; `None` without an org or a link to the server.
+async fn org_access(state: &tauri::State<'_, Shared>) -> Option<(Api, String, String)> {
+    let (access, org) = {
+        let core = state.lock().expect("core lock");
+        (core.data_access(), core.active_org_id())
+    };
+    let ((api, token), org) = (access?, org?);
+    let token = state::token_or_saved(&api, token).await?;
+    Some((api, token, org))
+}
+
+/// The active org's board (requests, needs, stock, refinery jobs, map markers), after one change.
+/// `None` without an org or a link to the server.
+#[tauri::command]
+async fn org_board(
+    state: tauri::State<'_, Shared>,
+    change: Option<BoardChange>,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some((api, token, org)) = org_access(&state).await else {
+        return Ok(None);
+    };
+    api.board(&token, &org, change)
+        .await
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
 /// The active org's build library, after publishing a build or taking one down (ops and up).
 /// `None` without an org or a link to the server.
 #[tauri::command]
@@ -796,14 +857,7 @@ async fn org_builds(
     publish: Option<serde_json::Value>,
     remove: Option<String>,
 ) -> Result<Option<serde_json::Value>, String> {
-    let (access, org) = {
-        let core = state.lock().expect("core lock");
-        (core.data_access(), core.active_org_id())
-    };
-    let (Some((api, token)), Some(org)) = (access, org) else {
-        return Ok(None);
-    };
-    let Some(token) = state::token_or_saved(&api, token).await else {
+    let Some((api, token, org)) = org_access(&state).await else {
         return Ok(None);
     };
     api.builds(&token, &org, publish, remove)
@@ -819,17 +873,27 @@ async fn org_fleet(
     state: tauri::State<'_, Shared>,
     share: Option<serde_json::Value>,
 ) -> Result<Option<serde_json::Value>, String> {
-    let (access, org) = {
-        let core = state.lock().expect("core lock");
-        (core.data_access(), core.active_org_id())
-    };
-    let (Some((api, token)), Some(org)) = (access, org) else {
+    org_shares(state, ("fleet", "vehicles"), share).await
+}
+
+/// The same for blueprint marks (`share`: blueprint id -> "owned" | "want").
+#[tauri::command]
+async fn org_blueprints(
+    state: tauri::State<'_, Shared>,
+    share: Option<serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    org_shares(state, ("blueprints", "blueprints"), share).await
+}
+
+async fn org_shares(
+    state: tauri::State<'_, Shared>,
+    kind: (&str, &str),
+    share: Option<serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some((api, token, org)) = org_access(&state).await else {
         return Ok(None);
     };
-    let Some(token) = state::token_or_saved(&api, token).await else {
-        return Ok(None);
-    };
-    api.fleet(&token, &org, share)
+    api.shares(&token, &org, kind, share)
         .await
         .map(Some)
         .map_err(|error| error.to_string())

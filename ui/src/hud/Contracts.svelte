@@ -1,8 +1,10 @@
 <script>
   import Tag from './Tag.svelte';
   import Rich from './Rich.svelte';
+  import { plain } from '../lib/markup.js';
   import { groupContracts, hhmm } from '../lib/hud.js';
   import { typed } from '../lib/move.js';
+  import { marks } from '../lib/marks.svelte.js';
   import { missionPack, missionsFor, dropsOf, percent, openMission } from '../lib/missions.svelte.js';
 
   /** Contracts and who's on them, from [{ name, missions }]. */
@@ -40,7 +42,8 @@
         if (!seen || (drop.share ?? 0) > (seen.share ?? 0)) drops.set(key, drop);
       }
     }
-    return { mission: found[0], count: found.length, drops: [...drops.values()], rep: found[0].rep, aUEC: found[0].aUEC };
+    const wanted = [...drops.values()].filter((drop) => drop.bp && marks()[drop.id] === 'want');
+    return { wanted, mission: found[0], count: found.length, drops: [...drops.values()], rep: found[0].rep.filter((one) => one.amount), aUEC: found[0].aUEC };
   }
 
   function enter(event, found) {
@@ -62,6 +65,7 @@
         onmouseenter={(event) => enter(event, found)} onmouseleave={() => (hover = null)}>
         <Rich text={mission.title} upper />
       </span>
+      {#if found.wanted.length}<span title="Can drop {found.wanted.map((drop) => plain(drop.name)).join(', ')}, which you want"><Tag text="WANTED BP" color="var(--cyan)" size={10} /></span>{/if}
     {:else}
       <span class="title"><Rich text={mission.title} upper /></span>
     {/if}
@@ -80,6 +84,7 @@
     <div class="list" bind:this={list}>
     {#each found.drops as drop, index (index)}
       <div class="drop">
+        {#if drop.bp && marks()[drop.id]}<Tag text={marks()[drop.id] === 'want' ? 'WANT' : 'OWNED'} color={marks()[drop.id] === 'want' ? 'var(--cyan)' : 'var(--green)'} size={10} />{/if}
         {#if drop.bp}
           <Tag text="BP" color="var(--amber)" size={10} />
           <span class="name"><Rich text={drop.name} /></span>

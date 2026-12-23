@@ -4,7 +4,6 @@
   import Cards from '../hud/Cards.svelte';
   import Notice from '../hud/Notice.svelte';
   import { app } from '../lib/store.svelte.js';
-  import { shipGroups } from '../lib/hud.js';
 
   /** You plus wingmates in game, one line each (or full cards when "Detailed overlay" is on). */
   let { background } = $props();
@@ -46,12 +45,10 @@
   {#if view.settings.overlayDetailed}
     <Cards {people} {background} column appearing />
   {:else}
-    {#each shipGroups(people) as group (group[0].key)}
-      {#each group as person, position (person.key)}
-        <!-- Your own row never warns about your own shard. -->
-        <Row name={person.name} hud={person.hud} presence={person.presence} {background}
-          myShard={person.key === 'you' ? null : view.local.presence.shard} crew={position > 0} stale={person.stale} />
-      {/each}
+    {#each people as person (person.key)}
+      <!-- Your own row never warns about your own shard. -->
+      <Row name={person.name} hud={person.hud} presence={person.presence} {background}
+        myShard={person.key === 'you' ? null : view.local.presence.shard} stale={person.stale} />
     {/each}
   {/if}
   {#if wing && wing.connection !== 'connected'}

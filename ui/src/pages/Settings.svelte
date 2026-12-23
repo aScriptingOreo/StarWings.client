@@ -3,8 +3,10 @@
   import Status from '../hud/Status.svelte';
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
+  import { calm, setCalm } from '../lib/calm.svelte.js';
   import { app, appVersion, call, openUrl, setSettings } from '../lib/store.svelte.js';
   import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
+  import { GAUGES, limitsOf } from '../lib/alerts.js';
 
   let view = $derived(app.view);
   let settings = $derived(view.settings);
@@ -66,6 +68,10 @@
   {/if}
   {@render slider('App zoom', 'uiZoom', 0.5, 2, 0.05)}
   <label class="check">
+    <input type="checkbox" checked={calm()} onchange={(event) => setCalm(event.currentTarget.checked)} />
+    No animations (lighter on the PC; app and overlay)
+  </label>
+  <label class="check">
     <input type="checkbox" checked={settings.intelBottom} onchange={(event) => setSettings({ intelBottom: event.currentTarget.checked })} />
     Intel drawer under the wings (Org View) instead of on the right
   </label>
@@ -126,6 +132,22 @@
         {/if}
       {/each}
     </div>
+    {#if settings.overlayWidgets?.alerts?.on}
+      {@const limits = limitsOf(settings)}
+      {@const setLimit = (key, value) => setSettings({ alerts: { ...settings.alerts, [key]: value } })}
+      <div class="wrap">
+        <span class="label">ALERTS UNDER</span>
+        {#each Object.entries(GAUGES) as [key, [label]] (key)}
+          <label class="check" title="0 turns it off">{label}
+            <input class="limit" type="number" min="0" max="95" step="5" value={limits[key]}
+              onchange={(event) => setLimit(key, Math.max(0, Math.min(95, Math.round(+event.currentTarget.value) || 0)))} />%
+          </label>
+        {/each}
+        {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['blueprint', 'Contract drops a wanted blueprint']] as [key, label] (key)}
+          <label class="check"><input type="checkbox" checked={Boolean(limits[key])} onchange={(event) => setLimit(key, +event.currentTarget.checked)} /> {label}</label>
+        {/each}
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -165,6 +187,10 @@
   .path {
     width: 100%;
     margin: 2px 0 4px;
+  }
+  .limit {
+    width: 58px;
+    padding: 1px 4px;
   }
   .slider {
     display: flex;

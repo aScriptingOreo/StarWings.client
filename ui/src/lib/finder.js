@@ -40,6 +40,15 @@ export function lootOf(data, item, chips = []) {
   return [...rows.values()].sort((a, b) => a.body - b.body || b.odds - a.odds);
 }
 
+/** The crates an item turns up in, likeliest first (ids for crates.json). [] when it only lies loose, or the data is older. */
+export function cratesOf(data, item) {
+  const odds = new Map();
+  for (const [source, share] of item.loot ?? []) {
+    for (const [crate, weight] of data.loot.held?.[source] ?? []) odds.set(crate, (odds.get(crate) ?? 0) + weight * share);
+  }
+  return [...odds].sort((a, b) => b[1] - a[1]).map(([crate]) => data.loot.crates[crate]);
+}
+
 /** finder.json with offers unpacked, best first: cheapest to buy, then to rent, then best paying. */
 export function index(data) {
   // UEX and the map spell some places differently (Checkmate Station): one name, the map's.

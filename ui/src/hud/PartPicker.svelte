@@ -1,14 +1,14 @@
 <script>
-  import { brief, shown, versus } from '../lib/loadout.js';
-  import { buyAt, loadShops, shops } from '../lib/shops.svelte.js';
+  import { brief } from '../lib/loadout.js';
+  import PartCard, { portal } from './PartCard.svelte';
 
   /**
    * A module picker for BUILD: like a select, but hovering (or arrowing to) a module shows how it compares
    * with the one fitted. `options` are `[id, part]`; '' = empty. Typing filters the list. Mass change (BUILD's
    * "all" pickers): `fitted` is what the hover card compares with, `placeholder` names a mixed value, and
-   * `note(id)` replaces a row's stat line.
+   * `note(id)` replaces a row's stat line. `empty` = whether the slot may stay empty.
    */
-  let { options, value, onpick, fitted: given = undefined, placeholder = '— empty —', note = null } = $props();
+  let { options, value, onpick, fitted: given = undefined, placeholder = '— empty —', note = null, empty = true } = $props();
 
   let open = $state(false);
   let filter = $state('');
@@ -18,19 +18,14 @@
 
   const label = (part) => `${part.text.name}${part.size ? ` · S${part.size}` : ''}${part.grade ? ` ${part.grade}` : ''}${part.cls ? ` ${part.cls}` : ''}`;
   let fitted = $derived(given !== undefined ? given : (options.find(([id]) => id === value)?.[1] ?? null));
-  let rows = $derived([['', null], ...options].filter(([, part]) => !filter.trim() || (part && label(part).toLowerCase().includes(filter.trim().toLowerCase()))));
+  let rows = $derived([...(empty ? [['', null]] : []), ...options].filter(([, part]) => !filter.trim() || (part && label(part).toLowerCase().includes(filter.trim().toLowerCase()))));
   let hovered = $derived(rows[at]?.[1] ?? null);
-  let compare = $derived(hovered && rows[at][0] !== value ? versus(fitted, hovered) : []);
-  // Where the hovered module sells (FINDER's shops), or that it doesn't.
-  let sold = $derived(hovered ? buyAt(hovered) : null);
-  const SOLD = 4;
 
   function show() {
     const box = button.getBoundingClientRect();
     // The list is fixed (the slide scrolls and would clip it): below the button, or above when there's no room; the card goes right, or left near the edge.
     place = { left: box.left, top: box.bottom, bottom: innerHeight - box.top, width: box.width, flip: box.right + 300 > innerWidth, up: box.bottom + 340 > innerHeight };
     filter = '';
-    loadShops();
     at = rows.findIndex(([id]) => id === value);
     open = true;
   }
@@ -46,17 +41,9 @@
   }
   // The menu lives on <body>: BUILD's container query (layout containment) and the slide's scrolling would
   // otherwise move or clip a fixed box.
-  const portal = (node) => {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
-  };
   let menu = $state();
   // `autofocus` is ignored once the node has moved to <body>.
   const focus = (node) => void queueMicrotask(() => node.focus());
-  const better = (row) => {
-    if (row.now == null || row.then == null || !row.better || Math.abs(row.now - row.then) < 1e-6) return '';
-    return (row.then > row.now) === (row.better === 'high') ? 'good' : 'bad';
-  };
 </script>
 
 <svelte:window onresize={() => (open = false)} />
@@ -83,31 +70,7 @@
     </div>
     {#if hovered && rows[at][0] !== value}
       <div class="card" class:flip={place.flip}>
-        <div class="head"><span>{fitted ? fitted.text.name : 'Empty'}</span><span>→</span><span class="then">{hovered.text.name}</span></div>
-        <table>
-          <tbody>
-            {#each compare as row (row.label)}
-              <tr>
-                <td class="label">{row.label}</td>
-                <td>{shown(row.now)}</td>
-                <td class="then {better(row)}">{shown(row.then, row.unit)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        <div class="buy">
-          <span class="label">BUY</span>
-          {#if sold?.length}
-            {#each sold.slice(0, SOLD) as offer, index (index)}
-              <div class="offer"><span>{offer.where} <i>{offer.system}</i></span><span>{offer.buy.toLocaleString('en-US')} aUEC</span></div>
-            {/each}
-            {#if sold.length > SOLD}<div class="more">+{sold.length - SOLD} more in FINDER</div>{/if}
-          {:else if sold}
-            <span class="none">Cannot be bought</span>
-          {:else}
-            <span class="none">{shops.failed ? 'Shops unavailable offline' : 'Loading shops…'}</span>
-          {/if}
-        </div>
+        <PartCard now={fitted} then={hovered} />
       </div>
     {/if}
   </div>
@@ -209,69 +172,5 @@
   .menu.up .card {
     top: auto;
     bottom: -1px;
-  }
-  .head {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 4px;
-    font-size: 12px;
-    color: var(--grey);
-  }
-  .head .then {
-    color: var(--cyan);
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-  td {
-    padding: 1px 0;
-    color: var(--grey);
-    text-align: right;
-  }
-  td.label {
-    text-align: left;
-    color: var(--orange);
-  }
-  td.then {
-    color: var(--white);
-    padding-left: 10px;
-  }
-  .buy {
-    margin-top: 6px;
-    padding-top: 4px;
-    border-top: 1px solid var(--line);
-    font-size: 12px;
-  }
-  .buy .label {
-    color: var(--orange);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-  }
-  .offer {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    color: var(--white);
-  }
-  .offer i {
-    font-style: normal;
-    color: var(--grey);
-    font-size: 11px;
-  }
-  .none {
-    margin-left: 6px;
-    color: var(--amber);
-  }
-  .more {
-    color: var(--grey);
-    font-size: 11px;
-  }
-  td.good {
-    color: var(--green);
-  }
-  td.bad {
-    color: var(--red);
   }
 </style>

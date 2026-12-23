@@ -8,6 +8,8 @@
   import LeaveButton from './LeaveButton.svelte';
   import LinkStatus from './LinkStatus.svelte';
   import Chrono from '../hud/Chrono.svelte';
+  import Recap from './Recap.svelte';
+  import Stash from './Stash.svelte';
   import Ready from '../hud/Ready.svelte';
   import { app, call, nameOf } from '../lib/store.svelte.js';
   import { ROLE_LABELS, callsReady, chronoSet, commsSource, seesOrg } from '../lib/hud.js';
@@ -54,6 +56,9 @@
 </Card>
 
 <Feed entries={feed} />
+
+<Recap />
+<Stash />
 
 {#if source.chronoKey}
   <Section title={source.local ? 'CHRONO (LOCAL)' : 'WING OPS'}>

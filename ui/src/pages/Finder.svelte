@@ -2,6 +2,7 @@
   import Section from '../hud/Section.svelte';
   import Notice from '../hud/Notice.svelte';
   import NoData from './NoData.svelte';
+  import ItemInfo from './ItemInfo.svelte';
   import Search from '../hud/Search.svelte';
   import Rich from '../hud/Rich.svelte';
   import Scanning from '../hud/Scanning.svelte';
@@ -85,6 +86,11 @@
     }
     return out;
   });
+  // The item whose window is open. `?item=<name>` opens one (previews).
+  let opened = $state.raw(null);
+  $effect(() => {
+    if (data && preset.has('item')) opened = data.items.find((item) => item.name.toLowerCase() === preset.get('item').toLowerCase()) ?? null;
+  });
   const missionCount = (count) => `${count} mission${count === 1 ? '' : 's'}`;
   const price = (value) => (value ? value.toLocaleString('en-US') : '–');
   const day = (date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -122,7 +128,7 @@
           {@const source = sources.get(item.name.toLowerCase())}
           <article class="card" data-plate-kind="contract" in:shown|global>
             <header>
-              <h3><Rich text={item.text.name} /></h3>
+              <h3><button class="open" title="Full information" onclick={() => (opened = data.items[item.id])}><Rich text={item.text.name} /></button></h3>
               <div class="meta">{#each detail(item) as part, at (at)}<span>{part}</span>{/each}</div>
             </header>
             <div class="offers">
@@ -182,6 +188,9 @@
     {/key}
     {#if !found.length}<p class="dim">Nothing matches.</p>{/if}
     {#if found.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
+  {/if}
+  {#if opened}
+    {#key opened}<ItemInfo item={opened} {data} {crafting} {missions} meta={detail(opened)} onclose={() => (opened = null)} />{/key}
   {/if}
 {:else if loading}
   <Scanning text="LOADING" small="読込中" />
@@ -287,6 +296,19 @@
     color: var(--white);
     text-transform: uppercase;
     letter-spacing: 0.02em;
+  }
+  .open {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    text-transform: inherit;
+    text-decoration: underline dotted var(--orange);
+    text-underline-offset: 3px;
+  }
+  .open:hover {
+    color: var(--amber);
   }
   .meta {
     display: flex;

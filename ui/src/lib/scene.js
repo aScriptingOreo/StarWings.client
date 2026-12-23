@@ -42,15 +42,19 @@ layout(location = 1) out vec4 outline;
 layout(location = 2) out vec4 side;
 void main() {
   if (distance(ground, hole.xy) < hole.z || level < band.x || level > band.y) discard;
-  float light = 0.07 + 0.27 * facing.z * facing.z + 0.17 * facing.y * facing.y + 0.1 * facing.x * facing.x;
+  // Faces can be wound either way round: the side that's seen counts.
+  vec3 toward = vec3(-view.y * view.w, -view.x * view.w, view.z);
+  vec3 seen = dot(facing, toward) < 0.0 ? -facing : facing;
+  // One lamp over the viewer's left shoulder, high up: tops, sides and undersides always read apart.
+  vec3 lamp = normalize(vec3(-0.55 * view.x, 0.55 * view.y, 0.95) + 0.35 * toward);
+  float lit = max(dot(seen, lamp), 0.0);
+  float light = 0.045 + 0.37 * lit * lit + 0.05 * max(dot(seen, toward), 0.0);
   if (plain < 0.0) light = 0.13 + 0.16 * facing.x + 0.12 * facing.y;
   // Where it's cut open (band), what's cut shows bright.
   if (plain == 0.0 && band.y - level < 0.12) light = 0.85;
   fill = vec4(color * mix(light, 1.0, max(plain, 0.0)), 1.0);
   outline = vec4(line, 1.0);
-  // Faces can be wound either way round: the side that's seen counts.
-  vec3 away = vec3(view.y * view.w, view.x * view.w, -view.z);
-  side = vec4(facing * (dot(facing, away) > 0.0 ? -0.5 : 0.5) + 0.5, 1.0);
+  side = vec4(seen * 0.5 + 0.5, 1.0);
 }`;
 const COVER = `#version 300 es
 in vec3 at;
@@ -65,19 +69,32 @@ uniform int fine;
 out vec4 ink;
 float depth(ivec2 at) { return texelFetch(depths, clamp(at, ivec2(0), textureSize(depths, 0) - 1), 0).r; }
 vec3 side(ivec2 at) { return texelFetch(sides, clamp(at, ivec2(0), textureSize(sides, 0) - 1), 0).rgb * 2.0 - 1.0; }
-/** 1 where the surface ends or turns sharply between a pixel and its opposite neighbours. */
+const float CREASE = 0.55, STEP = 0.85; // how strong a fold's line is, and one where something stands in front; the outer line is 1
+/** How strong a line goes here: where the surface ends or turns sharply between a pixel and its opposite neighbours. */
 float edge(ivec2 at, ivec2 step) {
   float here = depth(at), before = depth(at - step), after = depth(at + step);
   // Flat surfaces, however steep, change evenly.
-  if (max(before, after) - here > jump && before + after - 2.0 * here > jump) return 1.0;
+  if (max(before, after) - here > jump && before + after - 2.0 * here > jump) return max(before, after) > 0.99999 ? 1.0 : STEP;
   vec3 own = side(at), next = side(at + step);
   if (dot(own, next) > 0.8 || abs(after - here) > jump * 2.0) return 0.0;
   // A crease needs a pixel or two of plain surface either side; without, it's detail too fine to draw.
-  return dot(own, side(at - step)) > 0.9 && dot(next, side(at + step * 2)) > 0.9 ? 1.0 : 0.0;
+  return dot(own, side(at - step)) > 0.9 && dot(next, side(at + step * 2)) > 0.9 ? CREASE : 0.0;
+}
+/** Whether something well in front ends right beside this pixel: the surface behind it darkens there, so the two come apart. */
+bool behind(ivec2 at) {
+  float here = depth(at);
+  if (here > 0.99999) return false;
+  for (int i = 0; i < 8; i++) {
+    ivec2 step = ivec2(round(vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854)) * float(3 * fine)));
+    float drop = here - depth(at + step);
+    if (drop > jump * 3.0 && drop > 2.0 * abs(depth(at - step) - here)) return true;
+  }
+  return false;
 }
 vec3 pixel(ivec2 at) {
   vec3 fill = texelFetch(fills, at, 0).rgb, line = texelFetch(lines, at, 0).rgb;
   if (line == vec3(0.0)) return fill;
+  if (behind(at)) fill *= 0.4;
   return mix(fill, line, max(edge(at, ivec2(fine, 0)), edge(at, ivec2(0, fine))));
 }
 void main() {
@@ -99,6 +116,8 @@ void main() {
 const STILL = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const NONE = [0, 0, 0];
 const WHOLE = [{ low: -1e6, high: 1e6, lift: 0 }];
+const TINY = 3; // pixels: the same for a loose bit of one
+const SMALL = 4; // pixels: a part smaller than this is a speck, not a shape
 const MOST = 9e6; // pixels drawn at most: twice the canvas each way where that fits
 /** A flat surface at `level` over the parts of `land` below it. */
 const surface = (land, level) => land.filter((points) => points.some(([, , z]) => z < level)).flatMap((points) => points.flatMap(([x, y]) => [x, y, level]));
@@ -158,7 +177,18 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
     }
     return { array, count: values.length / (faced ? 6 : 3) };
   };
-  const meshes = shapes.map((shape) => shape && { solid: upload(shape.solid, true), color: rgb(shape.color) });
+  const meshes = shapes.map((shape) => shape && { solid: upload(shape.solid, true), color: rgb(shape.color), sizes: shape.sizes });
+  /** How many corners of a mesh to draw at `scale`: its loose parts big enough to be a shape there, always at least the biggest. */
+  function legible({ solid: { count }, sizes }, scale) {
+    if (!sizes?.length) return count;
+    let [low, high] = [1, sizes.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sizes[middle][0] * scale < TINY) high = middle;
+      else low = middle + 1;
+    }
+    return sizes[low - 1][1];
+  }
   for (const part of drawn) part.axes = part.turn.flat();
   // Real ground (`grid`) is shaded by its slope; estimated ground is one colour.
   const soil = land && (grid ? upload(faced(land), true) : upload(new Float32Array(land.flat(2))));
@@ -197,7 +227,7 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
     gl.drawArrays(mode, 0, Math.ceil((count / step) * share) * step);
   }
 
-  function draw({ view, width, tall, half, ground, contour, grow, hidden, hovered, bands = WHOLE }) {
+  function draw({ view, width, tall, half, ground, contour, grow, hidden, hovered, bands = WHOLE, edge = 0.12 }) {
     const ratio = window.devicePixelRatio || 1;
     const [w, h] = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(tall * ratio))];
     if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
@@ -231,16 +261,17 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
       gl.uniform3f(spot.spot, 0, 0, under + 0.05);
       paint(gl.LINES, wires, [0.22, 0.13, 0.02].map((value) => value * thin), 1, ground);
       gl.uniform3f(spot.spot, 0, 0, under + 0.1);
-      for (const { mesh, color } of rings) paint(gl.LINES, mesh, color.map((value) => Math.min(1, value * 0.75 * thin)), 1, contour);
+      for (const { mesh, color } of rings) paint(gl.LINES, mesh, color.map((value) => Math.min(1, value * 0.5 * thin)), 1, contour);
     }
     gl.polygonOffset(0, 0);
     gl.uniform3f(spot.hole, ...NONE);
     for (const band of bands) {
       gl.uniform3f(spot.band, band.low, band.high, band.lift);
-      for (const part of drawn) {
+      if (band.open) gl.enable(gl.CULL_FACE); // only what faces you: a cave without its ceiling
+      for (const part of band.part ? [band.part] : drawn) {
         if (band.wing !== undefined && (part.wing !== band.wing || part.box.high[2] < band.low || part.box.low[2] > band.high)) continue;
         const risen = grow(part);
-        if (!risen || part.width * view.scale < 1.5 || hidden(part)) continue;
+        if (!risen || part.width * view.scale < SMALL || hidden(part)) continue;
         const mesh = meshes[part.shape];
         gl.uniformMatrix3fv(spot.turn, false, part.axes);
         gl.uniform3f(spot.spot, part.x, part.y, part.z);
@@ -248,9 +279,10 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
         gl.uniform1f(spot.base, part.base);
         const color = part === hovered ? [1, 1, 1] : mesh.color;
         // Small on the screen: its outlines calm down into its fill.
-        const strength = Math.min(0.9, 0.35 + (part.width * view.scale) / 350);
-        paint(gl.TRIANGLES, mesh.solid, color, 0, 1, color.map((value) => Math.max(0.01, value * strength)));
+        const strength = Math.min(0.9, 0.45 + (part.width * view.scale) / 350);
+        paint(gl.TRIANGLES, { array: mesh.solid.array, count: legible(mesh, view.scale) }, color, 0, 1, color.map((value) => Math.max(0.01, value * strength)));
       }
+      gl.disable(gl.CULL_FACE);
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -263,8 +295,8 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
       gl.bindTexture(gl.TEXTURE_2D, layer.texture);
       gl.uniform1i(over.spot[['fills', 'lines', 'sides', 'depths'][index]], index);
     });
-    // At least 0.12 m nearer, and further out what a couple of pixels cover; depth runs over 16 halves.
-    gl.uniform1f(over.spot.jump, Math.max(0.12, 2 / view.scale) / (half * 16));
+    // At least `edge` m nearer, and further out what a couple of pixels cover; depth runs over 16 halves.
+    gl.uniform1f(over.spot.jump, Math.max(edge, 2 / view.scale) / (half * 16));
     gl.uniform1i(over.spot.fine, fine);
     gl.bindVertexArray(screen.array);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -1,6 +1,6 @@
 // `node ui/src/lib/site.check.js`: ground, contours, meshes and boxes of the survey view.
 import assert from 'node:assert/strict';
-import { boxOf, contours, drawable, familiesOf, furnish, ground, inside, nice, extent, partsOf, spacing, terrain, tiles, unpack } from './site.js';
+import { boxOf, bySize, contours, crowd, drawable, facings, familiesOf, framing, furnish, ground, inside, nice, extent, partsOf, spacing, terrain, tiles, unpack } from './site.js';
 
 const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${a} != ${b}`);
 
@@ -41,6 +41,20 @@ const mesh = await unpack(packed);
 assert.deepEqual([mesh.points.length / 3, mesh.faces.length / 3], packed.count);
 const span = (axis) => mesh.points.filter((_, index) => index % 3 === axis);
 [24, 4, 9].forEach((size, axis) => near(Math.max(...span(axis)), size, 0.1));
+{
+  // A crumb and a slab: the slab comes first, and its two halves, a hair out of line, face the same way.
+  const points = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 5, 9, 0, 5, 9, 9, 5.1, 0, 9, 5];
+  const { order, sizes } = bySize(points, [0, 1, 2, 3, 4, 5, 3, 5, 6]);
+  assert.deepEqual([...order], [3, 4, 5, 3, 5, 6, 0, 1, 2]);
+  assert.deepEqual(sizes, [[9, 6], [1, 9]]);
+  const sides = facings(points, order);
+  const between = (a, b) => sides[a * 3] * sides[b * 3] + sides[a * 3 + 1] * sides[b * 3 + 1] + sides[a * 3 + 2] * sides[b * 3 + 2];
+  assert.ok(between(0, 1) > 0.9999);
+  // From above, a slab 9 m wide standing 100 m east is what the camera looks at.
+  const part = { x: 100, y: 0, z: 0, shape: 0, turn: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] };
+  const { target, room } = framing({ yaw: 0, pitch: Math.PI / 2 }, [[part, { low: 4, high: 6, lift: 0 }]], [{ mesh: { points } }]);
+  assert.deepEqual([...target, ...room].map((value) => Math.round(value * 100) / 100), [104.5, 4.5, 5.05, 6.5, 6.5]);
+}
 const drawn = drawable(mesh);
 assert.equal(drawn.solid.length, packed.count[1] * 18);
 assert.ok([0, 1, 2].every((face) => Math.abs(Math.hypot(...drawn.solid.slice(face * 18 + 3, face * 18 + 6)) - 1) < 1e-6));
@@ -71,5 +85,11 @@ assert.equal(nice(25), 20);
   const [part] = inside([{ at: [100, 0, -10, 90], parts: [[0, 5, 0, 1, 0]] }]);
   assert.deepEqual([part.x, part.y, part.z, part.wing].map((value) => Math.round(value * 1e6) / 1e6), [100, 5, -9, 0]);
   assert.deepEqual(part.turn[0].map((value) => Math.round(value)), [0, 1, 0]);
+}
+{
+  // A turbine 600 m out doesn't shrink the outpost; a hangar beside it stays.
+  const at = (x, width) => ({ middle: [x, 0, 0], width });
+  const outpost = [...Array.from({ length: 20 }, (_, index) => at(index * 3, 5)), at(150, 200)];
+  assert.deepEqual(crowd([...outpost, at(600, 10)]), outpost);
 }
 console.log('ok');

@@ -1,3 +1,4 @@
+import { lasting } from './calm.svelte.js';
 import { show, more as next } from './move.js';
 
 /**
@@ -24,7 +25,7 @@ export function revealer(wait = 550) {
         busy = false;
         show();
         round++;
-      }, wait);
+      }, lasting(wait));
     },
   };
 }

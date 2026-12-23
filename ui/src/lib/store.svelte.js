@@ -11,9 +11,12 @@ if (inTauri) {
   listen('state', (event) => {
     app.view = event.payload;
   });
-  invoke('get_state').then((view) => {
-    app.view ??= view;
-  });
+  // The windows can be up before the Rust side has its state: ask until it does.
+  const first = () =>
+    invoke('get_state')
+      .then((view) => (app.view ??= view))
+      .catch(() => setTimeout(first, 50));
+  first();
 } else if (import.meta.env.DEV) {
   import('./mock.js').then(({ mock }) => {
     app.view = mock();
@@ -51,8 +54,8 @@ async function sample(file) {
 export async function gameData(file) {
   if (inTauri) return (await call('game_data', { file })) ?? null;
   if (!import.meta.env.DEV) return null;
-  // Missions: the local pack when one is built (enemy ships and ranks need real data), else the mock.
-  if (file === 'missions') {
+  // The local pack when one is built (enemy ships, ranks, lasers and their recipes need real data), else the mock.
+  if (file === 'missions' || file === 'mining' || file === 'crafting') {
     const built = await sample(file);
     if (built) return built;
   }
@@ -87,6 +90,19 @@ export async function orgFleet(share = null) {
 }
 let fakeShare = {};
 
+/** The same for blueprints: `{ you, members: [{ discordId, name, blueprints }] }`, id -> "owned" | "want". */
+export async function orgBlueprints(share = null) {
+  if (inTauri) return (await invoke('org_blueprints', { share })) ?? null;
+  if (!import.meta.env.DEV) return null;
+  if (share) fakeMarks = share;
+  const others = [
+    { discordId: '2', name: 'Rook', blueprints: { bp_craft_kbar_ballisticcannon_s2: 'owned', bp_craft_gmni_rifle_ballistic_01: 'want' } },
+    { discordId: '3', name: 'Vex', blueprints: { bp_craft_gmni_rifle_ballistic_01: 'owned' } },
+  ];
+  return { you: '1', members: [...(Object.keys(fakeMarks).length ? [{ discordId: '1', name: 'You', blueprints: fakeMarks }] : []), ...others] };
+}
+let fakeMarks = {};
+
 /**
  * The active org's build library, `{ publish, builds: [{ id, vehicle, name, code, author, authorId, at }] }`,
  * after publishing `publish` (`{ vehicle, name, code }`) or taking down `remove` (a build id), ops and up.
@@ -102,10 +118,66 @@ export async function orgBuilds({ publish = null, remove = null } = {}) {
 }
 let fakeBuilds = [];
 
+/**
+ * The active org's board, `{ you, manage, entries }` (server/src/board.ts), after one `change`:
+ * `{ type: 'post', entries }`, `{ type: 'move', id, action }` or `{ type: 'remove', id }`. Null without an org.
+ */
+export async function orgBoard(change = null) {
+  if (inTauri) return (await invoke('org_board', { change })) ?? null;
+  if (!import.meta.env.DEV) return null;
+  const blank = { qty: 1, quality: null, place: null, note: null, ends: null, targetId: null, target: null, takerId: null, taker: null, state: 'open' };
+  if (!fakeBoard) {
+    const from = (author, entry, at = 0) => ({ ...blank, id: crypto.randomUUID(), authorId: author === 'Kilo' ? '2' : '3', author, at: Date.now() - at * 60_000, ...entry });
+    fakeBoard = [
+      from('Kilo', { kind: 'request', item: 'bp_craft_gmni_rifle_ballistic_01', targetId: '1', target: 'zeOreo', note: 'quality 800 if you can' }, 40),
+      from('Remlco', { kind: 'request', item: 'bp_craft_kbar_ballisticcannon_s2', qty: 2, state: 'taken', takerId: '2', taker: 'Kilo' }, 200),
+      from('Kilo', { kind: 'need', item: 'Aslarite', qty: 24, quality: 600 }),
+      from('Remlco', { kind: 'stock', item: 'Aslarite', qty: 9, quality: 720 }),
+      from('Kilo', { kind: 'stock', item: 'Aslarite', qty: 40, quality: 310 }),
+      from('Remlco', { kind: 'stock', item: 'Tungsten', qty: 12 }),
+      from('Remlco', { kind: 'job', item: 'Quantanium', qty: 32, place: 'ARC-L1', ends: Date.now() + 5_000_000 }),
+      from('Kilo', { kind: 'job', item: 'Beryl', qty: 64, place: 'CRU-L1', ends: Date.now() - 100_000 }),
+      from('Kilo', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
+    ];
+  }
+  if (change?.type === 'post') {
+    const lines = change.entries.map((entry) => ({ ...blank, ...entry, id: crypto.randomUUID(), authorId: '1', author: 'zeOreo', at: Date.now() }));
+    const same = (one) => ['need', 'stock'].includes(one.kind) && one.authorId === '1' && lines.some((line) => line.kind === one.kind && line.item.toLowerCase() === one.item.toLowerCase());
+    fakeBoard = [...fakeBoard.filter((one) => !same(one)), ...lines.filter((line) => line.qty > 0)];
+  }
+  if (change?.type === 'remove') fakeBoard = fakeBoard.filter((one) => one.id !== change.id);
+  if (change?.type === 'move') {
+    const next = { take: { state: 'taken', takerId: '1', taker: 'zeOreo' }, drop: { state: 'open', takerId: null, taker: null }, done: { state: 'done' } }[change.action];
+    fakeBoard = fakeBoard.map((one) => (one.id === change.id ? { ...one, ...next } : one));
+  }
+  return { you: '1', manage: true, entries: fakeBoard };
+}
+let fakeBoard = null;
+
 /** A file the server updates on its own schedule (`finder`): the current one, or the saved copy when offline. */
 export async function liveFile(file) {
   if (inTauri) return (await call('live_file', { file })) ?? null;
   return sample(file);
+}
+
+/** The game's own file of the player's rebinds (`actionmaps.xml`), or null when there's none on this PC. */
+export async function ownKeybinds() {
+  if (inTauri) return (await call('own_keybinds')) ?? null;
+  return '<actionmap name="seat_general"><action name="v_toggle_all_doors"><rebind input="kb1_lalt+pgdn"/></action></actionmap>';
+}
+
+/** Past game sessions from the old logs the game keeps: tallies (`gamelog::Tally`), newest first. */
+export async function logHistory() {
+  if (inTauri) return (await call('log_history')) ?? [];
+  const day = (days, extra) => ({ ...app.view.local.tally, started: new Date(Date.now() - days * 86_400_000).toISOString(), ended: new Date(Date.now() - days * 86_400_000 + 5_400_000).toISOString(), ...extra });
+  return [day(1, { blueprints: ['Agni', 'Nothing We Know'] }), day(3, { kills: ['Aegis Gladius'] })];
+}
+
+/** Where items were left, last moved first: `[{ item, name, place, count, at }]` (`stash` in core/src/gamelog.rs). */
+export async function logStash() {
+  if (inTauri) return (await call('log_stash')) ?? [];
+  const row = (name, place, count, days) => ({ item: name, name, place, count, at: new Date(Date.now() - days * 86_400_000).toISOString() });
+  return [row('P4-AR Rifle', 'Orison', 2, 0.1), row('Morozov-SH Helmet', 'Orison', 1, 0.1), row('MedPen (Hemozal)', 'Seraphim Station', 6, 3), row('Arrowhead Sniper Rifle', 'Levski', 1, 12)];
 }
 
 export function openUrl(url) {
@@ -140,3 +212,6 @@ export function remember(key, value) {
 export function nameOf(wing, memberId) {
   return wing?.members.find((member) => member.memberId === memberId)?.displayName ?? 'YOU';
 }
+
+/** A refusal to show: an older server only knows the address isn't there. */
+export const told = (error) => (/page not found/i.test(String(error)) ? "This StarWing server can't share this yet." : String(error));

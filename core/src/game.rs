@@ -287,12 +287,11 @@ impl HudTelemetry {
                 ..ship_hud(actor, vehicle, frame.weapons.as_ref())
             }));
         }
-        actor.and_then(|actor| {
-            actor.vitals.as_ref().map(|_| {
-                Self::Actor(ActorHud {
-                    life,
-                    ..actor_hud(actor, activity)
-                })
+        // The game sends an actor for as long as the character exists: always show them.
+        actor.map(|actor| {
+            Self::Actor(ActorHud {
+                life,
+                ..actor_hud(actor, activity)
             })
         })
     }
@@ -1098,6 +1097,32 @@ pub(crate) mod tests {
         );
         let stream = game_stream(&url, "one-two-three").await.unwrap();
         (server, stream)
+    }
+
+    #[test]
+    fn anyone_the_game_sends_is_shown() {
+        for locomotion in [
+            Locomotion::OnFoot,
+            Locomotion::Eva,
+            Locomotion::Seated,
+            Locomotion::Unspecified,
+        ] {
+            let frame = TelemetryStreamResponse {
+                actor: Some(ActorFrame {
+                    state: Some(wire::ActorState {
+                        locomotion: locomotion.into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(
+                HudTelemetry::from_snapshot(&frame.encode_to_vec()).is_some(),
+                "{locomotion:?} without vitals"
+            );
+        }
+        assert_eq!(HudTelemetry::from_snapshot(&[]), None);
     }
 
     #[test]

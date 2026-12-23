@@ -143,6 +143,9 @@ export function brief(part) {
       return `aim ${n(s.aimMin)}–${n(s.aimMax)} m`;
     case 'CargoGrid':
       return `${n(s.scu)} SCU`;
+    case 'WeaponMining':
+    case 'MiningModifier':
+      return SPECS[part.type].flatMap(([label, value, unit]) => (value(part, s) == null || label === 'Range' ? [] : `${label.toLowerCase()} ${shown(value(part, s), unit)}`)).slice(0, 2).join(' · ');
     case 'FuelTank':
     case 'QuantumFuelTank':
     case 'ExternalFuelTank':
@@ -209,11 +212,12 @@ export const ROWS = [
   ['Radar aim assist', (t) => t.radar?.stats?.aimMax, 'm', 'high'],
 ];
 
-/** A number as rows show it: no more digits than it's worth. */
+/** A number as rows show it: no more digits than it's worth. The unit `±%` puts a plus on gains. */
 export function shown(value, unit = '') {
   if (value == null || Number.isNaN(value)) return '–';
   const digits = Math.abs(value) >= 100 ? 0 : Math.abs(value) >= 10 ? 1 : 2;
-  return `${Number(value).toLocaleString('en-US', { maximumFractionDigits: digits })}${unit ? ` ${unit}` : ''}`;
+  const signed = unit === '±%';
+  return `${signed && value > 0 ? '+' : ''}${Number(value).toLocaleString('en-US', { maximumFractionDigits: digits })}${unit ? ` ${signed ? '%' : unit}` : ''}`;
 }
 
 /** Index of the best value in a row, or -1 (no best, a tie of all, or fewer than two values). */
@@ -226,7 +230,12 @@ export function best(values, better) {
 
 const total = (value) => (typeof value === 'number' ? value : value ? sum(value) : null);
 
-/** What each kind of module is judged by, before the common rows: [label, value(part, stats), unit, better]. */
+/** A factor (0.85) as the change it makes, in percent (-15). */
+const change = (factor) => (factor ? (factor - 1) * 100 : null);
+/** What mining gear does to the rock. */
+const MINING = [['Resistance', (p, s) => change(s.resistance), '±%', 'low', 0], ['Instability', (p, s) => change(s.instability), '±%', 'low', 0], ['Window', (p, s) => change(s.window), '±%', 'high', 0]];
+
+/** What each kind of module is judged by, before the common rows: [label, value(part, stats), unit, better, what none means]. */
 const SPECS = {
   WeaponGun: [['DPS', (p) => sum(dpsOf(p)) || null, '', 'high'], ['Alpha', (p, s) => total(s.dmg), '', 'high'], ['Fire rate', (p, s) => s.rate, '/min', 'high'],
     ['Range', (p, s) => s.range, 'm', 'high'], ['Projectile speed', (p, s) => s.speed, 'm/s', 'high'], ['Ammo', (p, s) => s.ammo, '', 'high']],
@@ -240,7 +249,8 @@ const SPECS = {
     ['Pitch', (p, s) => s.spin?.[0], '°/s', 'high'], ['Yaw', (p, s) => s.spin?.[2], '°/s', 'high'], ['Roll', (p, s) => s.spin?.[1], '°/s', 'high']],
   Armor: [['Physical taken', (p, s) => s.dmg?.phys && s.dmg.phys * 100, '%', 'low'], ['Energy taken', (p, s) => s.dmg?.energy && s.dmg.energy * 100, '%', 'low'],
     ['EM ×', (p, s) => s.sig?.[0], '', 'low'], ['IR ×', (p, s) => s.sig?.[1], '', 'low']],
-  WeaponMining: [['Range', (p, s) => s.beamRange, 'm', 'high']],
+  WeaponMining: [['Power', (p, s) => total(s.beam), '', 'high'], ['Range', (p, s) => s.beamRange, 'm', 'high'], ...MINING, ['Module slots', (p, s) => s.slots ?? p.ports?.length, '', 'high']],
+  MiningModifier: [['Power', (p, s) => change(s.power), '±%', 'high', 0], ...MINING, ['Lasts', (p, s) => s.life, 's', 'high']],
   CargoGrid: [['Cargo', (p, s) => s.scu, 'SCU', 'high']],
   FuelTank: [['Capacity', (p, s) => s.cap, 'SCU', 'high']],
   QuantumFuelTank: [['Capacity', (p, s) => s.cap, 'SCU', 'high']],
@@ -255,6 +265,9 @@ export function versus(now, then) {
   const rows = [...(SPECS[then?.type ?? now?.type] ?? []), ...COMMON];
   const read = (part, value) => (part ? (value(part, part.stats ?? {}) ?? null) : null);
   return rows
-    .map(([label, value, unit, better]) => ({ label, now: read(now, value), then: read(then, value), unit, better }))
-    .filter((row) => row.now != null || row.then != null);
+    .map(([label, value, unit, better, none = null]) => {
+      const [a, b] = [read(now, value), read(then, value)];
+      return a == null && b == null ? null : { label, now: a ?? (now && none), then: b ?? (then && none), unit, better };
+    })
+    .filter(Boolean);
 }
