@@ -9,6 +9,7 @@
   import NameLine from './NameLine.svelte';
   import ShipTags from './ShipTags.svelte';
   import Ping from './Ping.svelte';
+  import ShardTime from './ShardTime.svelte';
   import Glyph from './Glyph.svelte';
   import { mode, state as cardState, health, level, fixed, GREY } from '../lib/hud.js';
   import { change, dress, PLATES, MODE_KANJI } from '../lib/fx.js';
@@ -53,6 +54,7 @@
       <!-- Link or telemetry lost: the card holds its last state for a few seconds (Core::steady). -->
       {#if stale}<span class="stale" title="Connection problem: showing their last known state"><Glyph kind="UNPLUGGED" size={18} /></span>{/if}
       {#if hud && presence?.ping != null}<Ping ms={presence.ping} />{/if}
+      {#if hud && presence?.shard}<ShardTime since={presence.shardSince} />{/if}
     </div>
     <div class="body">
       <NameLine {presence}>

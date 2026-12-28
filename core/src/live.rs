@@ -448,6 +448,8 @@ struct Report {
     ping: bool,
     /// The server accepts `presence.serverFps` (`StarWing-Perf: 1`).
     perf: bool,
+    /// The server accepts `presence.shardSince` (`StarWing-Shard: 1`).
+    shard: bool,
     /// The server accepts `acceptedAt` on missions (`StarWing-Contracts: 1`).
     contracts: bool,
     /// `None` until the server says; `Some(0)` means nobody else is listening.
@@ -529,6 +531,7 @@ struct Link {
     intel: bool,
     ping: bool,
     perf: bool,
+    shard: bool,
     contracts: bool,
     comms: bool,
 }
@@ -563,6 +566,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Perf", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Shard", "1".parse().expect("static header"));
     request
         .headers_mut()
         .insert("StarWing-Board", "1".parse().expect("static header"));
@@ -604,6 +610,7 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 intel: header("StarWing-Intel", "1") || header("StarWing-Intel", "2"),
                 ping: header("StarWing-Intel", "2"),
                 perf: header("StarWing-Perf", "1"),
+                shard: header("StarWing-Shard", "1"),
                 contracts: header("StarWing-Contracts", "1"),
                 comms: header("StarWing-Comms", "1"),
             })
@@ -632,6 +639,7 @@ async fn drive(
         intel: speaks_intel,
         ping,
         perf,
+        shard,
         contracts,
         comms,
     } = link;
@@ -658,6 +666,7 @@ async fn drive(
         intel: speaks_intel,
         ping,
         perf,
+        shard,
         contracts,
         ..Default::default()
     };
@@ -727,7 +736,7 @@ async fn publish(
         return Ok(());
     }
     let (retry, intel) = (report.retry, report.intel);
-    let shared = shared_presence(&log.presence, report.ping, report.perf);
+    let shared = shared_presence(&log.presence, report.ping, report.perf, report.shard);
     let presence =
         (intel && (retry || report.presence.as_ref() != Some(&shared))).then_some(&shared);
     let contracts = shared_missions(&log.missions, report.contracts);
@@ -797,10 +806,11 @@ async fn publish(
 }
 
 /// Your presence as this server may see it: older servers close the socket over `pingMs`.
-fn shared_presence(presence: &Presence, ping: bool, perf: bool) -> Presence {
+fn shared_presence(presence: &Presence, ping: bool, perf: bool, shard: bool) -> Presence {
     Presence {
         ping_ms: presence.ping_ms.filter(|_| ping),
         server_fps: presence.server_fps.filter(|_| perf),
+        shard_since: presence.shard_since.clone().filter(|_| shard),
         ..presence.clone()
     }
 }
@@ -1113,16 +1123,25 @@ mod tests {
             ping_ms: Some(165),
             ..Default::default()
         };
-        let sent = |ping| serde_json::to_value(shared_presence(&presence, ping, false)).unwrap();
+        let sent =
+            |ping| serde_json::to_value(shared_presence(&presence, ping, false, false)).unwrap();
         assert_eq!(sent(true)["pingMs"], 165);
         assert!(
             sent(false).get("pingMs").is_none(),
             "intel v1 servers reject the key"
         );
         assert_eq!(sent(false)["shard"], "pub_use1b_1");
+        let joined = Presence {
+            shard_since: Some("2026-12-23T21:01:57.240Z".into()),
+            ..Default::default()
+        };
+        let sent =
+            |shard| serde_json::to_value(shared_presence(&joined, true, true, shard)).unwrap();
+        assert_eq!(sent(true)["shardSince"], "2026-12-23T21:01:57.240Z");
+        assert!(sent(false).get("shardSince").is_none());
         let unmeasured = Presence::default();
         assert!(
-            serde_json::to_value(shared_presence(&unmeasured, true, true))
+            serde_json::to_value(shared_presence(&unmeasured, true, true, true))
                 .unwrap()
                 .get("pingMs")
                 .is_none()

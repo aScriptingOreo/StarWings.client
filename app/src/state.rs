@@ -1032,6 +1032,8 @@ struct PresenceView {
     /// Round trip to the game server, in ms.
     ping: Option<u32>,
     server_fps: Option<u32>,
+    /// When they joined that shard, ISO 8601 UTC.
+    shard_since: Option<String>,
 }
 
 impl From<&Presence> for PresenceView {
@@ -1046,6 +1048,7 @@ impl From<&Presence> for PresenceView {
             jurisdiction: presence.jurisdiction.clone(),
             ping: presence.ping_ms,
             server_fps: presence.server_fps,
+            shard_since: presence.shard_since.clone(),
         }
     }
 }

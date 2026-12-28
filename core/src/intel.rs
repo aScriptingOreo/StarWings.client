@@ -31,6 +31,8 @@ struct Tracker {
     /// Destination and whether the planned arrival was close, while traveling.
     travel: Option<(Option<String>, bool)>,
     sample: Option<Sample>,
+    /// The shard telemetry names, and when it first did: stands in for the log's join time.
+    shard: Option<(String, String)>,
 }
 
 struct Sample {
@@ -132,6 +134,14 @@ impl Tracker {
             }
         }
 
+        // Kept while the feed is away, so a blip doesn't restart the clock.
+        if let Some(shard) = &game.shard {
+            let shard = clip(shard, 120);
+            if self.shard.as_ref().is_none_or(|(known, _)| *known != shard) {
+                self.shard = Some((shard, now_iso()));
+            }
+        }
+
         if let Some(last) = &self.sample
             && last.shard == game.shard
             && last.ping.is_some()
@@ -163,8 +173,12 @@ impl Tracker {
         presence.location = self.location.clone().or(presence.location.take());
         presence.jurisdiction = self.jurisdiction.clone().or(presence.jurisdiction.take());
         presence.armistice = self.armistice.or(presence.armistice);
-        if let Some(shard) = &game.shard {
-            presence.shard = Some(clip(shard, 120));
+        if game.shard.is_some()
+            && let Some((shard, since)) = &self.shard
+            && (presence.shard.as_ref() != Some(shard) || presence.shard_since.is_none())
+        {
+            presence.shard = Some(shard.clone());
+            presence.shard_since = Some(since.clone());
         }
         let destination = game.quantum.as_ref().and_then(|q| q.destination.as_ref());
         if let Some(to) = destination {
@@ -305,6 +319,25 @@ mod tests {
         assert_eq!(intel.missions[0].id, "instance");
         assert_eq!(intel.missions[0].objective.as_deref(), Some("Go there"));
         assert!(intel.events.is_empty());
+
+        // The log knows when you joined; for a shard it doesn't name, telemetry's first word counts.
+        game.shard = Some("pub_use1b_1_010".into());
+        log.presence.shard = game.shard.clone();
+        log.presence.shard_since = Some("2026-12-19T10:00:00.000Z".into());
+        tracker.update(&game, false, now);
+        let since = |tracker: &Tracker, game: &Situation| {
+            let presence = tracker.overlay(&log, game).presence;
+            (presence.shard.unwrap(), presence.shard_since.unwrap())
+        };
+        assert_eq!(since(&tracker, &game).1, "2026-12-19T10:00:00.000Z");
+        game.shard = Some("pub_use1b_1_020".into());
+        tracker.update(&game, false, now);
+        let seen = since(&tracker, &game);
+        assert_eq!(seen.0, "pub_use1b_1_020");
+        assert_ne!(seen.1, "2026-12-19T10:00:00.000Z");
+        tracker.update(&Situation::default(), false, now);
+        tracker.update(&game, false, now);
+        assert_eq!(since(&tracker, &game), seen, "a blip keeps the clock");
 
         game.quantum = Some(QuantumTravel {
             state: 5,

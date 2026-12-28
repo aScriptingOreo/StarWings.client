@@ -43,6 +43,9 @@ pub struct Presence {
     /// Game server frames per second, from telemetry. Only sent with `StarWing-Perf: 1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_fps: Option<u32>,
+    /// When you joined `shard`, ISO 8601 UTC. Only sent with `StarWing-Shard: 1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shard_since: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -140,6 +143,14 @@ fn timestamp(line: &str) -> &str {
         .map_or("", |(at, _)| at)
 }
 
+/// The connection to a shard ended. The menu runs on a local channel, which closes on every join.
+fn leaves_shard(line: &str) -> bool {
+    line.contains("<SystemQuit>")
+        || line.contains("<Channel Disconnected>")
+            && !line.contains("remoteAddr=<local>")
+            && !line.contains("reason=\"Nub destroyed\"")
+}
+
 /// Display name for a location code from the log.
 pub fn place_name(code: &str) -> String {
     crate::places::name(code)
@@ -193,6 +204,7 @@ impl Parser {
             presence.geid = field(between(line, " geid ", " - "));
         } else if line.contains("<Join PU>") {
             self.intel.presence.shard = field(between(line, "shard[", "]"));
+            self.intel.presence.shard_since = Some(clip(timestamp(line), 32));
             self.intel.tally.shards += 1;
         } else if line.contains("<RequestLocationInventory>") {
             self.intel.presence.location = field(between(line, "Location[", "]"));
@@ -234,10 +246,11 @@ impl Parser {
             self.deal = None;
         } else if line.contains("<Vehicle Destroyed>") {
             self.vehicle_destroyed(line);
-        } else if line.contains("<Channel Disconnected>") {
-            let reason = between(line, "reason=\"", "\"").unwrap_or("unknown");
-            // The frontend→universe hop tears down a local channel too.
-            if reason != "Nub destroyed" {
+        } else if leaves_shard(line) {
+            self.intel.presence.shard = None;
+            self.intel.presence.shard_since = None;
+            if line.contains("<Channel Disconnected>") {
+                let reason = between(line, "reason=\"", "\"").unwrap_or("unknown");
                 let key = format!("dc:{}", timestamp(line));
                 self.event(
                     line,
@@ -460,6 +473,85 @@ pub fn history(log: Option<PathBuf>) -> Vec<Tally> {
     sessions
 }
 
+/// Every log the game still keeps, oldest first, `log` itself last.
+fn kept_logs(log: PathBuf) -> Vec<PathBuf> {
+    let folder = log.parent().map(|parent| parent.join("logbackups"));
+    let mut files: Vec<_> = folder
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|file| file.file_name().to_string_lossy().starts_with("Game"))
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|(_, path)| path)
+        .chain([log])
+        .collect()
+}
+
+/// One stay on a game server (shard). Times are the log's, ISO 8601 UTC.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Stay {
+    pub shard: String,
+    pub joined: String,
+    /// `None`: you are still on it.
+    pub left: Option<String>,
+}
+
+/// Every server you were on, over the logs the game still keeps, newest first.
+pub fn shards(log: Option<PathBuf>) -> Vec<Stay> {
+    let Some(log) = log.or_else(find_log) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for path in kept_logs(log.clone()) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            let running = path == log && !game_closed(&log);
+            all.extend(stays(&String::from_utf8_lossy(&bytes), running));
+        }
+    }
+    all.sort_by(|a, b| b.joined.cmp(&a.joined));
+    all
+}
+
+/// The stays in one log. A crash logs no leaving: unless the game is still `running`, the last
+/// line's time ends that stay.
+fn stays(text: &str, running: bool) -> Vec<Stay> {
+    let mut stays: Vec<Stay> = Vec::new();
+    let mut last = "";
+    // Some server changes log no leaving either: the next join ends the stay.
+    let end = |stays: &mut Vec<Stay>, at: &str| {
+        if let Some(stay) = stays.last_mut().filter(|stay| stay.left.is_none()) {
+            stay.left = Some(clip(at, 32));
+        }
+    };
+    for line in text.lines() {
+        // Continued lines can start with `<` too.
+        if timestamp(line).ends_with('Z') {
+            last = timestamp(line);
+        }
+        if line.contains("<Join PU>") {
+            end(&mut stays, last);
+            if let Some(shard) = field(between(line, "shard[", "]")) {
+                stays.push(Stay {
+                    shard,
+                    joined: clip(last, 32),
+                    left: None,
+                });
+            }
+        } else if leaves_shard(line) {
+            end(&mut stays, last);
+        }
+    }
+    if !running {
+        end(&mut stays, last);
+    }
+    stays
+}
+
 /// An item last put into the storage of a landing zone or station, from the log's inventory moves.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Left {
@@ -478,18 +570,8 @@ pub fn stash(log: Option<PathBuf>) -> Vec<Left> {
     let Some(log) = log.or_else(find_log) else {
         return Vec::new();
     };
-    let folder = log.parent().map(|parent| parent.join("logbackups"));
-    let mut files: Vec<_> = folder
-        .and_then(|folder| std::fs::read_dir(folder).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|file| file.file_name().to_string_lossy().starts_with("Game"))
-        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
-        .collect();
-    files.sort();
     let mut stash = Stash::default();
-    for path in files.into_iter().map(|(_, path)| path).chain([log]) {
+    for path in kept_logs(log) {
         if let Ok(bytes) = std::fs::read(path) {
             stash.read(&String::from_utf8_lossy(&bytes));
         }
@@ -602,6 +684,13 @@ pub fn own_keybinds(log: Option<PathBuf>) -> Option<String> {
             std::fs::read(log.parent()?.join(file)).ok()
         })
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Windows lets nobody open a running program for writing. Anything but a clear yes counts as running,
+/// which is also all Linux (Wine) can tell.
+fn game_closed(log: &Path) -> bool {
+    let exe = log.with_file_name("Bin64").join("StarCitizen.exe");
+    cfg!(windows) && std::fs::OpenOptions::new().write(true).open(exe).is_ok()
 }
 
 /// Install folders the RSI Launcher has used, from its own log. It names
@@ -856,6 +945,55 @@ mod tests {
     }
 
     #[test]
+    fn stays_run_from_join_to_leave() {
+        const JOIN: &str = r#"<2026-12-23T21:01:57.240Z> [Notice] <Join PU> address[10.0.0.1] port[64363] shard[pub_euw1b_1_100] locationId[-1] [Team_GameServices][GIM][Matchmaking]
+<2026-12-23T21:01:57.257Z> [Notice] <Channel Disconnected> cause=30076 reason="DisconnectLight" frame=4277 isRemote=0 viewState=eCVS_InGame map="megamap" gamerules="SC_Frontend" hostType="Replicant" remoteAddr=<local>:12300
+"#;
+        const LEAVE: &str = r#"<2026-12-23T21:21:37.416Z> [Notice] <Channel Disconnected> cause=30016 reason="Remote Disconnect - Player requested disconnect" frame=42529 isRemote=1 viewState=eCVS_InGame map="megamap" gamerules="SC_Default" hostType="Replicant" remoteAddr=10.0.0.1:64363
+"#;
+        const AGAIN: &str = r#"<2026-12-23T21:30:00.000Z> [Notice] <Join PU> address[10.0.0.1] port[1] shard[pub_euw1b_1_100] locationId[-1]
+<2026-12-23T22:00:00.000Z> [Notice] <Join PU> address[10.0.0.1] port[1] shard[pub_euw1b_1_050] locationId[-1]
+<2026-12-23T22:10:00.000Z> [Notice] <Anything>
+"#;
+        let mut parser = Parser {
+            live: true,
+            ..Default::default()
+        };
+        parse(&mut parser, JOIN);
+        let presence = &parser.intel.presence;
+        assert_eq!(presence.shard.as_deref(), Some("pub_euw1b_1_100"));
+        assert_eq!(
+            presence.shard_since.as_deref(),
+            Some("2026-12-23T21:01:57.240Z")
+        );
+        assert!(
+            parser.intel.events.is_empty(),
+            "closing the menu is no disconnect"
+        );
+        parse(&mut parser, LEAVE);
+        assert_eq!(parser.intel.presence.shard, None);
+        assert_eq!(parser.intel.presence.shard_since, None);
+
+        let text = [JOIN, LEAVE, AGAIN].concat();
+        let times = |running| -> Vec<_> {
+            stays(&text, running)
+                .into_iter()
+                .map(|stay| (stay.joined[11..16].to_string(), stay.left))
+                .collect()
+        };
+        let at = |time: &str| Some(format!("2026-12-23T{time}Z"));
+        let row = |joined: &str, left| (joined.to_string(), left);
+        let mut expected = vec![
+            row("21:01", at("21:21:37.416")),
+            row("21:30", at("22:00:00.000")),
+            row("22:00", None),
+        ];
+        assert_eq!(times(true), expected);
+        expected[2].1 = at("22:10:00.000");
+        assert_eq!(times(false), expected, "a crash ends with the log");
+    }
+
+    #[test]
     fn replay_rebuilds_state_without_events() {
         let mut parser = Parser::default();
         parse(&mut parser, HISTORY);
@@ -1037,6 +1175,15 @@ mod tests {
         }
         for row in stash(None) {
             println!("{row:?}");
+        }
+    }
+
+    /// `cargo test real_shards -- --ignored --nocapture` lists the servers your own logs name.
+    #[test]
+    #[ignore]
+    fn real_shards() {
+        for stay in shards(None) {
+            println!("{stay:?}");
         }
     }
 

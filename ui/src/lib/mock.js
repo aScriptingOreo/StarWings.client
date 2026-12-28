@@ -66,7 +66,7 @@ const actor = (extra) => ({
   ...extra,
 });
 
-const presence = (place, extra = {}) => ({ shard: 'pub_use1b_13165946_110', armistice: false, place, qt: null, ping: 165, serverFps: 30, ...extra });
+const presence = (place, extra = {}) => ({ shard: 'pub_use1b_13165946_110', armistice: false, place, qt: null, ping: 165, serverFps: 30, shardSince: new Date(Date.now() - 125 * 60_000).toISOString(), ...extra });
 const missions = [{ id: 'm1', title: 'Yellow Level Contract: Routine Patrol <EM4>[100 Rep] [BP]*</EM4>', objective: 'Rendezvous with ship', acceptedAt: new Date(Date.now() - 25 * 60_000).toISOString() }];
 const hauling = (id, title, objective) => [{ id, title, objective, acceptedAt: new Date(Date.now() - 12 * 60_000).toISOString() }];
 const event = (kind, text, minutes, who = null) => ({
@@ -126,7 +126,7 @@ export function mock() {
       orgView: true,
       members: [
         member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: 'Orison_LOC', shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38 }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
+        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: 'Orison_LOC', shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
         member('gunner', 'Remlco', new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector' }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville' }) }),
         member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
         member('idle', 'Meistermind', null, null, { wingId: null }),

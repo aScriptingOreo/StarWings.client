@@ -155,6 +155,7 @@ fn main() {
             game_data,
             own_keybinds,
             log_history,
+            log_shards,
             log_stash,
             map_file,
             org_fleet,
@@ -811,6 +812,14 @@ async fn own_keybinds(state: tauri::State<'_, Shared>) -> Result<Option<String>,
 async fn log_history(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Tally>, ()> {
     let log = state.lock().expect("core lock").log_source();
     let read = tauri::async_runtime::spawn_blocking(move || gamelog::history(log));
+    Ok(read.await.unwrap_or_default())
+}
+
+/// The servers you were on, from those logs and this session's, newest first.
+#[tauri::command]
+async fn log_shards(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Stay>, ()> {
+    let log = state.lock().expect("core lock").log_source();
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::shards(log));
     Ok(read.await.unwrap_or_default())
 }
 

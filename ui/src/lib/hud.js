@@ -112,6 +112,13 @@ export function hhmm(at) {
 /** Shard ping: under 100 ms plays smooth, past 200 ms hits register late. */
 export const pingColor = (ms) => (ms < 100 ? GREEN : ms < 200 ? AMBER : RED);
 
+/** Time on a server since `since` (ISO): `47M`, `2H 05M`; null when unknown. A clock running behind counts as just joined. */
+export function onServer(since, now) {
+  const minutes = Math.floor(Math.max(0, now - Date.parse(since ?? '')) / 60_000);
+  if (Number.isNaN(minutes)) return null;
+  return minutes < 60 ? `${minutes}M` : `${Math.floor(minutes / 60)}H ${String(minutes % 60).padStart(2, '0')}M`;
+}
+
 export const fixed = (value, digits = 0) => (value == null ? '--' : value.toFixed(digits));
 
 /** Server time now, in ms, from the wing link's clock exchange. */

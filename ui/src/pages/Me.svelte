@@ -9,6 +9,7 @@
   import LinkStatus from './LinkStatus.svelte';
   import Chrono from '../hud/Chrono.svelte';
   import Recap from './Recap.svelte';
+  import Servers from './Servers.svelte';
   import Stash from './Stash.svelte';
   import Ready from '../hud/Ready.svelte';
   import { app, call, nameOf } from '../lib/store.svelte.js';
@@ -58,6 +59,7 @@
 <Feed entries={feed} />
 
 <Recap />
+<Servers />
 <Stash />
 
 {#if source.chronoKey}

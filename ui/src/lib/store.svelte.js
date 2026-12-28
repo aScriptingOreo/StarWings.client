@@ -173,6 +173,15 @@ export async function logHistory() {
   return [day(1, { blueprints: ['Agni', 'Nothing We Know'] }), day(3, { kills: ['Aegis Gladius'] })];
 }
 
+/** Servers you were on, newest first: `[{ shard, joined, left }]`, `left` null while you're on it (`shards` in core/src/gamelog.rs). */
+export async function logShards() {
+  if (inTauri) return (await call('log_shards')) ?? [];
+  const at = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const { shard, shardSince } = app.view.local.presence;
+  const past = Array.from({ length: 20 }, (_, index) => ({ shard: index % 3 ? shard : 'pub_euw1b_13165946_052', joined: at(300 + index * 400), left: at(300 + index * 400 - 25 - index * 13) }));
+  return [{ shard, joined: shardSince, left: null }, ...past];
+}
+
 /** Where items were left, last moved first: `[{ item, name, place, count, at }]` (`stash` in core/src/gamelog.rs). */
 export async function logStash() {
   if (inTauri) return (await call('log_stash')) ?? [];
