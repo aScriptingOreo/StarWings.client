@@ -26,6 +26,55 @@ export function rebinds(xml) {
   return out;
 }
 
+/** `xml` with one named element's content changed by `change`; made at the end if missing, dropped once empty. */
+function within(xml, tag, name, indent, change) {
+  const eol = xml.includes('\r\n') ? '\r\n' : '\n';
+  const wrap = (body) => (body.trim() ? `${indent}<${tag} name="${name}">${eol}${body.replace(/^\s*\n|\s+$/g, '')}${eol}${indent}</${tag}>${eol}` : '');
+  const old = new RegExp(`[ \\t]*<${tag} name="${name}">(.*?)</${tag}>[ \\t]*(?:\\r?\\n)?`, 's');
+  return old.test(xml) ? xml.replace(old, (_, body) => wrap(change(body))) : `${xml.replace(/\s+$/, '')}${eol}${wrap(change(''))}`;
+}
+
+/**
+ * `actionmaps.xml` with new keyboard / mouse inputs, `{ '<map>/<action>': 'lalt+x' | '' (cleared) | null (the
+ * game's default) }`. Everything else in it stays as the game wrote it.
+ */
+export function rebind(xml, edits) {
+  const end = xml.search(/[ \t]*<\/ActionProfiles>/);
+  if (end < 0) return xml;
+  let body = xml.slice(0, end);
+  for (const [id, input] of Object.entries(edits)) {
+    const [map, action] = id.split('/');
+    if (input && !bindable(input)) continue;
+    const line = input === null ? '' : `    <rebind input="kb1_${input || ' '}"/>`; // the game writes mouse buttons as kb1 too
+    body = within(body, 'actionmap', map, '  ', (actions) =>
+      within(actions, 'action', action, '   ', (binds) => `${binds.replace(/[ \t]*<rebind [^>]*?input="(?:kb|mo)\d+_[^>]*>[ \t]*(?:\r?\n)?/g, '').replace(/\s+$/, '')}\n${line}`.replace(/^\n/, '')));
+  }
+  body = body.replace(/\r?\n/g, xml.includes('\r\n') ? '\r\n' : '\n');
+  return `${body.replace(/\s+$/, '')}${xml.includes('\r\n') ? '\r\n' : '\n'}${xml.slice(end)}`;
+}
+
+/** The same binds as a control profile, the kind of file the game's own menu exports and loads. */
+export function profile(xml) {
+  const [, body = ''] = /<ActionProfiles [^>]*>(.*?)<\/ActionProfiles>/s.exec(xml) ?? [];
+  const devices = [...body.matchAll(/<options type="(\w+)" instance="(\d+)"/g)].map(([, type, instance]) => `   <${type} instance="${instance}"/>`);
+  return [
+    '<ActionMaps version="1" optionsVersion="2" rebindVersion="2" profileName="StarWing">',
+    ' <CustomisationUIHeader label="StarWing" description="" image="">',
+    '  <devices>', ...devices, '   <mouse instance="1"/>', '  </devices>',
+    ' </CustomisationUIHeader>',
+  ].join('\n') + `\n${body.replace(/\r/g, '').replace(/^\s*\n|\s+$/g, '')}\n</ActionMaps>\n`;
+}
+
+/** The actions whose binding differs between two such files: `[{ id, kind, from, to }]`, null = the default. */
+export function changes(before, after) {
+  const [was, now] = [rebinds(before), rebinds(after)];
+  return [...new Set([...was.keys(), ...now.keys()])].flatMap((id) =>
+    Object.keys(DEVICES).flatMap((kind) => {
+      const [from, to] = [was.get(id)?.[kind] ?? null, now.get(id)?.[kind] ?? null];
+      return String(from) === String(to) && !from === !to ? [] : [{ id, kind, from, to }];
+    }));
+}
+
 /** What an action is on: `{ inputs, own, usual }` for one kind of device; `usual` is the game's default. */
 export function bound(action, own, kind) {
   const usual = [...new Set(DEVICES[kind].map((device) => action[device]).filter(Boolean))];
@@ -57,6 +106,9 @@ const CODES = {
 export const MODIFIERS = ['lalt', 'ralt', 'lctrl', 'rctrl', 'lshift', 'rshift'];
 /** The game's name for a `KeyboardEvent.code`. */
 export const keyOf = (code) => CODES[code] ?? code.replace(/^(Key|Digit|Arrow)/, '').replace(/^Numpad/, 'np_').toLowerCase();
+const KEY = /^([a-z0-9]|f([1-9]|1[0-2])|np_([0-9]|add|subtract|multiply|divide|period|enter)|mouse[1-5]|mwheel_(up|down)|[lr](alt|ctrl|shift)|[lr]bracket|space|enter|tab|capslock|backspace|insert|delete|home|end|pgup|pgdn|up|down|left|right|apostrophe|comma|period|minus|equals|semicolon|slash|backslash|grave)$/;
+/** Whether the game has a name for every key in `input`. */
+export const bindable = (input) => input.split('+').every((part) => KEY.test(part));
 /** The game's name for a `MouseEvent.button` (0 left, 1 middle, 2 right, then the side buttons). */
 export const buttonOf = (button) => `mouse${{ 0: 1, 1: 3, 2: 2 }[button] ?? button + 1}`;
 

@@ -673,17 +673,56 @@ fn session(path: &Path) -> Option<Tally> {
 }
 
 /// The player's rebinds (`actionmaps.xml`) of the install `log` belongs to, else the one
-/// `find_log` picks. Never written to.
+/// `find_log` picks.
 pub fn own_keybinds(log: Option<PathBuf>) -> Option<String> {
-    let log = log.or_else(find_log)?;
+    let bytes = std::fs::read(keybinds_file(&log.or_else(find_log)?)?).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn keybinds_file(log: &Path) -> Option<PathBuf> {
     // Linux: the game's folders come in either case.
     ["user/client", "USER/Client", "USER/client"]
         .iter()
         .find_map(|user| {
             let file = format!("{user}/0/Profiles/default/actionmaps.xml");
-            std::fs::read(log.parent()?.join(file)).ok()
+            Some(log.parent()?.join(file)).filter(|file| file.is_file())
         })
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Saves the player's rebinds, only ever because they pressed SAVE. The game keeps its own copy while it
+/// runs and writes that back, so `actionmaps.xml` (`edited`, made from `seen`) is only replaced while the
+/// game is closed, with the old one kept as `actionmaps.before-starwing.xml`: true. Otherwise `profile`
+/// goes where the game's menu lists control profiles to load: false.
+pub fn save_keybinds(
+    log: Option<PathBuf>,
+    seen: &str,
+    edited: &str,
+    profile: &str,
+) -> Result<bool, String> {
+    let log = log.or_else(find_log).ok_or("No game install found.")?;
+    let file = keybinds_file(&log).ok_or("The game has no keybinds file yet: start it once.")?;
+    let text = |error: std::io::Error| format!("Could not save: {error}");
+    if std::fs::read_to_string(&file).map_err(text)? != seen {
+        return Err("The game changed your keybinds meanwhile. Check them and save again.".into());
+    }
+    if game_closed(&log) {
+        std::fs::copy(&file, file.with_file_name("actionmaps.before-starwing.xml"))
+            .map_err(text)?;
+        let new = file.with_file_name("actionmaps.starwing-new.xml");
+        std::fs::write(&new, edited).map_err(text)?;
+        std::fs::rename(&new, &file).map_err(text)?;
+        return Ok(true);
+    }
+    // <user>/0/Profiles/default/actionmaps.xml -> <user>/0
+    let user = file.ancestors().nth(3).ok_or("No game install found.")?;
+    let folder = ["controls/mappings", "Controls/Mappings"]
+        .map(|folder| user.join(folder))
+        .into_iter()
+        .find(|folder| folder.is_dir())
+        .unwrap_or_else(|| user.join("controls/mappings"));
+    std::fs::create_dir_all(&folder).map_err(text)?;
+    std::fs::write(folder.join("StarWing.xml"), profile).map_err(text)?;
+    Ok(false)
 }
 
 /// Windows lets nobody open a running program for writing. Anything but a clear yes counts as running,
@@ -883,6 +922,32 @@ pub async fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keybinds_go_to_the_file_only_while_the_game_is_closed() {
+        let root = std::env::temp_dir().join(format!("starwing-binds-{}", std::process::id()));
+        let user = root.join("user/client/0");
+        let file = user.join("Profiles/default/actionmaps.xml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        let save = |seen| save_keybinds(Some(root.join("Game.log")), seen, "new", "profile");
+        // Changed since it was read: nothing is written.
+        assert!(save("older").is_err());
+        // No program to ask about counts as running.
+        assert_eq!(save("old"), Ok(false));
+        let profile = user.join("controls/mappings/StarWing.xml");
+        assert_eq!(std::fs::read_to_string(profile).unwrap(), "profile");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        if cfg!(windows) {
+            std::fs::create_dir_all(root.join("Bin64")).unwrap();
+            std::fs::write(root.join("Bin64/StarCitizen.exe"), "").unwrap();
+            assert_eq!(save("old"), Ok(true));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+            let kept = file.with_file_name("actionmaps.before-starwing.xml");
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), "old");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     // Real lines from build 13220821 with handles and ids changed.
     const HISTORY: &str = r#"<2026-11-26T05:18:30.776Z> [Notice] <AccountLoginCharacterStatus_Character> Character: createdAt 1794879283320 - updatedAt 1794879283705 - geid 1001 - accountId 42 - name PilotOne - state STATE_CURRENT [Team_GameServices][Login]

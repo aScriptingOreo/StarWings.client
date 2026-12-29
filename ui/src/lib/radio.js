@@ -1,0 +1,35 @@
+// Radio rules without audio or sockets (lib/radio.svelte.js has those). Checked by `node ui/src/lib/radio.check.js`.
+
+// No 0/O or 1/I: codes get read out loud. 32 letters, so 8 of them are 40 bits.
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** A new frequency's code, `K7QM-3XWP`. */
+export function newCode() {
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => LETTERS[byte % 32]).join('');
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+/** The code as the server reads it (`tuneIn` in server/src/radio.ts), or null when it can't be one. */
+export function readCode(text) {
+  const code = text.toUpperCase().replace(/[\s-]/g, '');
+  return /^[A-Z0-9]{8,40}$/.test(code) ? code : null;
+}
+
+/** Seconds of sound kept in hand, so packets that arrive late still play without a gap. */
+export const DELAY = 0.15;
+/** More than this in hand after a hiccup: packets are skipped until the voice is live again. */
+export const BEHIND = 0.6;
+
+/** When a packet plays: right after the one before it (`next`), `DELAY` from now for the first; null = skip it. */
+export function playAt(now, next) {
+  if (next <= now) return now + DELAY;
+  return next > now + BEHIND ? null : next;
+}
+
+/** Longest single transmission. A key whose release Windows never reported can't keep the microphone open. */
+export const LONGEST_MS = 120_000;
+/** Kept on air after the key comes up: people let go on the last syllable. */
+export const TAIL_MS = 150;
+
+/** Wait before trying a lost frequency again, by how often it failed. */
+export const retryMs = (tries) => Math.min(30_000, 1000 * 2 ** tries);

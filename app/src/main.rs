@@ -37,9 +37,7 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        hotkey(app, shortcut);
-                    }
+                    hotkey(app, shortcut, event.state() == ShortcutState::Pressed);
                 })
                 .build(),
         )
@@ -154,6 +152,7 @@ fn main() {
             open_url,
             game_data,
             own_keybinds,
+            save_keybinds,
             log_history,
             log_shards,
             log_stash,
@@ -163,7 +162,9 @@ fn main() {
             org_builds,
             org_board,
             live_file,
+            radio_tune,
             sync_data,
+            save_local,
             close_window,
             quit,
         ])
@@ -428,13 +429,13 @@ fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
     }
 }
 
-fn raw_hotkey(which: Hotkey) {
+fn raw_hotkey(which: Hotkey, down: bool) {
     if let Some(app) = APP.get() {
-        run_hotkey(app, which);
+        run_hotkey(app, which, down);
     }
 }
 
-fn hotkey(app: &AppHandle, pressed: &Shortcut) {
+fn hotkey(app: &AppHandle, pressed: &Shortcut, down: bool) {
     let hotkeys = app
         .state::<Shared>()
         .lock()
@@ -445,11 +446,19 @@ fn hotkey(app: &AppHandle, pressed: &Shortcut) {
     if let Some((which, _)) = hotkeys.all().into_iter().find(|(_, accelerator)| {
         accelerator.trim().parse::<Shortcut>().ok().as_ref() == Some(pressed)
     }) {
-        run_hotkey(app, which);
+        run_hotkey(app, which, down);
     }
 }
 
-fn run_hotkey(app: &AppHandle, which: Hotkey) {
+/// `down` is false for a release, which only push-to-talk cares about.
+fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
+    if which == Hotkey::Radio {
+        // The main window has the microphone. No core lock here: this runs on the input thread.
+        let _ = app.emit_to("main", "radio", down);
+    }
+    if !down {
+        return;
+    }
     let mode = app
         .state::<Shared>()
         .lock()
@@ -490,6 +499,7 @@ fn run_hotkey(app: &AppHandle, which: Hotkey) {
                 ready: which == Hotkey::ReadyYes,
             });
         }),
+        Hotkey::Radio => {} // sent above
     }
 }
 
@@ -799,7 +809,23 @@ async fn game_data(file: String) -> Option<serde_json::Value> {
         .flatten()
 }
 
-/// The player's own rebinds, as the game saved them (read only); null without a game install.
+/// Saves edited rebinds: true = in the game's own file, false = as a control profile to load in game.
+#[tauri::command]
+async fn save_keybinds(
+    state: tauri::State<'_, Shared>,
+    seen: String,
+    edited: String,
+    profile: String,
+) -> Result<bool, String> {
+    let log = state.lock().expect("core lock").log_source();
+    tauri::async_runtime::spawn_blocking(move || {
+        gamelog::save_keybinds(log, &seen, &edited, &profile)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The player's own rebinds, as the game saved them; null without a game install.
 #[tauri::command]
 async fn own_keybinds(state: tauri::State<'_, Shared>) -> Result<Option<String>, ()> {
     let log = state.lock().expect("core lock").log_source();
@@ -840,6 +866,20 @@ async fn org_access(state: &tauri::State<'_, Shared>) -> Option<(Api, String, St
     let ((api, token), org) = (access?, org?);
     let token = state::token_or_saved(&api, token).await?;
     Some((api, token, org))
+}
+
+/// The WebSocket address of the frequency `code` stands for, good for one connection within 30 seconds.
+#[tauri::command]
+async fn radio_tune(state: tauri::State<'_, Shared>, code: String) -> Result<String, String> {
+    let access = state.lock().expect("core lock").data_access();
+    let (api, token) = access.ok_or("Could not reach the StarWing server.")?;
+    let token = state::token_or_saved(&api, token)
+        .await
+        .ok_or("Sign in to use the radio.")?;
+    api.radio(&token, &code)
+        .await
+        .map(String::from)
+        .map_err(|error| error.to_string())
 }
 
 /// The active org's board (requests, needs, stock, refinery jobs, map markers), after one change.
@@ -935,6 +975,19 @@ async fn live_file(
     };
     let token = state::token_or_saved(&api, token).await;
     Ok(datapack::live(&api, token.as_deref(), &file).await)
+}
+
+/// Keeps the front end's localStorage in `local.json` (`mirror` in ui/src/lib/store.svelte.js).
+#[tauri::command]
+async fn save_local(
+    app: AppHandle,
+    local: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let path = state::local_path(&app).ok_or("no config folder")?;
+    tauri::async_runtime::spawn_blocking(move || state::write_local(&path, &local))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 /// Ctrl+R in the main window: fetch game data again.

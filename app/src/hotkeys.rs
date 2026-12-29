@@ -193,7 +193,7 @@ const KEYS: &[(&str, u16, bool)] = &[
 pub use raw::{pause, set};
 
 #[cfg(not(windows))]
-pub fn set(bindings: Vec<Binding>, _on_press: fn(Hotkey)) -> Result<(), &'static str> {
+pub fn set(bindings: Vec<Binding>, _on_input: fn(Hotkey, bool)) -> Result<(), &'static str> {
     if bindings.is_empty() {
         Ok(())
     } else {
@@ -231,7 +231,7 @@ mod raw {
         },
     };
 
-    /// RAWMOUSE.usButtonFlags bits for the buttons we bind.
+    /// RAWMOUSE.usButtonFlags bits for the buttons we bind going down; the next bit up is the release.
     const BUTTONS: [(u16, u8); 3] = [(0x0010, 3), (0x0040, 4), (0x0100, 5)];
     /// RAWKEYBOARD.Flags bits.
     const KEY_BREAK: u16 = 1;
@@ -239,17 +239,21 @@ mod raw {
 
     // ponytail: process-wide statics; a window procedure gets no context pointer.
     static BINDINGS: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
-    static ON_PRESS: OnceLock<fn(Hotkey)> = OnceLock::new();
+    static ON_INPUT: OnceLock<fn(Hotkey, bool)> = OnceLock::new();
     static PAUSED: AtomicBool = AtomicBool::new(false);
     static STARTED: OnceLock<()> = OnceLock::new();
     /// Keys held down, so auto-repeat fires a hotkey once per press.
     static DOWN: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+    /// What is held down to talk on the radio.
+    static TALKING: Mutex<Option<Input>> = Mutex::new(None);
 
-    /// Replaces the bindings; starts listening the first time there are any.
-    pub fn set(bindings: Vec<Binding>, on_press: fn(Hotkey)) -> Result<(), &'static str> {
+    /// Replaces the bindings; starts listening the first time there are any. `on_input` hears every
+    /// press (`true`), and for the radio its release too.
+    pub fn set(bindings: Vec<Binding>, on_input: fn(Hotkey, bool)) -> Result<(), &'static str> {
+        stop_talking(None);
         let any = !bindings.is_empty();
         *BINDINGS.lock().expect("hotkey bindings") = bindings;
-        let _ = ON_PRESS.set(on_press);
+        let _ = ON_INPUT.set(on_input);
         if any {
             STARTED.get_or_init(|| {
                 std::thread::spawn(run);
@@ -261,6 +265,22 @@ mod raw {
     /// Off while Settings records a hotkey, so the recorder's press doesn't also fire one.
     pub fn pause(paused: bool) {
         PAUSED.store(paused, Ordering::Relaxed);
+        if paused {
+            stop_talking(None);
+        }
+    }
+
+    /// Ends push-to-talk when `released` is what held it, or whatever did for `None`: an open
+    /// microphone must never outlive its key.
+    fn stop_talking(released: Option<Input>) {
+        let mut talking = TALKING.lock().expect("radio key");
+        if talking.is_some()
+            && (released.is_none() || *talking == released)
+            && let Some(&on_input) = ON_INPUT.get()
+        {
+            *talking = None;
+            on_input(Hotkey::Radio, false);
+        }
     }
 
     fn run() {
@@ -318,7 +338,7 @@ mod raw {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if message == WM_INPUT && !PAUSED.load(Ordering::Relaxed) {
+        if message == WM_INPUT {
             let mut input: RAWINPUT = unsafe { std::mem::zeroed() };
             let mut size = size_of::<RAWINPUT>() as u32;
             // SAFETY: lparam is the HRAWINPUT of this WM_INPUT; mouse and keyboard input fit RAWINPUT.
@@ -332,11 +352,20 @@ mod raw {
                 )
             };
             if read != u32::MAX {
-                for pressed in pressed(&input) {
-                    if let Some(which) = matching(pressed)
-                        && let Some(&on_press) = ON_PRESS.get()
+                for (input, down) in changed(&input) {
+                    if !down {
+                        stop_talking(Some(input));
+                    } else if !PAUSED.load(Ordering::Relaxed)
+                        && let Some(which) = matching(input)
+                        && let Some(&on_input) = ON_INPUT.get()
                     {
-                        std::thread::spawn(move || on_press(which));
+                        if which == Hotkey::Radio {
+                            // On this thread, so press and release arrive in order.
+                            *TALKING.lock().expect("radio key") = Some(input);
+                            on_input(which, true);
+                        } else {
+                            std::thread::spawn(move || on_input(which, true));
+                        }
                     }
                 }
             }
@@ -345,16 +374,17 @@ mod raw {
         unsafe { DefWindowProcW(window, message, wparam, lparam) }
     }
 
-    /// Buttons and keys that just went down in this input (key auto-repeat left out).
-    fn pressed(input: &RAWINPUT) -> Vec<Input> {
+    /// Buttons and keys that just went down (`true`) or up in this input (key auto-repeat left out).
+    fn changed(input: &RAWINPUT) -> Vec<(Input, bool)> {
         if input.header.dwType == RIM_TYPEMOUSE {
             // usButtonFlags is the low half of ulButtons.
             // SAFETY: dwType says the union holds mouse data.
             let flags = unsafe { input.data.mouse.Anonymous.ulButtons } as u16;
             return BUTTONS
                 .iter()
-                .filter(|(bit, _)| flags & bit != 0)
-                .map(|&(_, button)| Input::Mouse(button))
+                .flat_map(|&(bit, button)| [(bit, button, true), (bit << 1, button, false)])
+                .filter(|(bit, ..)| flags & bit != 0)
+                .map(|(_, button, down)| (Input::Mouse(button), down))
                 .collect();
         }
         if input.header.dwType != RIM_TYPEKEYBOARD {
@@ -372,12 +402,12 @@ mod raw {
         let mut down = DOWN.lock().expect("keys down");
         if keyboard.Flags & KEY_BREAK != 0 {
             down.retain(|held| *held != key);
-            Vec::new()
+            vec![(key, false)]
         } else if down.contains(&key) {
             Vec::new() // auto-repeat
         } else {
             down.push(key);
-            vec![key]
+            vec![(key, true)]
         }
     }
 
@@ -388,18 +418,32 @@ mod raw {
     }
 
     fn matching(input: Input) -> Option<Hotkey> {
-        let (ctrl, alt, shift) = (held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT));
-        let win = held(VK_LWIN) || held(VK_RWIN);
+        let modifiers = [
+            held(VK_CONTROL),
+            held(VK_MENU),
+            held(VK_SHIFT),
+            held(VK_LWIN) || held(VK_RWIN),
+        ];
         BINDINGS
             .lock()
             .ok()?
             .iter()
-            .find(|binding| {
-                binding.input == input
-                    && (binding.ctrl, binding.alt, binding.shift, binding.win)
-                        == (ctrl, alt, shift, win)
-            })
+            .find(|binding| binding.input == input && fits(binding, modifiers))
             .map(|binding| binding.which)
+    }
+
+    /// Hotkeys want exactly their modifiers. Push-to-talk works with more held too: players talk
+    /// while they sprint (Shift) or crouch (Ctrl).
+    pub(super) fn fits(binding: &Binding, held: [bool; 4]) -> bool {
+        let wanted = [binding.ctrl, binding.alt, binding.shift, binding.win];
+        if binding.which == Hotkey::Radio {
+            wanted
+                .iter()
+                .zip(held)
+                .all(|(wanted, held)| held || !wanted)
+        } else {
+            wanted == held
+        }
     }
 }
 
@@ -424,6 +468,59 @@ mod tests {
         );
         assert!(parse("Alt", Hotkey::Interact).is_none());
         assert!(parse("Mouse1", Hotkey::Interact).is_none());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn push_to_talk_ignores_extra_modifiers() {
+        let sprinting = [false, false, true, false];
+        let bare = parse("V", Hotkey::Radio).unwrap();
+        assert!(raw::fits(&bare, [false; 4]) && raw::fits(&bare, sprinting));
+        let alt = parse("Alt+V", Hotkey::Radio).unwrap();
+        assert!(!raw::fits(&alt, sprinting) && raw::fits(&alt, [false, true, true, false]));
+        assert!(!raw::fits(&parse("V", Hotkey::Chat).unwrap(), sprinting));
+    }
+
+    /// Presses F24 for real (no keyboard has one): `cargo test -p starwing real_press -- --ignored`.
+    #[test]
+    #[ignore = "sends key presses to this PC"]
+    #[cfg(windows)]
+    fn real_press_and_release_reach_the_radio_in_order() {
+        use std::{sync::Mutex, thread::sleep, time::Duration};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, SendInput,
+        };
+        static HEARD: Mutex<Vec<(Hotkey, bool)>> = Mutex::new(Vec::new());
+        let press = |down: bool| {
+            // SAFETY: one zeroed keyboard INPUT with its scan code filled in.
+            unsafe {
+                let mut input: INPUT = std::mem::zeroed();
+                input.r#type = INPUT_KEYBOARD;
+                input.Anonymous.ki.wScan = 0x76;
+                input.Anonymous.ki.dwFlags =
+                    KEYEVENTF_SCANCODE | if down { 0 } else { KEYEVENTF_KEYUP };
+                assert_eq!(SendInput(1, &input, size_of::<INPUT>() as i32), 1);
+            }
+            sleep(Duration::from_millis(100));
+        };
+        let heard = || std::mem::take(&mut *HEARD.lock().unwrap());
+        let on_input = |which, down| HEARD.lock().unwrap().push((which, down));
+        set(vec![parse("F24", Hotkey::Radio).unwrap()], on_input).unwrap();
+        sleep(Duration::from_millis(500));
+        let (talk, off) = ((Hotkey::Radio, true), (Hotkey::Radio, false));
+        for down in [true, true, false] {
+            press(down); // the second one is what holding a key repeats
+        }
+        assert_eq!(heard(), [talk, off]);
+        // Recording a hotkey ends it, and the release that follows says nothing more.
+        press(true);
+        pause(true);
+        press(false);
+        assert_eq!(heard(), [talk, off]);
+        pause(false);
+        press(true);
+        press(false);
+        assert_eq!(heard(), [talk, off]);
     }
 
     #[test]

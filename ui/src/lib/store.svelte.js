@@ -43,6 +43,15 @@ export function setSettings(patch) {
   return call('set_settings', { settings });
 }
 
+/** Binds a hotkey (`Hotkeys` in app/src/state.rs). One combination, one action: binding it here unbinds it elsewhere. */
+export function setHotkey(key, value) {
+  const hotkeys = { ...app.view.settings.hotkeys, [key]: value };
+  for (const other of Object.keys(hotkeys)) {
+    if (other !== key && value && hotkeys[other].toLowerCase() === value.toLowerCase()) hotkeys[other] = '';
+  }
+  return setSettings({ hotkeys });
+}
+
 /** Browser preview: a file of the data pack built next door (vite.config.js). Release builds carry no data. */
 async function sample(file) {
   if (!import.meta.env.DEV) return null;
@@ -163,7 +172,17 @@ export async function liveFile(file) {
 /** The game's own file of the player's rebinds (`actionmaps.xml`), or null when there's none on this PC. */
 export async function ownKeybinds() {
   if (inTauri) return (await call('own_keybinds')) ?? null;
-  return '<actionmap name="seat_general"><action name="v_toggle_all_doors"><rebind input="kb1_lalt+pgdn"/></action></actionmap>';
+  return import.meta.env.DEV ? fakeBinds : null;
+}
+let fakeBinds = import.meta.env.DEV
+  ? '<ActionMaps>\n <ActionProfiles version="1" profileName="default">\n  <actionmap name="seat_general">\n   <action name="v_toggle_all_doors">\n    <rebind input="kb1_lalt+pgdn"/>\n   </action>\n  </actionmap>\n </ActionProfiles>\n</ActionMaps>\n'
+  : null;
+
+/** Saves `edited` over `seen`: true = in the game's file, false = the game runs, so as `profile` to load there. Throws. */
+export async function saveKeybinds(seen, edited, profile) {
+  if (inTauri) return invoke('save_keybinds', { seen, edited, profile });
+  fakeBinds = edited;
+  return true;
 }
 
 /** Past game sessions from the old logs the game keeps: tallies (`gamelog::Tally`), newest first. */
@@ -215,7 +234,28 @@ export function remembered(key, fallback) {
 
 export function remember(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
+  mirror();
 }
+
+let mirroring;
+/** Copies all of localStorage to `local.json` next to the settings, so a native app can read players' data. */
+export function mirror() {
+  if (!inTauri || location.hash === '#overlay') return;
+  clearTimeout(mirroring);
+  mirroring = setTimeout(() => {
+    const local = {};
+    for (const [key, value] of Object.entries(localStorage)) {
+      try {
+        local[key] = JSON.parse(value);
+      } catch {
+        // Not JSON: leave this one out.
+      }
+    }
+    call('save_local', { local });
+  }, 250);
+}
+mirror();
+addEventListener('storage', mirror); // written by the overlay window
 
 /** Display name for a feed entry: a member, or you when the roster doesn't list them. */
 export function nameOf(wing, memberId) {

@@ -9,7 +9,11 @@ use starwing_core::{
     intel,
     live::{self, ChatLine, Chrono, Command, Connection, ReadyCheck, WingView, wall_ms},
 };
-use std::{collections::BTreeMap, path::PathBuf, sync::mpsc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
 use tauri::{AppHandle, Manager};
 use tokio::{runtime::Runtime, sync::watch, task::JoinHandle};
 use url::Url;
@@ -18,7 +22,7 @@ pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
 pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
 /// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
 /// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
-const WIDGETS: [(&str, bool, f64, f64); 10] = [
+const WIDGETS: [(&str, bool, f64, f64); 11] = [
     ("wing", true, 0.02, 0.04),
     ("feed", true, 0.02, 0.6),
     ("hostiles", false, 0.98, 0.04),
@@ -29,6 +33,7 @@ const WIDGETS: [(&str, bool, f64, f64); 10] = [
     ("materials", false, 0.98, 0.5),
     ("timers", false, 0.98, 0.98),
     ("notes", false, 0.98, 0.25),
+    ("radio", true, 0.98, 0.75),
 ];
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -94,6 +99,8 @@ pub struct Hotkeys {
     pub chrono_toggle: String,
     pub ready_yes: String,
     pub ready_no: String,
+    /// Held down to talk on the radio (ui/src/lib/radio.svelte.js). Off until the player picks a key.
+    pub radio: String,
 }
 
 impl Default for Hotkeys {
@@ -104,18 +111,21 @@ impl Default for Hotkeys {
             chrono_toggle: "Ctrl+Shift+T".into(),
             ready_yes: "Ctrl+Shift+Y".into(),
             ready_no: "Ctrl+Shift+N".into(),
+            radio: String::new(),
         }
     }
 }
 
 impl Hotkeys {
-    pub fn all(&self) -> [(Hotkey, &str); 5] {
+    pub fn all(&self) -> [(Hotkey, &str); 6] {
         [
             (Hotkey::Interact, &self.interact),
             (Hotkey::Chat, &self.chat),
             (Hotkey::ChronoToggle, &self.chrono_toggle),
             (Hotkey::ReadyYes, &self.ready_yes),
             (Hotkey::ReadyNo, &self.ready_no),
+            // Last: it also fires with other modifiers held, so exact combinations go first.
+            (Hotkey::Radio, &self.radio),
         ]
     }
 }
@@ -127,6 +137,8 @@ pub enum Hotkey {
     ChronoToggle,
     ReadyYes,
     ReadyNo,
+    /// Push-to-talk: the only one that also reports its release.
+    Radio,
 }
 
 /// What the overlay does with the mouse and keyboard. Runtime only, never saved.
@@ -303,6 +315,29 @@ const STEADY: std::time::Duration = std::time::Duration::from_secs(7);
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("settings.json"))
+}
+
+/// The front end's localStorage, mirrored next to the settings.
+pub fn local_path(app: &AppHandle) -> Option<PathBuf> {
+    Some(settings_path(app)?.with_file_name("local.json"))
+}
+
+/// Replaces `path` with `local` as pretty JSON, by way of `<path>.tmp` so it is never half written.
+pub fn write_local(
+    path: &Path,
+    local: &serde_json::Map<String, serde_json::Value>,
+) -> std::io::Result<()> {
+    // One writer at a time: they share the tmp file.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(local)?)?;
+    std::fs::rename(tmp, path)
 }
 
 impl Core {
@@ -1192,6 +1227,21 @@ mod tests {
         steady(kept, &mut members, at);
         let [row] = members;
         (row.connected, row.hud.is_some(), row.stale)
+    }
+
+    #[test]
+    fn write_local_replaces_the_file() {
+        let dir = std::env::temp_dir().join(format!("starwing-local-{}", std::process::id()));
+        let path = dir.join("local.json");
+        for value in [1, 2] {
+            let local = serde_json::Map::from_iter([("notes".to_string(), value.into())]);
+            write_local(&path, &local).unwrap();
+            let read: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(read, local);
+            assert!(!dir.join("local.json.tmp").exists());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

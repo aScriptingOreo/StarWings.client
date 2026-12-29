@@ -313,6 +313,34 @@ impl Api {
         Ok(response)
     }
 
+    /// Where to connect for the radio frequency `code` stands for; the address works once.
+    pub async fn radio(&self, token: &str, code: &str) -> Result<Url, ApiError> {
+        #[derive(Deserialize)]
+        struct Tuned {
+            path: String,
+        }
+        let body = serde_json::json!({ "code": code });
+        let tuned: Tuned = self
+            .send(Method::POST, "/api/desktop/radio", Some(token), Some(body))
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable answer."))?;
+        self.radio_url(&tuned.path)
+            .ok_or_else(|| ApiError::new("The StarWing server sent an unreadable answer."))
+    }
+
+    /// `path` on this server only, whatever the answer says.
+    fn radio_url(&self, path: &str) -> Option<Url> {
+        let mut url = self.origin.join(path).ok()?;
+        if url.origin() != self.origin.origin() || !url.path().starts_with("/api/radio/") {
+            return None;
+        }
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url.set_scheme(scheme).ok()?;
+        Some(url)
+    }
+
     /// What the org's members shared of one kind, `fleet` (`{ members: [{ discordId, name, vehicles }] }`)
     /// or `blueprints` (same shape, `blueprints`), after replacing your own share with `share` when
     /// given (`{}` withdraws it). `field` is the word the bodies use.
@@ -535,6 +563,28 @@ mod tests {
         assert_eq!(parse("commander"), Role::Commander);
         assert_eq!(parse("quartermaster"), Role::Member);
         assert!(Role::Admin.sees_org() && !Role::Commander.sees_org());
+    }
+
+    #[test]
+    fn radio_addresses_stay_on_the_server() {
+        let url =
+            |origin: &str, path: &str| Some(Api::new(origin).unwrap().radio_url(path)?.to_string());
+        let path = "/api/radio/ab?ticket=t";
+        assert_eq!(
+            url("https://starwing.dev", path).unwrap(),
+            "wss://starwing.dev/api/radio/ab?ticket=t"
+        );
+        assert_eq!(
+            url("http://127.0.0.1:8787", path).unwrap(),
+            "ws://127.0.0.1:8787/api/radio/ab?ticket=t"
+        );
+        for bad in [
+            "https://evil.example/api/radio/ab",
+            "//evil.example/api/radio/ab",
+            "/api/me",
+        ] {
+            assert_eq!(url("https://starwing.dev", bad), None);
+        }
     }
 
     #[test]

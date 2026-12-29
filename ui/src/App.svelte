@@ -23,11 +23,14 @@
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
+  import { followRadio } from './lib/radio.svelte.js';
+  import Radio from './pages/Radio.svelte';
 
   const TABS = [
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
     ['ops', 'OPS'],
+    ['radio', 'RADIO'],
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
     ['map', 'MAP'],
@@ -36,6 +39,7 @@
   // Signed in without an org: TOOLS still works (standalone use).
   const SOLO_TABS = [
     ['me', 'ME'],
+    ['radio', 'RADIO'],
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
     ['map', 'MAP'],
@@ -76,12 +80,13 @@
   });
   $effect(followLog);
   $effect(followBoard);
+  $effect(followRadio);
   // Requests waiting for you show on the tab.
   let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'ops' ? `${name} (${board.waiting})` : name]) : TABS);
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
-  let tab = $derived(inOrg || ['tools', 'database', 'map'].includes(picked) ? picked : 'me');
+  let tab = $derived(inOrg || ['radio', 'tools', 'database', 'map'].includes(picked) ? picked : 'me');
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
   // The org and settings tabs reload the roster.
@@ -116,6 +121,8 @@
           <Database />
         {:else if tab === 'map'}
           <StarMap />
+        {:else if tab === 'radio'}
+          <Radio />
         {:else if !inOrg}
           <Pilot />
           <OrgPicker />

@@ -4,7 +4,7 @@
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
   import { calm, setCalm } from '../lib/calm.svelte.js';
-  import { app, appVersion, call, openUrl, setSettings } from '../lib/store.svelte.js';
+  import { app, appVersion, call, openUrl, setHotkey, setSettings } from '../lib/store.svelte.js';
   import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
   import { GAUGES, limitsOf } from '../lib/alerts.js';
 
@@ -21,15 +21,8 @@
     ['chronoToggle', 'Start / stop chrono'],
     ['readyYes', 'Ready'],
     ['readyNo', 'Not ready'],
+    ['radio', 'Radio: hold to talk'],
   ];
-  // One combination, one action: binding it here unbinds it elsewhere.
-  function setHotkey(key, value) {
-    const hotkeys = { ...settings.hotkeys, [key]: value };
-    for (const other of Object.keys(hotkeys)) {
-      if (other !== key && value && hotkeys[other].toLowerCase() === value.toLowerCase()) hotkeys[other] = '';
-    }
-    setSettings({ hotkeys });
-  }
 
   let version = $state('');
   appVersion().then((value) => (version = value));

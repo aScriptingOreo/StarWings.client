@@ -10,13 +10,14 @@ import AlertsWidget from './AlertsWidget.svelte';
 import TimersWidget from './TimersWidget.svelte';
 import NotesWidget from './NotesWidget.svelte';
 import MaterialsWidget from './MaterialsWidget.svelte';
+import RadioWidget from './RadioWidget.svelte';
 import { commsSource } from '../lib/hud.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
 
 // "Only on update" (`layout.onUpdate`, unset = `updates`): in passive mode the widget wipes out
 // `hold` ms after `update(view)` last changed and back in when it changes again. Widgets without
-// `update` (ready checks only appear while one runs, alerts for a few seconds) are always on.
+// `update` (ready checks only appear while one runs, the radio while someone talks, alerts for a few seconds) are always on.
 const roster = (view) =>
   (view.wing?.members ?? []).map((m) => [m.memberId, m.connected, m.hud?.type, m.hud?.life, m.presence?.place].join()).join('|');
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
@@ -32,6 +33,7 @@ export const WIDGETS = [
   { id: 'materials', label: 'MATERIALS', component: MaterialsWidget },
   { id: 'timers', label: 'TIMERS', component: TimersWidget },
   { id: 'notes', label: 'NOTES', component: NotesWidget },
+  { id: 'radio', label: 'RADIO', component: RadioWidget },
 ];
 
 /** Whether a widget's layout says "only on update" (its default until the user picks). */
