@@ -2,7 +2,7 @@
 //! what it doesn't carry (monitored space, other accepted contracts, ship losses
 //! and kills, disconnects) and stands in for the shard while the game's debug info is off.
 use crate::{
-    game::{GameState, Situation},
+    game::{GameState, Situation, TRAVELING},
     gamelog::{LogEvent, LogIntel, Mission},
 };
 use std::{
@@ -17,7 +17,6 @@ const MAX_EVENTS: usize = 20;
 const MAX_MISSIONS: usize = 8;
 /// An arrival is a travel that ended this close to its planned time; anything else was cut short.
 const ARRIVING: f32 = 5.;
-const TRAVELING: i32 = 4;
 
 /// What outlives a frame: the last known place, and the previous state to spot changes in.
 #[derive(Default)]
@@ -285,6 +284,7 @@ mod tests {
                 state: TRAVELING,
                 destination: Some(place("RR_JP_StantonMagnus")),
                 eta_seconds: Some(3.),
+                ..Default::default()
             }),
             contract: Some(ContractDetails {
                 contract_id: "c1".into(),
@@ -341,8 +341,7 @@ mod tests {
 
         game.quantum = Some(QuantumTravel {
             state: 5,
-            destination: None,
-            eta_seconds: None,
+            ..Default::default()
         });
         game.crime_stat = 1;
         tracker.update(&game, true, now);

@@ -3,7 +3,7 @@
   import Badge from './Badge.svelte';
   import Tag from './Tag.svelte';
   import Bar from './Bar.svelte';
-  // import Shield from './Shield.svelte'; // shield faces read wrong; back when the game reports them properly
+  import Shield from './Shield.svelte';
   import Lamps from './Lamps.svelte';
   import Readout from './Readout.svelte';
   import NameLine from './NameLine.svelte';
@@ -80,9 +80,8 @@
         </div>
       {:else if ship}
         <div class="gauges ship">
-          <!-- <Shield {ship} /> -->
+          <Shield {ship} />
           <div class="stack">
-            <Bar label="HULL" value={ship.hull} />
             <Bar label="H2" value={ship.hydrogen} />
             <!-- The game often sends no quantum fuel; keep the slot so missing data reads as "--". -->
             {#if !ship.kind || ship.quantum != null}<Bar label="QT" value={ship.quantum} />{/if}

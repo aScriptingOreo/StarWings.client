@@ -21,6 +21,7 @@
     ['chronoToggle', 'Start / stop chrono'],
     ['readyYes', 'Ready'],
     ['readyNo', 'Not ready'],
+    ['locate', 'Recalibrate my position'],
     ['radio', 'Radio: hold to talk'],
   ];
 

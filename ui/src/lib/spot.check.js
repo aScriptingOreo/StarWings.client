@@ -1,0 +1,35 @@
+// node ui/src/lib/spot.check.js
+import assert from 'node:assert/strict';
+import { better, codeOf, measure, over } from './spot.js';
+import { distance, index, locate } from './map.js';
+
+const HURSTON = { id: 'stanton1', system: 'stanton', kind: 'planet', parent: null, pos: [12_850_457_093, 0, 0], radius: 1e6, text: { name: 'Hurston' } };
+const spot = (lat, lon) => [Math.cos(lat) * Math.cos(lon) * 1e6, Math.cos(lat) * Math.sin(lon) * 1e6, Math.sin(lat) * 1e6];
+const [TOWN, POST] = [[0.2, 1], [-0.4, 2.8]].map(([lat, lon], number) => ({ id: `place${number}`, system: 'stanton', kind: 'outpost', parent: 'stanton1', pos: spot(lat, lon), text: { name: `Place ${number}` } }));
+const map = index([HURSTON, TOWN, POST]);
+
+// What the game would say at a spot on the ground: turned by the day so far, from a start nobody told us.
+const START = 117.4;
+const says = (offset, at) => {
+  const angle = ((START + ((at - Date.UTC(2020, 0, 1)) / 3_600_000 / 2.48) * 360) * Math.PI) / 180;
+  const [x, y, z] = offset;
+  return { at, point: [x * Math.cos(angle) - y * Math.sin(angle) + HURSTON.pos[0], x * Math.sin(angle) + y * Math.cos(angle), z] };
+};
+const now = Date.UTC(2026, 11, 29, 12);
+assert.equal(codeOf(map, 'stanton', says(POST.pos, now), {}), null); // not measured yet
+const day = measure(HURSTON, TOWN, says(TOWN.pos, now));
+assert.ok(Math.abs(day.start - START) < 1e-3 && day.off === 0, day.start);
+// From one place and hour to another place, half a day later.
+const there = locate(map, codeOf(map, 'stanton', says(POST.pos, now + 5_000_000), { stanton1: day }));
+assert.ok(distance(there.at, POST.at) < 30, distance(there.at, POST.at));
+// Standing elsewhere than at the place the game last named is no measurement.
+assert.equal(measure(HURSTON, TOWN, says(POST.pos, now)), null);
+
+assert.equal(better(HURSTON, { start: 10, off: 50 }, { start: 10.01, off: 20 }), false);
+assert.equal(better(HURSTON, { start: 10, off: 10 }, { start: 10.01, off: 20 }), true);
+assert.equal(better(HURSTON, { start: 90, off: 50 }, { start: 10, off: 20 }), true);
+
+const space = { at: now, point: [5e9, -2e9, 1e6] };
+assert.equal(over(map, 'stanton', space.point), null);
+assert.deepEqual(locate(map, codeOf(map, 'stanton', space, {})).at, space.point);
+console.log('spot ok');

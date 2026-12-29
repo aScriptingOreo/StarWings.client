@@ -1,0 +1,51 @@
+// Pilots on the MAP: how far along a jump is, which way its ship points, where the cards go.
+// Checked by `node ui/src/lib/pilots.check.js`.
+import { distance } from './map.js';
+
+/** A jump `{ eta (s), left (m) }` as it stands `elapsed` ms after it was heard: readings come every ten seconds or so. */
+export function running({ eta, left }, elapsed) {
+  if (eta == null) return { eta, left };
+  const now = Math.max(0, eta - Math.max(0, elapsed) / 1000);
+  return { eta: now, left: left != null && eta ? (left * now) / eta : left };
+}
+
+/** The spot with `left` metres to go on the straight line `from` → `to`; `to` itself when the game didn't say how far. */
+export function along(from, to, left) {
+  const whole = distance(from, to);
+  const share = whole && left != null ? Math.min(1, Math.max(0, 1 - left / whole)) : 1;
+  return from.map((value, axis) => value + (to[axis] - value) * share);
+}
+
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => a.map((value) => value / (Math.hypot(...a) || 1));
+/** A model's axes (right, nose, up) with its nose along `way`, level under `up` (the system's plane) as far as that goes. */
+export function heading(way, up = [0, 0, 1]) {
+  const nose = unit(way);
+  const right = unit(cross(nose, Math.abs(nose.reduce((sum, value, axis) => sum + value * up[axis], 0)) > 0.99 ? [0, 1, 0] : up));
+  return [right, nose, cross(right, nose)];
+}
+
+export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
+
+const overlap = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
+/**
+ * Puts each card (`{ id, x, y, w, h, gap }`: its spot from the middle of a `width` x `height` view, its size, how far
+ * it keeps off) above its spot, else under, right or left of it, on no other card or spot and none of the `blocked`
+ * boxes (`[left, top, width, height]`). id → `[left, top]`; those with no room are missing.
+ */
+export function seat(cards, width, height, blocked = []) {
+  const spots = cards.map(({ id, x, y, gap }) => ({ id, box: [x - gap, y - gap, gap * 2, gap * 2] }));
+  const taken = [...blocked];
+  const out = new Map();
+  for (const { id, x, y, w, h, gap } of cards) {
+    const free = [[x - w / 2, y - gap - h], [x - w / 2, y + gap], [x + gap, y - h / 2], [x - gap - w, y - h / 2]].find(([left, top]) => {
+      if (left < -width / 2 || top < -height / 2 || left + w > width / 2 || top + h > height / 2) return false;
+      const box = [left, top, w, h];
+      return !taken.some((other) => overlap(box, other)) && !spots.some((other) => other.id !== id && overlap(box, other.box));
+    });
+    if (!free) continue;
+    taken.push([...free, w, h]);
+    out.set(id, free);
+  }
+  return out;
+}

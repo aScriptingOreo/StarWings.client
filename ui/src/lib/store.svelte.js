@@ -1,5 +1,6 @@
 // The Rust side owns all state and pushes a snapshot (`View` in app/src/state.rs)
 // whenever it changes. Opened in a plain browser (`npm run vite`), it shows mock data.
+import { rebound } from './radio.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -34,6 +35,9 @@ export function call(command, args = {}) {
   return invoke(command, args).catch((error) => console.error(command, error));
 }
 
+/** Takes `/showlocation` lines into account from now on, or no longer. */
+export const setExactSpot = (on) => setSettings({ exactSpot: on });
+
 /** This build's version, e.g. `0.1.3` (`0.1.3 dev` for local builds); `preview` in the browser. */
 export const appVersion = () => (inTauri ? invoke('app_version') : Promise.resolve('preview'));
 
@@ -43,14 +47,8 @@ export function setSettings(patch) {
   return call('set_settings', { settings });
 }
 
-/** Binds a hotkey (`Hotkeys` in app/src/state.rs). One combination, one action: binding it here unbinds it elsewhere. */
-export function setHotkey(key, value) {
-  const hotkeys = { ...app.view.settings.hotkeys, [key]: value };
-  for (const other of Object.keys(hotkeys)) {
-    if (other !== key && value && hotkeys[other].toLowerCase() === value.toLowerCase()) hotkeys[other] = '';
-  }
-  return setSettings({ hotkeys });
-}
+/** Binds a hotkey (`Hotkeys` in app/src/state.rs), or with `id` one radio frequency's talk key. */
+export const setHotkey = (key, value, id = null) => setSettings({ hotkeys: rebound(app.view.settings.hotkeys, key, value, id) });
 
 /** Browser preview: a file of the data pack built next door (vite.config.js). Release builds carry no data. */
 async function sample(file) {
@@ -261,6 +259,16 @@ addEventListener('storage', mirror); // written by the overlay window
 export function nameOf(wing, memberId) {
   return wing?.members.find((member) => member.memberId === memberId)?.displayName ?? 'YOU';
 }
+
+/** The active org's wing frequencies, `{ manage, wing, wings: [{ id, name, code }] }`, after `change` (`{ wingId, code }`). */
+export async function orgRadio(change = null) {
+  if (inTauri) return (await invoke('org_radio', { change })) ?? null;
+  if (!import.meta.env.DEV || !new URLSearchParams(location.search).has('wings')) return null;
+  fakeRadio ??= [{ id: 'w1', name: 'Helldivers', code: 'HELLDVRS' }, { id: 'w2', name: 'Night Owls', code: null }];
+  if (change) fakeRadio = fakeRadio.map((wing) => (wing.id === change.wingId ? { ...wing, code: change.code } : wing));
+  return { manage: true, wing: 'w1', wings: fakeRadio };
+}
+let fakeRadio = null;
 
 /** A refusal to show: an older server only knows the address isn't there. */
 export const told = (error) => (/page not found/i.test(String(error)) ? "This StarWing server can't share this yet." : String(error));

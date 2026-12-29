@@ -3,7 +3,7 @@
 
   // The vehicle list and modules, fetched when the first jump is asked about and kept while the data version stands.
   let loaded = { version: -1, files: null };
-  const load = (version) => {
+  export const load = (version) => {
     if (loaded.version !== version) {
       loaded = { version, files: mapFile('vehicles').then(async (file) => file?.parts && { list: file.vehicles, parts: (await mapFile(...file.parts))?.parts }) };
     }

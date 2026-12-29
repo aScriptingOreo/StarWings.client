@@ -1,10 +1,13 @@
 <script module>
   // Where the log last placed you, kept while its newer codes (mission beacons) name no known place.
   let last = null;
+  // Where each pilot was before their jump, and when its last reading came (memberId → place id, `{ jump, at }`).
+  const origins = new Map();
+  const heard = new Map();
 </script>
 
 <script>
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { cubicInOut } from 'svelte/easing';
   import NoData from './NoData.svelte';
   import Notice from '../hud/Notice.svelte';
@@ -17,20 +20,27 @@
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import { plain } from '../lib/markup.js';
-  import Jump from '../hud/Jump.svelte';
+  import Jump, { load as loadVehicles } from '../hud/Jump.svelte';
+  import Menu from '../hud/Menu.svelte';
+  import ShipIcon from '../hud/ShipIcon.svelte';
+  import { SIZE } from '../lib/shipicons.js';
+  import { along, clock as countdown, heading, running, seat } from '../lib/pilots.js';
+  import { flown } from '../lib/quantum.js';
+  import { clock as time } from '../lib/clock.svelte.js';
   import HangarClock from '../hud/HangarClock.svelte';
   import { PLACE as EXEC } from '../lib/hangar.js';
   import { askHangar } from '../lib/hangar.svelte.js';
-  import { add, chain, declutter, distance, facing, index, length, merge, orbit, project, resolve, sphere, systemOf } from '../lib/map.js';
+  import { add, chain, declutter, distance, facing, groundCode, index, length, level, locate, merge, orbit, project, resolve, sphere, stand, systemOf, touch } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, plot, typing } from '../lib/mapfx.js';
-  import { app, gameData, mapFile, remember, remembered } from '../lib/store.svelte.js';
+  import { spotSays } from '../lib/spot.svelte.js';
+  import { app, gameData, mapFile, setExactSpot, remember, remembered } from '../lib/store.svelte.js';
   import { indexed, placesOf, rocksAt } from '../lib/mining.js';
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
   import { MARKS, mark } from '../lib/board.js';
   import { board } from '../lib/board.svelte.js';
-  import { hhmm } from '../lib/hud.js';
+  import { hhmm, level as gauge } from '../lib/hud.js';
 
   // Places and their positions come from the game files (map files, from the server: the systems at
   // once, each body's places and each place's survey when you get to them); your own spot
@@ -152,12 +162,12 @@
   let presence = $derived(app.view.local.presence);
   let hud = $derived(app.view.local.hud);
   let found = $derived(
-    map && resolve(map, presence.placeCode, { jurisdiction: presence.jurisdiction, system: last && map.byId.get(last)?.system }),
+    map && stand(map, hud, presence, { system: last && locate(map, last)?.system }),
   );
   $effect(() => {
     if (found) last = found.id;
   });
-  let you = $derived(found ?? (map && last ? map.byId.get(last) : null));
+  let you = $derived(found ?? (map && last ? locate(map, last) : null));
   // Deep space: the log only names the system.
   let drifting = $derived(systemOf(presence.placeCode));
   // Your jurisdiction says nothing about where you're going.
@@ -352,6 +362,13 @@
     return () => node.removeEventListener('wheel', wheel);
   }
 
+  /** Whether the body a place is on or around stands in front of it. */
+  function shadowed(place, spot) {
+    const ball = chain(map, place).slice(1).find((held) => held.radius);
+    const middle = ball && ball.kind !== 'star' && project(camera, ball.at);
+    return Boolean(middle) && spot.depth < middle.depth && Math.hypot(spot.x - middle.x, spot.y - middle.y) < ball.radius * camera.scale;
+  }
+
   // What's on screen. A place shows once it stands clear of what it sits at, so zooming in reveals
   // more. Lagrange and jump points that hold a station show as that station.
   let staffed = $derived(new Set(spots.filter((place) => place.kind === 'station').map((place) => place.parent)));
@@ -380,9 +397,7 @@
         // Surface places wait for a body big enough to read, the rest until they clear its edge.
         const point = parent.kind === 'lagrange' || parent.kind === 'jump';
         if (!pinned && !point && (surface ? reach < 60 : apart < reach + 14)) continue;
-        const ball = chain(map, parent).find((held) => held.radius);
-        const middle = ball && ball.kind !== 'star' && project(camera, ball.at);
-        behind = Boolean(middle) && spot.depth < middle.depth && Math.hypot(spot.x - middle.x, spot.y - middle.y) < ball.radius * camera.scale;
+        behind = shadowed(place, spot);
       }
       out.push({ place, ...spot, size, behind, dot: body ? (place.kind === 'moon' ? 3 : 4.5) : 3 });
     }
@@ -411,31 +426,98 @@
   function pinAt(spot) {
     if (!spot || spot.system !== system) return null;
     const place = spot.loose ? map.byId.get(spot.parent) : spot;
-    const { x, y } = project(camera, place.at);
-    return { x, y: place.radius ? y - Math.max(6, place.radius * camera.scale) : y };
+    const { x, y, depth } = project(camera, place.at);
+    return { x, y: place.radius ? y - Math.max(6, place.radius * camera.scale) : y, behind: shadowed(place, { x, y, depth }) };
   }
   let pin = $derived(pinAt(you));
   let goal = $derived(pinAt(bound));
-  // Wingmates (everyone in ORG VIEW) at the last place their own app named, one mark per place.
+  // You and your wing (everyone in ORG VIEW): at the last place their own app named, or on the line of their jump.
+  let pilots = $derived.by(() => {
+    if (!map) return [];
+    const members = (app.view.wing?.members ?? []).filter((member) => member.memberId !== app.view.ownId);
+    return [{ memberId: 'you', displayName: 'YOU', hud, presence, own: true }, ...members].map((one) => {
+      const id = one.memberId;
+      const place = one.own ? found : stand(map, one.hud, one.presence);
+      const ship = one.hud?.type === 'Ship' ? one.hud : null;
+      const pilot = { id, name: one.displayName, own: Boolean(one.own), hud: one.hud, ship, place, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
+      const jump = ship?.jump;
+      const before = locate(map, origins.get(id)) ?? (place?.kind === 'star' ? null : place);
+      const to = jump && resolve(map, jump.to ?? one.presence?.qtCode, { system: before?.system });
+      if (!to) {
+        if (!jump && place && place.kind !== 'star') origins.set(id, place.id);
+        return pilot;
+      }
+      const known = heard.get(id)?.jump;
+      if (known?.eta !== jump.eta || known?.left !== jump.left) heard.set(id, { jump, at: Date.now() });
+      // Seen only once they were under way: no line, just the ship at its destination.
+      return { ...pilot, to, from: before && before.system === to.system && before.id !== to.id ? before : null, ...heard.get(id) };
+    });
+  });
+  let flyers = $derived(
+    pilots
+      .filter(({ to }) => to?.system === system)
+      .map((pilot) => {
+        const now = running(pilot.jump, time.now - pilot.at);
+        const [from, to] = [pilot.from?.at, pilot.to.at];
+        const spot = project(camera, from ? along(from, to, now.left) : to);
+        return { ...pilot, ...now, x: spot.x, y: spot.y, start: from && project(camera, from), end: project(camera, to), axes: heading(from ? to.map((value, axis) => value - from[axis]) : [0, 1, 0]) };
+      }),
+  );
+  let flying = $derived(flyers.find((pilot) => pilot.own));
+  // Everyone else, one mark per place, their ships under it.
   let mates = $derived.by(() => {
     const at = new Map();
-    for (const { memberId, displayName, presence } of map ? (app.view.wing?.members ?? []) : []) {
-      const place = memberId !== app.view.ownId && resolve(map, presence?.placeCode, { jurisdiction: presence?.jurisdiction });
-      const spot = place && pinAt(place);
+    for (const pilot of pilots) {
+      const spot = !pilot.to && pilot.place && pinAt(pilot.place);
       if (!spot) continue;
+      const { place } = pilot;
       // Below the spot: your own pin stands on top.
-      const mark = at.get(place.id) ?? { id: place.id, x: spot.x, y: project(camera, (place.loose ? map.byId.get(place.parent) : place).at).y, names: [] };
-      mark.names.push(displayName);
+      const mark = at.get(place.id) ?? { id: place.id, x: spot.x, y: project(camera, (place.loose ? map.byId.get(place.parent) : place).at).y, people: [], ships: [] };
+      if (!pilot.own) mark.people.push(pilot);
+      const vehicle = pilot.ship && vehicleOf(pilot.ship.model);
+      if (vehicle?.model && mark.ships.length < 3) mark.ships.push({ id: pilot.id, vehicle, axes: aimedAt(pilot) });
+      if (place.drift) mark.drift = place.drift;
       at.set(place.id, mark);
     }
     return [...at.values()];
   });
+  // Their ships' models, once someone is in one.
+  let vehicles = $state.raw(null);
+  $effect(() => {
+    if (pilots.some(({ ship }) => ship)) loadVehicles(version).then((files) => (vehicles = files?.list ?? null)).catch((error) => console.error('vehicles', error));
+  });
+  let known = $derived(new Map([...new Set(pilots.map(({ ship }) => ship?.model).filter(Boolean))].map((model) => [model, flown(vehicles, model)])));
+  const vehicleOf = (model) => known.get(model) ?? null;
+  const PARKED = heading([0, 1, 0]);
+  /** Which way a ship points: its compass heading once it's over open ground. */
+  function aimedAt({ place, ship }) {
+    if (!place.drift || ship.heading == null) return PARKED;
+    const { up, north, east } = level(place.pos);
+    const [n, e] = [Math.cos((ship.heading * Math.PI) / 180), Math.sin((ship.heading * Math.PI) / 180)];
+    return heading(north.map((value, axis) => value * n + east[axis] * e), up);
+  }
+  // A small card beside each: who, in what, in what shape, and how long a jump has left.
+  const CARD = 210;
+  const MOST = 4; // people on one card
+  let cards = $derived.by(() => {
+    const high = (rows) => 8 + rows * 16;
+    const all = [
+      ...flyers.map((pilot) => ({ id: `jump:${pilot.id}`, x: pilot.x, y: pilot.y, w: CARD, h: high(2), gap: SIZE / 2, people: [pilot], jump: pilot })),
+      ...mates.filter(({ people }) => people.length).map(({ id, x, y, people, ships }) => ({
+        id: `at:${id}`, x, y: ships.length ? y + 12 + SIZE / 2 : y + 8, w: CARD, h: high(Math.min(people.length, MOST) + (people.length > MOST)), gap: ships.length ? SIZE / 2 + 2 : 14, people,
+      })),
+    ];
+    const poles = flags.map(({ x, y, lines }) => [x - 4, y - 36 - Math.min(lines.length, 3) * 13, 24 + 6.5 * Math.max(...lines.slice(0, 3).map((line) => line.length)), 40 + Math.min(lines.length, 3) * 13]);
+    const seats = seat(all, width, height, poles);
+    return all.filter(({ id }) => seats.has(id)).map((card) => ({ ...card, left: seats.get(card.id)[0], top: seats.get(card.id)[1] }));
+  });
+  let carded = $derived(new Set(cards.map(({ id }) => id)));
   // Marks the org put on places (rally, hostile, loot), gone after two hours. Read again when one changes.
   board.refresh();
   let flags = $derived.by(() => {
     const at = new Map();
     for (const entry of map ? board.of('marker') : []) {
-      const spot = pinAt(map.byId.get(entry.item));
+      const spot = pinAt(locate(map, entry.item));
       if (!spot) continue;
       const { kind, text, color } = mark(entry);
       const flag = at.get(entry.item) ?? { id: entry.item, ...spot, color, lines: [] };
@@ -446,7 +528,45 @@
   });
   let markText = $state('');
   const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${markText.trim()}`.trim() })) && (markText = '');
-  const crowd = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '));
+  const crowd = (people) => people.slice(0, 3).map(({ name }) => name).join(', ') + (people.length > 3 ? ` +${people.length - 3}` : '');
+
+  // Right-click: what can be done with the place, the mark or the spot of ground under the pointer.
+  let menu = $state.raw(null);
+  let noteField = $state();
+  const GROUND = 40; // px: a smaller body is marked as a whole
+  function aimed(target, spot) {
+    const flag = flags.find(({ x, y }) => spot.x > x - 8 && spot.x < x + 24 && spot.y > y - 52 && spot.y < y + 6);
+    if (flag) return locate(map, flag.id);
+    const place = map.byId.get(target.closest?.('.place')?.dataset.id);
+    if (place && !place.radius) return place;
+    const bodies = drawn.filter(({ place, size, x, y }) => place.radius && Math.hypot(spot.x - x, spot.y - y) <= Math.max(size, 9)).sort((a, b) => b.depth - a.depth);
+    const body = bodies[0];
+    if (!body) return null;
+    return body.size < GROUND || body.place.kind === 'star' ? body.place : locate(map, groundCode(body.place, touch(camera, body.place, spot)));
+  }
+  function ask(event) {
+    event.preventDefault();
+    drag = null;
+    const box = event.currentTarget.getBoundingClientRect();
+    const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+    const place = aimed(event.target, { x: x - width / 2, y: y - height / 2 });
+    if (!place) {
+      const items = [{ text: 'WHOLE SYSTEM', run: () => overview() }, ...(you ? [{ text: 'LOCATE ME', run: () => visit(you) }] : [])];
+      return void (menu = { x, y, title: SYSTEMS.find(([id]) => id === system)[1], items });
+    }
+    const items = [{ text: 'FOCUS', run: () => visit(place) }];
+    if (place.site) items.push({ text: 'SURVEY AREA', run: () => enter(place) });
+    if (app.view.session && app.view.activeOrg) {
+      items.push({ text: `MARK FOR ${app.view.activeOrg.name.toUpperCase()}, 2 HOURS` });
+      for (const [kind, color] of Object.entries(MARKS)) items.push({ text: kind, color, run: () => ((picked = place.id), board.post({ kind: 'marker', item: place.id, note: kind })) });
+      items.push({ text: 'WITH A NOTE…', run: () => ((picked = place.id), tick().then(() => noteField?.focus())) });
+      const own = board.of('marker').filter((entry) => entry.item === place.id && (entry.authorId === board.data.you || board.data.manage));
+      if (own.length) items.push({ text: 'TAKE DOWN' });
+      for (const entry of own) items.push({ text: `${mark(entry).kind} by ${entry.author}`, run: () => board.remove(entry.id) });
+    }
+    const on = place.ground ? `${plain(map.byId.get(place.parent).text.name)} ` : '';
+    menu = { x, y, title: on + plain(place.text.name), items };
+  }
   // Bodies big enough to read, and those of the marked places, fetch what's on them.
   $effect(() => {
     for (const { place, size } of drawn) if (place.radius && size > 20) need(place.id);
@@ -494,8 +614,10 @@
         [
           // Your pin, your wing's and their labels keep their spots.
           ...flags.flatMap((flag) => flag.lines.slice(0, 3).map((text, index) => ({ x: flag.x + 20, y: flag.y - 41 - index * 13, text }))),
-          ...mates.map((mate) => ({ x: mate.x - crowd(mate.names).length * 3, y: mate.y + 25, text: crowd(mate.names) })),
-          ...(pin ? [{ x: pin.x - 14, y: pin.y - 25, text: pinText }, { x: pin.x - 9, y: pin.y - 11, text: '' }] : []),
+          ...cards.flatMap((card) => Array.from({ length: Math.ceil(card.h / 13) }, (_, line) => ({ x: card.left, y: card.top + 6 + line * 13, text: 'x'.repeat((CARD - 12) / 6.5) }))),
+          ...flyers.filter(({ id }) => !carded.has(`jump:${id}`)).map(({ name, x, y }) => ({ x: x - (name.length + 5) * 3, y: y + 24, text: `${name} 00:00` })),
+          ...mates.filter(({ id, people }) => people.length && !carded.has(`at:${id}`)).map((mate) => ({ x: mate.x - crowd(mate.people).length * 3, y: mate.y + 25, text: crowd(mate.people) })),
+          ...(pin && !flying ? [{ x: pin.x - 14, y: pin.y - 25, text: pinText }, { x: pin.x - 9, y: pin.y - 11, text: '' }] : []),
           ...drawn
             .filter((spot) => !spot.behind || marked.has(spot.place.id))
             .sort((a, b) => rank(a) - rank(b) || a.place.id.localeCompare(b.place.id))
@@ -506,7 +628,8 @@
   );
   const tag = (spot) => spot.place.id === hovered || labels.has(spot.place.id);
 
-  let chosen = $derived(picked && map ? map.byId.get(picked) : null);
+  let chosen = $derived(picked && map ? locate(map, picked) : null);
+  let spotOn = $derived(chosen?.ground ? pinAt(chosen) : null);
   $effect(() => {
     if (chosen?.text.name === EXEC) askHangar();
   });
@@ -547,6 +670,7 @@
         onpointermove={move}
         onpointerup={up}
         onpointercancel={up}
+        oncontextmenu={ask}
       >
         {#each orbits as ring (ring.key)}<path class="orbit" d={ring.path} in:plot|global={{ on: plotting }} />{/each}
         {#each stalks as { place, x, y, foot } (place.id)}
@@ -557,11 +681,18 @@
           <path class="wire" d={front} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
           <circle class="rim" cx={x} cy={y} r={size} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
         {/each}
-        {#if phase !== 'wires' && pin && goal}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
+        {#if phase !== 'wires' && pin && goal && !flying}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
+        {#if phase !== 'wires'}
+          {#each flyers.filter(({ start }) => start) as pilot (pilot.id)}
+            <line class="route flown" x1={pilot.start.x} y1={pilot.start.y} x2={pilot.x} y2={pilot.y} />
+            <line class="route" x1={pilot.x} y1={pilot.y} x2={pilot.end.x} y2={pilot.end.y} />
+          {/each}
+        {/if}
         {#each shownSpots as spot, index (spot.place.id)}
           {@const { place, x, y } = spot}
           <g
             class="place"
+            data-id={place.id}
             class:behind={spot.behind}
             in:blink|global={{ on: phase !== 'idle' && !(spot.size >= WIRE), delay: turnOf(index) }}
             transform="translate({x.toFixed(1)} {y.toFixed(1)})"
@@ -602,27 +733,65 @@
         {/if}
         {#if phase !== 'wires'}
           {#each mates as mate (mate.id)}
-            <g class="you mate" in:blink|global={{ on: phase === 'points' }} transform="translate({mate.x.toFixed(1)} {mate.y.toFixed(1)})">
-              <path d="M0 5L6 15H-6Z" />
-              <text y="28">{crowd(mate.names)}</text>
-            </g>
+            {#if mate.drift * camera.scale > 8}<circle class="drift" cx={mate.x} cy={mate.y} r={mate.drift * camera.scale} />{/if}
+            {#if mate.people.length}
+              <g class="you mate" in:blink|global={{ on: phase === 'points' }} transform="translate({mate.x.toFixed(1)} {mate.y.toFixed(1)})">
+                <path d="M0 5L6 15H-6Z" />
+                {#if !carded.has(`at:${mate.id}`)}<text y={mate.ships.length ? 24 + SIZE : 28}>{crowd(mate.people)}</text>{/if}
+              </g>
+            {/if}
           {/each}
         {/if}
         {#if phase !== 'wires'}
           {#each flags as flag (flag.id)}
-            <g class="flag" style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
+            <g class="flag" class:behind={flag.behind} style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
               <path d="M0 -4V-46H16L12 -41L16 -36H0" />
               {#each flag.lines.slice(0, 3) as text, index (index)}<text x="20" y={-37 - index * 13}>{text}</text>{/each}
             </g>
           {/each}
         {/if}
-        {#if phase !== 'wires' && pin}
+        {#if phase !== 'wires' && spotOn}<rect class="picked" class:behind={spotOn.behind} x={spotOn.x - 5} y={spotOn.y - 5} width="10" height="10" />{/if}
+        {#if phase !== 'wires' && pin && !flying}
           <g class="you" in:blink|global={{ on: phase === 'points' }} transform="translate({pin.x.toFixed(1)} {pin.y.toFixed(1)})">
             <path d="M0 -5L7 -17H-7Z" />
             <text y="-21">{pinText}</text>
           </g>
         {/if}
       </svg>
+      {#if phase !== 'wires'}
+        <div class="crew">
+          {#each mates as { id, x, y, ships } (id)}
+            {#each ships as ship, index (ship.id)}
+              <div class="ship" style:translate="{(x + (index - ships.length / 2) * SIZE).toFixed(1)}px {(y + 12).toFixed(1)}px"><ShipIcon vehicle={ship.vehicle} axes={ship.axes} yaw={camera.yaw} pitch={camera.pitch} /></div>
+            {/each}
+          {/each}
+          {#each flyers as pilot (pilot.id)}
+            {@const vehicle = vehicleOf(pilot.ship.model)}
+            <div class="ship" style:translate="{(pilot.x - SIZE / 2).toFixed(1)}px {(pilot.y - SIZE / 2).toFixed(1)}px">
+              {#if vehicle?.model}<ShipIcon {vehicle} axes={pilot.axes} yaw={camera.yaw} pitch={camera.pitch} />{:else}<i></i>{/if}
+              {#if !carded.has(`jump:${pilot.id}`)}<b class:own={pilot.own}>{pilot.name}{pilot.eta == null ? '' : ` ${countdown(pilot.eta)}`}</b>{/if}
+            </div>
+          {/each}
+          {#each cards as card (card.id)}
+            <div class="card" style:width="{CARD}px" style:height="{card.h}px" style:translate="{card.left.toFixed(1)}px {card.top.toFixed(1)}px">
+              {#each card.people.slice(0, MOST) as pilot (pilot.id)}
+                <span class:away={pilot.away} title={pilot.away ? 'On another server' : null}>
+                  <b class:own={pilot.own}>{pilot.name}</b>
+                  <em>{pilot.away ? 'OTHER SERVER' : pilot.ship ? plain(pilot.ship.model ?? '') : ''}</em>
+                  {#each pilot.ship ? [['HULL', pilot.ship.hull], ['SHD', pilot.ship.shields]] : [['HP', pilot.hud?.health]] as [label, value] (label)}
+                    {#if value != null}<i>{label}</i><u style:color={gauge(value)}>{Math.round(value)}</u>{/if}
+                  {/each}
+                </span>
+              {/each}
+              {#if card.people.length > MOST}<span class="dim">+{card.people.length - MOST} more</span>{/if}
+              {#if card.jump}
+                <span class="cyan"><em class="to">→ {plain(card.jump.to.text.name)}</em>{#if card.jump.eta != null}<b class="cyan">{countdown(card.jump.eta)}</b>{/if}{#if card.jump.left != null}<u>{length(card.jump.left)}</u>{/if}</span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
       <div class="info you-info">
         <Tag text={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} />
         {#if you}
@@ -637,6 +806,9 @@
         {#if presence.qt}
           <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
         {/if}
+        <button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
+          title="Reads the position the game copies when you type /showlocation, nothing else you copy. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>
+        {#if app.view.settings.exactSpot}<span class="dim hint-spot">{spotSays() || `${app.view.settings.hotkeys.locate ? `Press ${app.view.settings.hotkeys.locate} in game, or type` : 'Type'} /showlocation in the game chat, to pin your exact spot`}</span>{/if}
       </div>
       <div class="side">
       {#if chosen && chosen.system === system}
@@ -659,7 +831,7 @@
                 <span><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {hhmm(entry.at)}</span>
                   {#if entry.authorId === board.data.you || board.data.manage}<button aria-label="Remove mark" onclick={() => board.remove(entry.id)}>×</button>{/if}</span>
               {/each}
-              <input maxlength="120" placeholder="Mark for the org: a note" aria-label="Note for the mark" bind:value={markText} />
+              <input maxlength="120" placeholder="Mark for the org: a note" aria-label="Note for the mark" bind:value={markText} bind:this={noteField} />
               <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} sees it here for two hours" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
               {#if board.error}<span class="dim">{board.error}</span>{/if}
             </div>
@@ -677,7 +849,7 @@
         />
       {/if}
       </div>
-      <span class="hint">DRAG turn · WHEEL zoom · DOUBLE-CLICK focus or survey{unsurveyed ? ` · Survey of ${plain(unsurveyed)} could not be loaded` : ''}</span>
+      <span class="hint">DRAG turn · WHEEL zoom · DOUBLE-CLICK focus or survey · RIGHT-CLICK mark{unsurveyed ? ` · Survey of ${plain(unsurveyed)} could not be loaded` : ''}</span>
       {#if surveyed && !survey}
         <div class="loading"><Scanning text="SURVEYING" small="測量中" /></div>
       {:else if surveyed && survey.id === surveyed && map.byId.has(surveyed)}
@@ -777,6 +949,95 @@
     stroke: var(--cyan);
     stroke-width: 1.5;
     stroke-dasharray: 8 5;
+  }
+  /* How far off an estimated spot may be. */
+  .drift {
+    fill: none;
+    stroke: var(--cyan);
+    stroke-opacity: 0.4;
+    stroke-dasharray: 3 5;
+    pointer-events: none;
+  }
+  .flown {
+    stroke-dasharray: none;
+    stroke-opacity: 0.5;
+  }
+  /* Ships and cards stand over the map, which stays clickable through them; spots count from the middle. */
+  .crew {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    pointer-events: none;
+  }
+  .ship,
+  .card {
+    position: absolute;
+  }
+  .ship {
+    mix-blend-mode: lighten;
+  }
+  /* No model: a plain square where the ship would be. The name stands under it when its card has no room. */
+  .ship > i {
+    display: block;
+    width: 8px;
+    height: 8px;
+    margin: 26px;
+    background: var(--cyan);
+  }
+  .ship > b {
+    position: absolute;
+    top: 46px;
+    left: 50%;
+    translate: -50% 0;
+    color: var(--cyan);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .ship > b.own {
+    color: var(--green);
+  }
+  .card {
+    padding: 4px 7px;
+    background: var(--panel);
+    border-left: 3px solid var(--cyan);
+    font-size: 13px;
+    line-height: 16px;
+  }
+  .card span {
+    display: flex;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .card b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--white);
+    font-weight: 600;
+  }
+  .card b.own {
+    color: var(--green);
+  }
+  .card b.cyan {
+    flex: none;
+    color: var(--cyan);
+  }
+  .card em {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--amber);
+    font-style: normal;
+  }
+  .card em.to {
+    color: var(--cyan);
+  }
+  .card u {
+    text-decoration: none;
+  }
+  .card .away {
+    opacity: 0.55;
   }
   .place {
     cursor: pointer;
@@ -878,6 +1139,21 @@
     left: 0;
     border-left-color: var(--green);
     pointer-events: none;
+  }
+  .exact {
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 0 6px;
+    font-size: 12px;
+    pointer-events: auto;
+  }
+  .exact.on {
+    border-color: var(--green);
+    color: var(--green);
+  }
+  .hint-spot {
+    max-width: 220px;
+    white-space: normal;
   }
   /* The picked place, then its rocks; the map stays draggable between and around them. */
   .side {

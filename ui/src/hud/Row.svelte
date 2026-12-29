@@ -7,13 +7,14 @@
   import NameLine from './NameLine.svelte';
   import Ping from './Ping.svelte';
   import Glyph from './Glyph.svelte';
-  import { mode, state, health, level, fixed, GREY } from '../lib/hud.js';
+  import { mode, state, health, level, fixed, faults, GREY } from '../lib/hud.js';
   import { plain } from '../lib/markup.js';
 
   /** Compact overlay panel: badge ringed by health, the number under it; name, state and place, then vitals. */
   let { name, hud, presence, myShard, background, stale = false } = $props();
 
   let [label, accent] = $derived(state(hud, ''));
+  let failing = $derived(hud?.type === 'Ship' ? faults(hud) : null);
 </script>
 
 <Panel {accent} {background}>
@@ -36,8 +37,9 @@
           {#if hud.thirst != null}<Bar label="WATER" value={hud.thirst} />{/if}
         {:else if hud?.type === 'Ship'}
           {#if hud.hull != null}<Bar label="HULL" value={hud.hull} />{/if}
-          <!-- {#if hud.shields != null}<Bar label="SHD" value={hud.shields} />{/if} shields read wrong for now -->
+          {#if hud.shields != null}<Bar label="SHD" value={hud.shields} />{/if}
           {#if hud.quantum != null}<Bar label="QT" value={hud.quantum} />{/if}
+          {#if failing}<Readout label="FAULT" value={failing.text} color={failing.color} />{/if}
         {/if}
         {#if presence?.qt}<Readout label="QT" value={plain(presence.qt).toUpperCase()} color="var(--cyan)" />{/if}
       </div>

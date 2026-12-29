@@ -1,21 +1,11 @@
 <script>
-  import { shieldColor, RED, WHITE, GREY } from '../lib/hud.js';
+  import { shieldColor, shieldFaces, RED, WHITE, GREY } from '../lib/hud.js';
 
-  /** Front/back/left/right shield faces around the hull percentage. */
+  /** Shield faces around the hull percentage, front on top. */
   let { ship } = $props();
 
-  // ponytail: assumes the game lists faces front, back, left, right; unverified in combat.
-  // Grey with "--" when the game sends nothing (shields are only reported while up),
-  // dark red when the shield generators are unpowered.
-  let faces = $derived(
-    ship.shieldFaces.length >= 4
-      ? ship.shieldFaces.slice(0, 4)
-      : ship.shieldsOff
-        ? [0, 0, 0, 0]
-        : ship.shields != null
-          ? Array(4).fill(ship.shields)
-          : null,
-  );
+  // Grey without data, dark red when a face is down. A ship without side shields has no sides here.
+  let faces = $derived(shieldFaces(ship));
   const [EDGE, SPAN] = [23, 17];
   const SIDES = [
     [[-SPAN, -EDGE], [SPAN, -EDGE]],
@@ -27,7 +17,7 @@
   // Damage opens a gap in the middle that spreads to both ends; recharging closes it.
   let lit = $derived(
     SIDES.map((side, index) => {
-      const percent = faces?.[index];
+      const percent = faces[index];
       if (percent == null) return [];
       const color = shieldColor(percent);
       if (percent < 0.5) return [[side[0], side[1], color]];
@@ -43,8 +33,8 @@
 </script>
 
 <svg width="62" height="62" viewBox="-31 -25 62 62" stroke-width="6">
-  {#each SIDES as [a, b]}
-    <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--off)" />
+  {#each SIDES as [a, b], index}
+    {#if faces[index] !== undefined}<line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--off)" />{/if}
   {/each}
   {#each lit as [a, b, color]}
     <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} />

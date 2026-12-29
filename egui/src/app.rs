@@ -184,7 +184,11 @@ impl StarWing {
         // Old window: no passphrase field, set STARWING_PASSPHRASE.
         let (_, passphrase) =
             watch::channel(std::env::var("STARWING_PASSPHRASE").unwrap_or_default());
-        runtime.spawn(game::collect(game_output, passphrase));
+        runtime.spawn(game::collect(
+            game_output,
+            passphrase,
+            watch::channel(String::new()).1,
+        ));
         let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
         runtime.spawn(gamelog::collect(intel_output, chosen_log));

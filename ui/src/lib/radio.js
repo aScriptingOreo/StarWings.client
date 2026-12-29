@@ -3,6 +3,20 @@
 // No 0/O or 1/I: codes get read out loud. 32 letters, so 8 of them are 40 bits.
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+/** `hotkeys` with `value` on `key` (or on frequency `id`'s talk key). One combination, one action: it comes off whatever had it. */
+export function rebound(hotkeys, key, value, id = null) {
+  const free = (keys) => Object.fromEntries(Object.entries(keys).map(([one, had]) => [one, typeof had === 'string' && value && had.toLowerCase() === value.toLowerCase() ? '' : had]));
+  const next = { ...free(hotkeys), radioKeys: free(hotkeys.radioKeys ?? {}) };
+  if (id === null) next[key] = value;
+  else next.radioKeys[id] = value;
+  // Frequencies without a key of their own aren't kept.
+  next.radioKeys = Object.fromEntries(Object.entries(next.radioKeys).filter(([, had]) => had));
+  return next;
+}
+
+/** A code with its dash back, for reading out loud. */
+export const spoken = (code) => (/^[A-Z0-9]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
+
 /** A new frequency's code, `K7QM-3XWP`. */
 export function newCode() {
   const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => LETTERS[byte % 32]).join('');

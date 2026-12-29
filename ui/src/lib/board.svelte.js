@@ -43,8 +43,11 @@ export const board = {
 };
 
 const again = lately(() => read(), 500); // several changes in a row are one read
-/** Keeps the board current while the main window is open (called in an effect by App.svelte). */
+let seen = null;
+/** Keeps the board current in this window (called in an effect; those run on every new view, so only a change counts). */
 export function followBoard() {
-  app.view?.wing?.board;
-  if (activeOrg()) again();
+  const now = activeOrg() && `${activeOrg()} ${app.view.wing?.board}`;
+  if (now === seen) return;
+  seen = now;
+  if (now) again();
 }

@@ -11,6 +11,7 @@ import TimersWidget from './TimersWidget.svelte';
 import NotesWidget from './NotesWidget.svelte';
 import MaterialsWidget from './MaterialsWidget.svelte';
 import RadioWidget from './RadioWidget.svelte';
+import CompassWidget from './CompassWidget.svelte';
 import { commsSource } from '../lib/hud.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
@@ -34,6 +35,7 @@ export const WIDGETS = [
   { id: 'timers', label: 'TIMERS', component: TimersWidget },
   { id: 'notes', label: 'NOTES', component: NotesWidget },
   { id: 'radio', label: 'RADIO', component: RadioWidget },
+  { id: 'compass', label: 'COMPASS', component: CompassWidget },
 ];
 
 /** Whether a widget's layout says "only on update" (its default until the user picks). */

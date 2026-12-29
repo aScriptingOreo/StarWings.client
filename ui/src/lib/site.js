@@ -85,6 +85,38 @@ export function tiles(rows) {
   return out;
 }
 
+/** A body's relief (server/data/surfaces.py): `size` across and down, `metres` above its radius, north to south from longitude 0. */
+export async function relief({ size, low, step, data }) {
+  const bytes = await inflate(data);
+  const count = size[0] * size[1];
+  const metres = new Float32Array(count);
+  let at = 0;
+  for (let index = 0; index < count; index++) {
+    at = (at + bytes[index] + 256 * bytes[count + index]) & 0xffff;
+    metres[index] = at * step + low;
+  }
+  return { size, metres };
+}
+
+/** Metres above the radius toward `unit`, from a body's relief; 0 without one. */
+export function heightAt(skin, [x, y, z]) {
+  if (!skin) return 0;
+  const [across, down] = skin.size;
+  const u = ((Math.atan2(y, x) / (2 * Math.PI) + 1) % 1) * across;
+  const v = (0.5 - Math.asin(Math.max(-1, Math.min(1, z))) / Math.PI) * down;
+  const [left, top] = [Math.floor(u), Math.floor(v)];
+  const at = (column, row) => skin.metres[Math.min(down - 1, row) * across + (column % across)];
+  const mix = (a, b, part) => a + (b - a) * part;
+  return mix(mix(at(left, top), at(left + 1, top), u - left), mix(at(left, top + 1), at(left + 1, top + 1), u - left), v - top);
+}
+
+/** The edge of a place's ground (`rows`) hung down `deep` metres, so it closes against the planet around it. */
+export function skirt(rows, deep) {
+  const lines = [rows[0], rows.at(-1), rows.map((row) => row[0]), rows.map((row) => row.at(-1))];
+  const low = ([x, y, z]) => [x, y, z - deep];
+  return lines.flatMap((line) => line.slice(1).flatMap((point, index) => [[line[index], point, low(point)], [line[index], low(point), low(line[index])]]));
+}
+
 async function inflate(data) {
   const packed = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
   return new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
@@ -112,6 +144,17 @@ export async function unpack({ low, step, count: [corners, triangles], data }) {
   }
   return { points, faces };
 }
+
+/** What a shape can be: how the survey lists it, and its colour. */
+export const KINDS = {
+  building: ['BUILDINGS', '#ff9900'],
+  pad: ['LANDING', '#39ff14'],
+  cargo: ['CARGO', '#00e6ff'],
+  power: ['UTILITIES', '#ffc400'],
+  defence: ['WALLS / DEFENCE', '#ff3030'],
+  road: ['ROADS', '#8a8a8a'],
+  rock: ['ROCKS', '#6b5a43'],
+};
 
 /** What the graphics card draws of a mesh: triangles (x, y, z and the face's direction per corner). */
 export function drawable({ points, faces }) {

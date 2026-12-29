@@ -3,6 +3,8 @@
 //! StarWing desktop: Rust keeps the data (`core`), the Svelte front end in `ui/` draws it.
 
 mod hotkeys;
+mod mic;
+mod spot;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
@@ -18,6 +20,7 @@ use tauri::{
     WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::{PermissionKind, PermissionResponse},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -26,11 +29,19 @@ type Shared = Mutex<Core>;
 /// For mouse hotkeys, which fire from the hook's thread with no handle of their own.
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
+/// The frequencies behind `Hotkey::Radio(1..)`, in order.
+static RADIO_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// How often the front end hears about game and wing changes.
 const TICK: Duration = Duration::from_millis(250);
 
 fn main() {
     tauri::Builder::default()
+        // Speakers only have names for a page that may use the microphone. Recording is `mic`'s job.
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         // Mouse hotkeys own the process's mouse Raw Input registration (one per process).
         .device_event_filter(tauri::DeviceEventFilter::Never)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -86,6 +97,17 @@ fn main() {
                 tauri::async_runtime::spawn(updates(handle.clone()));
             }
             let _ = APP.set(handle.clone());
+            let watching = handle.clone();
+            std::thread::spawn(move || {
+                let on = watching.clone();
+                spot::watch(
+                    || {
+                        let state = on.state::<Shared>();
+                        state.lock().is_ok_and(|core| core.settings.exact_spot)
+                    },
+                    |spot| with_core(&watching, |core| core.spot = Some(spot)),
+                );
+            });
             std::thread::spawn(move || ticker(handle));
             Ok(())
         })
@@ -145,6 +167,7 @@ fn main() {
             set_settings,
             set_overlay_mode,
             list_monitors,
+            set_anchor,
             comms,
             suspend_hotkeys,
             close_telemetry_setup,
@@ -163,6 +186,10 @@ fn main() {
             org_board,
             live_file,
             radio_tune,
+            org_radio,
+            mic::mic_devices,
+            mic::mic_open,
+            mic::mic_close,
             sync_data,
             save_local,
             close_window,
@@ -417,6 +444,7 @@ fn register_hotkeys(app: &AppHandle, hotkeys: &Hotkeys) {
             failed.push(format!("\"{accelerator}\" ({error})"));
         }
     }
+    *RADIO_KEYS.lock().expect("radio keys") = hotkeys.radio_keys.keys().cloned().collect();
     if let Err(error) = hotkeys::set(raw, raw_hotkey) {
         failed.push(error.into());
     }
@@ -452,9 +480,16 @@ fn hotkey(app: &AppHandle, pressed: &Shortcut, down: bool) {
 
 /// `down` is false for a release, which only push-to-talk cares about.
 fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
-    if which == Hotkey::Radio {
-        // The main window has the microphone. No core lock here: this runs on the input thread.
-        let _ = app.emit_to("main", "radio", down);
+    if let Hotkey::Radio(key) = which {
+        // The main window runs the radio: the frequency to talk on ("" = the one picked there), null for
+        // a release. No core lock here: this runs on the input thread.
+        let keys = RADIO_KEYS.lock().expect("radio keys");
+        let id = match key {
+            0 => Some(String::new()),
+            key => keys.get(key - 1).cloned(),
+        };
+        let _ = app.emit_to("main", "radio", id.filter(|_| down));
+        return;
     }
     if !down {
         return;
@@ -499,7 +534,32 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
                 ready: which == Hotkey::ReadyYes,
             });
         }),
-        Hotkey::Radio => {} // sent above
+        Hotkey::Locate => {
+            let app = app.clone();
+            // Off the input thread: typing takes a moment.
+            std::thread::spawn(move || {
+                let state = app.state::<Shared>();
+                let before = {
+                    let core = state.lock().expect("core lock");
+                    if !core.settings.exact_spot {
+                        return;
+                    }
+                    core.spot
+                };
+                let mut said = spot::ask().err();
+                if said.is_none() {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let same = state.lock().expect("core lock").spot == before;
+                    said = same.then_some(
+                        "The game gave no position. Its chat window has to be open (F12).",
+                    );
+                }
+                if let Some(said) = said {
+                    with_core(&app, |core| core.message = Some(said.into()));
+                }
+            });
+        }
+        Hotkey::Radio(_) => {} // sent above
     }
 }
 
@@ -753,6 +813,12 @@ fn comms(app: AppHandle, command: Command) {
 }
 
 /// Overlay mode from the UI: Settings' "Edit layout", the overlay's own Done / Esc.
+/// The exact place the page made of `spot` (`stanton1@lat,lon`): positions are worked out from there.
+#[tauri::command]
+fn set_anchor(app: AppHandle, place: String) {
+    with_core(&app, |core| core.set_anchor(place));
+}
+
 #[tauri::command]
 fn set_overlay_mode(app: AppHandle, mode: OverlayMode) {
     set_mode(&app, mode, true);
@@ -879,6 +945,22 @@ async fn radio_tune(state: tauri::State<'_, Shared>, code: String) -> Result<Str
     api.radio(&token, &code)
         .await
         .map(String::from)
+        .map_err(|error| error.to_string())
+}
+
+/// The active org's wing frequencies, `{ manage, wing, wings: [{ id, name, code }] }`, after giving a wing
+/// one (`change`: `{ wingId, code }`, ops and up). `None` without an org or a link to the server.
+#[tauri::command]
+async fn org_radio(
+    state: tauri::State<'_, Shared>,
+    change: Option<serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some((api, token, org)) = org_access(&state).await else {
+        return Ok(None);
+    };
+    api.wing_radio(&token, &org, change)
+        .await
+        .map(Some)
         .map_err(|error| error.to_string())
 }
 

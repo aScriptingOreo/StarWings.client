@@ -82,6 +82,10 @@ if (new URLSearchParams(location.search).has('timers')) {
   localStorage.setItem('timers', JSON.stringify([{ id: 'r', name: 'Refinery: Quantanium', ends: Date.now() + 5_000_000 }, { id: 'c', name: 'Gladius claim', ends: Date.now() - 100_000 }]));
 }
 
+// `?fly`: you and Kilo out over Hurston, some way from Lorville.
+const flying = new URLSearchParams(location.search).has('fly');
+const fly = (north, east, more) => (flying ? { fix: { place: 'Stanton1_Lorville', north, east, flown: Math.hypot(north, east) }, ...more } : {});
+
 export function mock() {
   const member = (memberId, displayName, hud, place, extra = {}) => ({
     memberId,
@@ -126,8 +130,8 @@ export function mock() {
       orgView: true,
       members: [
         member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [], shields: null, shieldsOff: true, annunciators: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: 'Orison_LOC', shard: 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
-        member('gunner', 'Remlco', new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector' }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville' }) }),
+        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [60, 15], shields: 38, ...fly(65_000, 55_000, { heading: 215 }), ...(new URLSearchParams(location.search).has('jump') && { jump: { to: 'Stanton1_Lorville', eta: 102, left: 1.1e10 } }), annunciators: [['PWR', 1], ['THR', 5], ['COOL', 4]], powerOff: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: flying ? 'Stanton1_Lorville' : 'Orison_LOC', shard: flying ? 'pub_use1b_13165946_110' : 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
+        member('gunner', 'Remlco', new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector', shieldFaces: [72], shields: 72 }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville' }) }),
         member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
         member('idle', 'Meistermind', null, null, { wingId: null }),
       ],
@@ -154,7 +158,7 @@ export function mock() {
       },
     },
     local: {
-      hud: ship({ crewHealth: 100 }),
+      hud: ship({ crewHealth: 100, ...fly(12_000, 30_000, { altitude: 2400 }), ...(new URLSearchParams(location.search).get('jump') === 'own' && { jump: { to: 'Stanton1_Lorville', eta: 64, left: 2e10 } }) }),
       receiving: true,
       // `?at=Stanton1_Lorville&qt=GrimHEX_OC` place you on the map.
       presence: presence('Crusader', {
@@ -174,6 +178,7 @@ export function mock() {
       server: 'https://starwing.dev',
       overlayMonitor: null,
       overlayWidgets: {
+        compass: { on: true, x: 0.5, y: 0.15, scale: 1 },
         wing: { on: true, x: 0.02, y: 0.04, scale: 1 },
         feed: { on: true, x: 0.02, y: 0.6, scale: 1 },
         hostiles: { on: true, x: 0.98, y: 0.04, scale: 1 },
@@ -186,12 +191,13 @@ export function mock() {
         radio: { on: true, x: 0.98, y: 0.75, scale: 1 },
         timers: { on: new URLSearchParams(location.search).has('timers'), x: 0.98, y: 0.98, scale: 1 },
       },
-      hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N', radio: 'CapsLock' },
+      hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N', locate: 'F3', radio: 'CapsLock', radioKeys: {} },
       hudBackgroundTransparency: Number(new URLSearchParams(location.search).get('clear') ?? 0.2),
       passphrasePromptSeen: true,
       passphrase: '',
       visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
       overlayDetailed: false,
+      exactSpot: false,
       gameLog: '',
       uiZoom: 1,
       intelOpen: true,

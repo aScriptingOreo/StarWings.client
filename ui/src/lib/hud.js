@@ -26,6 +26,24 @@ export function level(percent) {
 /** Shields follow `level`, except gone reads dark red. */
 export const shieldColor = (percent) => (percent < 0.5 ? DARK_RED : level(percent));
 
+/**
+ * Percent on the front, back, left and right. Ships have four faces, two (front and back: the sides are
+ * `undefined`) or one all around. `null`: the game sends nothing.
+ */
+export function shieldFaces({ shieldFaces: faces, shields, shieldsOff }) {
+  if (faces.length >= 4) return faces.slice(0, 4);
+  if (faces.length >= 2) return [faces[0], faces[1], undefined, undefined];
+  return Array(4).fill(faces[0] ?? (shieldsOff ? 0 : (shields ?? null)));
+}
+
+const SYSTEMS = ['PWR', 'WPN', 'THR', 'SHLD', 'COOL', 'QDRV', 'RADR'];
+/** Ship systems the game warns about: `{ text: 'THR COOL', color }`, red once one is major. `null` when all is well. */
+export function faults(ship) {
+  const failing = ship.annunciators.filter(([name, state]) => SYSTEMS.includes(name) && state >= 3);
+  if (!failing.length) return null;
+  return { text: failing.map(([name]) => name).join(' '), color: failing.some(([, state]) => state >= 5) ? RED : AMBER };
+}
+
 export const WING_COLORS = ['#FF9900', '#FFC400', '#39FF14', '#00E6FF', '#2878FF', '#B45CFF', '#FF3030', '#E8E8E8'];
 
 export const ROLE_COLORS = { admin: RED, ops: GREEN, commander: AMBER, member: GREY };

@@ -245,7 +245,7 @@ mod raw {
     /// Keys held down, so auto-repeat fires a hotkey once per press.
     static DOWN: Mutex<Vec<Input>> = Mutex::new(Vec::new());
     /// What is held down to talk on the radio.
-    static TALKING: Mutex<Option<Input>> = Mutex::new(None);
+    static TALKING: Mutex<Option<(Input, Hotkey)>> = Mutex::new(None);
 
     /// Replaces the bindings; starts listening the first time there are any. `on_input` hears every
     /// press (`true`), and for the radio its release too.
@@ -274,12 +274,12 @@ mod raw {
     /// microphone must never outlive its key.
     fn stop_talking(released: Option<Input>) {
         let mut talking = TALKING.lock().expect("radio key");
-        if talking.is_some()
-            && (released.is_none() || *talking == released)
+        if let Some((held, which)) = *talking
+            && released.is_none_or(|released| released == held)
             && let Some(&on_input) = ON_INPUT.get()
         {
             *talking = None;
-            on_input(Hotkey::Radio, false);
+            on_input(which, false);
         }
     }
 
@@ -359,9 +359,10 @@ mod raw {
                         && let Some(which) = matching(input)
                         && let Some(&on_input) = ON_INPUT.get()
                     {
-                        if which == Hotkey::Radio {
-                            // On this thread, so press and release arrive in order.
-                            *TALKING.lock().expect("radio key") = Some(input);
+                        if matches!(which, Hotkey::Radio(_)) {
+                            // On this thread, so press and release arrive in order. A second talk key
+                            // takes over from the first, whose release then means nothing.
+                            *TALKING.lock().expect("radio key") = Some((input, which));
                             on_input(which, true);
                         } else {
                             std::thread::spawn(move || on_input(which, true));
@@ -436,7 +437,7 @@ mod raw {
     /// while they sprint (Shift) or crouch (Ctrl).
     pub(super) fn fits(binding: &Binding, held: [bool; 4]) -> bool {
         let wanted = [binding.ctrl, binding.alt, binding.shift, binding.win];
-        if binding.which == Hotkey::Radio {
+        if matches!(binding.which, Hotkey::Radio(_)) {
             wanted
                 .iter()
                 .zip(held)
@@ -474,9 +475,9 @@ mod tests {
     #[cfg(windows)]
     fn push_to_talk_ignores_extra_modifiers() {
         let sprinting = [false, false, true, false];
-        let bare = parse("V", Hotkey::Radio).unwrap();
+        let bare = parse("V", Hotkey::Radio(0)).unwrap();
         assert!(raw::fits(&bare, [false; 4]) && raw::fits(&bare, sprinting));
-        let alt = parse("Alt+V", Hotkey::Radio).unwrap();
+        let alt = parse("Alt+V", Hotkey::Radio(0)).unwrap();
         assert!(!raw::fits(&alt, sprinting) && raw::fits(&alt, [false, true, true, false]));
         assert!(!raw::fits(&parse("V", Hotkey::Chat).unwrap(), sprinting));
     }
@@ -505,9 +506,9 @@ mod tests {
         };
         let heard = || std::mem::take(&mut *HEARD.lock().unwrap());
         let on_input = |which, down| HEARD.lock().unwrap().push((which, down));
-        set(vec![parse("F24", Hotkey::Radio).unwrap()], on_input).unwrap();
+        set(vec![parse("F24", Hotkey::Radio(0)).unwrap()], on_input).unwrap();
         sleep(Duration::from_millis(500));
-        let (talk, off) = ((Hotkey::Radio, true), (Hotkey::Radio, false));
+        let (talk, off) = ((Hotkey::Radio(0), true), (Hotkey::Radio(0), false));
         for down in [true, true, false] {
             press(down); // the second one is what holding a key repeats
         }

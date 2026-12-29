@@ -65,11 +65,13 @@ const VEHICLE_SECTION: u32 = 3;
 const WEAPONS_SECTION: u32 = 4;
 const EVENTS_SECTION: u32 = 5;
 const ACTOR_SECTION: u32 = 6;
-const SPAWN: i32 = 1;
-const DEAD: i32 = 2;
+/// `QuantumTravel.state` from ramp-up to arrival.
+pub(crate) const TRAVELING: i32 = 4;
+pub(crate) const SPAWN: i32 = 1;
+pub(crate) const DEAD: i32 = 2;
 const ENTER_SEAT: i32 = 3;
 const LEAVE_SEAT: i32 = 4;
-const RESPAWN: i32 = 5;
+pub(crate) const RESPAWN: i32 = 5;
 const DOWNED: i32 = 6;
 pub const MAX_SNAPSHOT: usize = 256 * 1024;
 
@@ -105,7 +107,18 @@ fn sections(frame: &TelemetryStreamResponse) -> impl Iterator<Item = (u32, Vec<u
     [
         frame.vehicle.clone().map(|mut vehicle| {
             if let Some(state) = &mut vehicle.state {
-                state.quantum_travel = None;
+                // Only a jump under way. Where it goes is in the presence too, by the same record name.
+                state.quantum_travel = state
+                    .quantum_travel
+                    .take()
+                    .filter(|jump| jump.state == TRAVELING);
+                if let Some(to) = state
+                    .quantum_travel
+                    .as_mut()
+                    .and_then(|jump| jump.destination.as_mut())
+                {
+                    to.display_name.clear();
+                }
             }
             let part = TelemetryStreamResponse {
                 vehicle: Some(vehicle),
@@ -185,6 +198,27 @@ pub struct ActorHud {
     pub intoxication: Option<i32>,
     pub gravity: Option<f32>,
     pub pressure: Option<f32>,
+    pub fix: Option<Fix>,
+}
+
+/// An estimated spot on a planet (`track.rs`): metres north and east of `place`, after `flown` metres.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fix {
+    pub place: String,
+    pub north: f32,
+    pub east: f32,
+    pub flown: f32,
+}
+
+fn fix(actor: &ActorFrame) -> Option<Fix> {
+    let fix = actor.fix.as_ref()?;
+    let metres = |value| within(Some(value), -1e8, 1e8);
+    Some(Fix {
+        place: fix.place.chars().take(120).collect(),
+        north: metres(fix.north)?,
+        east: metres(fix.east)?,
+        flown: metres(fix.flown)?,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -201,6 +235,17 @@ fn deployment(raw: Option<i32>) -> Option<Deployment> {
         3 => Some(Deployment::Deployed),
         _ => None,
     }
+}
+
+/// A quantum jump under way.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Jump {
+    /// The destination's record name, as in `Presence::qt_destination`.
+    pub to: Option<String>,
+    /// Seconds to the planned arrival.
+    pub eta: Option<f32>,
+    /// Metres to go.
+    pub left: Option<f64>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -227,7 +272,8 @@ pub struct ShipHud {
     pub doors_locked: Option<bool>,
     pub boost_engaged: bool,
     pub boost_critical: bool,
-    /// Percent per face, in the game's order (assumed front, back, left, right).
+    /// Percent per face, in the game's order: front, back, left, right. Two are front and back, one is
+    /// a bubble all around.
     pub shield_faces: Vec<f32>,
     /// (label, state) where state is 1 nominal … 6 major on.
     pub annunciators: Vec<(&'static str, i32)>,
@@ -250,6 +296,8 @@ pub struct ShipHud {
     pub guns_ready: Option<(usize, usize)>,
     pub decoys: Option<u32>,
     pub noise: Option<u32>,
+    pub jump: Option<Jump>,
+    pub fix: Option<Fix>,
 }
 
 impl HudTelemetry {
@@ -303,6 +351,12 @@ impl HudTelemetry {
                 *value = (*value / step).round() * step;
             }
         };
+        let (Self::Actor(ActorHud { fix, .. }) | Self::Ship(ShipHud { fix, .. })) = &mut self;
+        if let Some(fix) = fix {
+            for value in [&mut fix.north, &mut fix.east, &mut fix.flown] {
+                *value = (*value / 100.).round() * 100.;
+            }
+        }
         match &mut self {
             Self::Actor(actor) => {
                 for value in [
@@ -346,6 +400,11 @@ impl HudTelemetry {
                 for face in &mut ship.shield_faces {
                     *face = face.round();
                 }
+                // The map counts down by itself: every ten seconds is enough to stay in step.
+                if let Some(jump) = &mut ship.jump {
+                    round(&mut jump.eta, 10.);
+                    jump.left = None;
+                }
             }
         }
         self
@@ -386,6 +445,7 @@ fn ship_hud(
         model: vehicle
             .and_then(|vehicle| model(&vehicle.class_name).or_else(|| model(&vehicle.name))),
         role: actor.and_then(role),
+        fix: actor.and_then(fix),
         seat: actor
             .and_then(|actor| short_label(&actor.state.as_ref()?.seat_name.replace('_', " "))),
         speed: speed(flight),
@@ -426,6 +486,21 @@ fn ship_hud(
             _ => None,
         };
         ship.lights = vehicle.lights_enabled;
+        ship.jump = vehicle
+            .quantum_travel
+            .as_ref()
+            .filter(|jump| jump.state == TRAVELING)
+            .map(|jump| Jump {
+                to: jump
+                    .destination
+                    .as_ref()
+                    .map(|to| to.id.chars().take(120).collect())
+                    .filter(|to: &String| !to.is_empty()),
+                eta: within(jump.eta_seconds, 0., 86_400.),
+                left: jump
+                    .remaining_distance_m
+                    .filter(|left| (0. ..=1e13).contains(left)),
+            });
         if let Some(doors) = &vehicle.doors {
             ship.doors_open = match doors.open {
                 1 => Some(true),
@@ -451,7 +526,8 @@ fn ship_hud(
             ship.shield_faces = shields
                 .faces
                 .iter()
-                .filter_map(|face| fuel(Some(*face)))
+                // Never drop one: the place in the list says which face it is.
+                .map(|face| fuel(Some(face.clamp(0., 1.))).unwrap_or(0.))
                 .collect();
         }
         if let Some(lights) = &vehicle.annunciators {
@@ -537,6 +613,7 @@ fn actor_hud(actor: &ActorFrame, activity: Option<Locomotion>) -> ActorHud {
     ActorHud {
         gravity,
         pressure,
+        fix: fix(actor),
         ..actor_hud_base(actor, activity)
     }
 }
@@ -624,6 +701,7 @@ pub struct GameState {
     /// The game refused the passphrase.
     pub denied: bool,
     pub(crate) situation: Situation,
+    track: crate::track::Track,
 }
 
 impl GameState {
@@ -631,7 +709,11 @@ impl GameState {
         self.life.is_some_and(|(kind, _)| kind == DOWNED)
     }
 
-    pub(crate) fn apply(&mut self, frame: TelemetryStreamResponse, now: Instant) {
+    pub(crate) fn apply(&mut self, mut frame: TelemetryStreamResponse, now: Instant) {
+        let fix = self.track.update(&frame, now);
+        if let Some(actor) = &mut frame.actor {
+            actor.fix = fix;
+        }
         let health_now = health(frame.actor.as_ref())
             .or_else(|| health(self.actor.as_ref().map(|(actor, _)| actor)));
         let events = frame.events.iter().flat_map(|frame| &frame.events);
@@ -791,7 +873,12 @@ fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
 }
 
 /// Reads the game's feed with the passphrase from the game's options, reconnecting when it changes.
-pub async fn collect(output: watch::Sender<GameState>, mut passphrase: watch::Receiver<String>) {
+/// `anchors`: exact places the player found out by hand; positions are worked out from the newest.
+pub async fn collect(
+    output: watch::Sender<GameState>,
+    mut passphrase: watch::Receiver<String>,
+    mut anchors: watch::Receiver<String>,
+) {
     // Dev override so the preview server can run beside a live game.
     let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
     loop {
@@ -799,7 +886,7 @@ pub async fn collect(output: watch::Sender<GameState>, mut passphrase: watch::Re
         // The game refuses everything without one, and bursts of wrong ones lock out other tools.
         let changed = tokio::select! {
             changed = passphrase.changed() => changed,
-            () = follow(&endpoint, &key, &output), if !key.is_empty() => Ok(()),
+            () = follow(&endpoint, &key, &output, &mut anchors), if !key.is_empty() => Ok(()),
         };
         if changed.is_err() {
             return;
@@ -808,7 +895,12 @@ pub async fn collect(output: watch::Sender<GameState>, mut passphrase: watch::Re
     }
 }
 
-async fn follow(endpoint: &str, passphrase: &str, output: &watch::Sender<GameState>) {
+async fn follow(
+    endpoint: &str,
+    passphrase: &str,
+    output: &watch::Sender<GameState>,
+    anchors: &mut watch::Receiver<String>,
+) {
     let mut retry = Duration::from_secs(1);
     loop {
         let mut state = GameState::default();
@@ -817,6 +909,9 @@ async fn follow(endpoint: &str, passphrase: &str, output: &watch::Sender<GameSta
                 match timeout(Duration::from_secs(10), stream.message()).await {
                     Ok(Ok(Some(frame))) => {
                         retry = Duration::from_secs(1);
+                        if anchors.has_changed().unwrap_or(false) {
+                            state.track.anchor(anchors.borrow_and_update().clone());
+                        }
                         state.apply(frame, Instant::now());
                         output.send_replace(state.clone());
                     }
@@ -887,6 +982,49 @@ pub(crate) mod tests {
         assert_eq!(ship(214.2, 1841., 47.3), ship(213.9, 1838., 46.8));
         assert_ne!(ship(214., 1840., 47.), ship(216., 1840., 47.));
         assert_ne!(ship(214., 1840., 47.), ship(214., 1860., 47.));
+    }
+
+    #[test]
+    fn a_jump_is_relayed_only_while_under_way() {
+        let hud = |state, eta| {
+            let mut game = GameState::default();
+            let now = Instant::now();
+            game.apply(
+                TelemetryStreamResponse {
+                    vehicle: Some(wire::VehicleFrame {
+                        state: Some(VehicleState {
+                            class_name: "MISC_Prospector".into(),
+                            quantum_travel: Some(wire::QuantumTravel {
+                                state,
+                                destination: Some(wire::LocationName {
+                                    id: "Stanton1_Lorville".into(),
+                                    display_name: "Lorville".into(),
+                                }),
+                                eta_seconds: Some(eta),
+                                remaining_distance_m: Some(2e9),
+                            }),
+                            ..Default::default()
+                        }),
+                    }),
+                    ..Default::default()
+                },
+                now,
+            );
+            let raw = game.raw_snapshot(now).unwrap();
+            let sent = TelemetryStreamResponse::decode(raw.clone()).unwrap();
+            let jump = sent.vehicle.unwrap().state.unwrap().quantum_travel;
+            assert!(jump.is_none_or(|jump| jump.destination.unwrap().display_name.is_empty()));
+            HudTelemetry::from_snapshot(&raw).unwrap()
+        };
+        let HudTelemetry::Ship(ship) = hud(TRAVELING, 93.) else {
+            panic!("expected ship telemetry");
+        };
+        let jump = ship.jump.unwrap();
+        assert_eq!(jump.to.as_deref(), Some("Stanton1_Lorville"));
+        assert_eq!((jump.eta, jump.left), (Some(93.), Some(2e9)));
+        assert!(matches!(hud(3, 93.), HudTelemetry::Ship(ship) if ship.jump.is_none()));
+        assert_eq!(hud(TRAVELING, 93.).coarse(), hud(TRAVELING, 88.).coarse());
+        assert_ne!(hud(TRAVELING, 93.).coarse(), hud(TRAVELING, 80.).coarse());
     }
 
     /// `cargo test raw_vehicle -- --ignored --nocapture` with the game running prints what it

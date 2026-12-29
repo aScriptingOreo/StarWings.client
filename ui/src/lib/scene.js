@@ -27,7 +27,7 @@ void main() {
   float y = p.x * view.y + p.y * view.x;
   gl_Position = vec4(x * frame.x, (y * view.z + p.z * view.w) * frame.y, (y * view.w - p.z * view.z) * frame.z, 1.0);
 }`;
-// plain: 1 as is, 0 lit like a building, -1 like the ground. line: the colour of its outlines, black for none.
+// plain: 1 as is, 0 lit like a building, -1 like the ground, -2 like ground seen from any side (a place on the map). line: the colour of its outlines, black for none.
 const PAINT = `#version 300 es
 precision highp float;
 flat in vec3 facing;
@@ -49,12 +49,82 @@ void main() {
   vec3 lamp = normalize(vec3(-0.55 * view.x, 0.55 * view.y, 0.95) + 0.35 * toward);
   float lit = max(dot(seen, lamp), 0.0);
   float light = 0.045 + 0.37 * lit * lit + 0.05 * max(dot(seen, toward), 0.0);
-  if (plain < 0.0) light = 0.13 + 0.16 * facing.x + 0.12 * facing.y;
+  if (plain < 0.0) light = plain < -1.5 ? 0.2 + 0.75 * lit : 0.13 + 0.16 * facing.x + 0.12 * facing.y;
   // Where it's cut open (band), what's cut shows bright.
   if (plain == 0.0 && band.y - level < 0.12) light = 0.85;
   fill = vec4(color * mix(light, 1.0, max(plain, 0.0)), 1.0);
   outline = vec4(line, 1.0);
   side = vec4(seen * 0.5 + 0.5, 1.0);
+}`;
+// A planet, worked out for every pixel: where the line of sight meets its relief, that spot's colour, shaded by its slope,
+// with contour lines from closer up. `middle`: right, up and toward the viewer, m; `reach`: m across and up from the middle of the
+// view to its edge; `mpp`: m a pixel; `lifts`: where a place's own ground is drawn (its direction, how much higher than the relief), `axes`: its east
+// and north, `patches`: the middle and half the side of that ground.
+const PLACES = 4;
+const GLOBE = `#version 300 es
+precision highp float;
+uniform vec4 view;
+uniform vec3 middle;
+uniform vec2 reach, pixels, span;
+uniform float radius, range, mpp, every;
+uniform sampler2D skin, relief;
+uniform int places;
+uniform vec4 lifts[${PLACES}];
+uniform vec3 easts[${PLACES}], norths[${PLACES}], patches[${PLACES}];
+layout(location = 0) out vec4 fill;
+layout(location = 1) out vec4 outline;
+layout(location = 2) out vec4 side;
+vec2 spot(vec3 n) { return vec2(atan(n.y, n.x) / 6.2831853, 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927); }
+/** Metres above the radius, smoothed (a cubic B-spline in four looks). */
+float height(vec3 n) {
+  vec2 size = vec2(textureSize(relief, 0)), at = spot(n) * size, part = fract(at), whole = floor(at) + 0.5;
+  vec2 a = (1.0 - part) * (1.0 - part) * (1.0 - part) / 6.0, d = part * part * part / 6.0;
+  vec2 b = (4.0 - 6.0 * part * part + 3.0 * part * part * part) / 6.0, c = 1.0 - a - b - d;
+  vec2 low = a + b, high = c + d, from = (whole - 1.0 + b / low) / size, to = (whole + 1.0 + d / high) / size;
+  float h = low.y * (low.x * textureLod(relief, vec2(from.x, from.y), 0.0).r + high.x * textureLod(relief, vec2(to.x, from.y), 0.0).r)
+    + high.y * (low.x * textureLod(relief, vec2(from.x, to.y), 0.0).r + high.x * textureLod(relief, vec2(to.x, to.y), 0.0).r);
+  h = span.x + h * span.y;
+  for (int i = 0; i < places; i++) {
+    vec3 off = (n - lifts[i].xyz) * radius;
+    float away = max(0.0, length(off) - patches[i].z) / (patches[i].z * 3.0);
+    h += lifts[i].w * exp(-away * away);
+  }
+  return h;
+}
+void main() {
+  vec2 q = (gl_FragCoord.xy / pixels * 2.0 - 1.0) * reach - middle.xy;
+  vec3 right = vec3(view.x, -view.y, 0.0), up = vec3(view.y * view.z, view.x * view.z, view.w), near = vec3(-view.y * view.w, -view.x * view.w, view.z);
+  float out_ = length(q), r = radius, z = 0.0, h = 0.0;
+  if (out_ > radius + span.x + span.y) discard;
+  vec3 n = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    r = max(radius + h, out_);
+    z = sqrt((r - out_) * (r + out_));
+    n = (q.x * right + q.y * up + z * near) / r;
+    h = height(n);
+  }
+  if (out_ > radius + h) discard;
+  for (int i = 0; i < places; i++) {
+    vec3 off = (n - lifts[i].xyz) * radius;
+    if (max(abs(dot(off, easts[i]) - patches[i].x), abs(dot(off, norths[i]) - patches[i].y)) < patches[i].z * 0.995) discard;
+  }
+  float texel = 6.2831853 * radius / float(textureSize(skin, 0).x);
+  float wide = max(mpp * 1.5, texel);
+  // How much it rises to the right and up on the screen.
+  vec2 slope = (vec2(height(normalize(n + right * wide / radius)), height(normalize(n + up * wide / radius))) - h) / wide;
+  vec3 ground = textureLod(skin, spot(n) + 0.5 / vec2(textureSize(skin, 0)), max(0.0, log2(mpp / texel))).rgb;
+  // The lamp over the viewer's left shoulder; slopes are drawn steeper than they are, or nothing would show.
+  float light = dot(normalize(vec3(-slope * 9.0, 1.0)), normalize(vec3(-0.6, 0.6, 1.1)));
+  light = (0.2 + 0.95 * light) * mix(0.35, 1.0, sqrt(z / r));
+  vec3 color = ground * light * 0.8;
+  if (every > 0.0) {
+    float step_ = max(length(slope) * mpp, 1e-4), away = abs(fract(h / every - 0.5) - 0.5) * every / step_;
+    color = mix(color, vec3(1.0, 0.77, 0.0), 0.4 * clamp(1.4 - away, 0.0, 1.0) * clamp(every / step_ / 6.0 - 0.5, 0.0, 1.0));
+  }
+  fill = vec4(color, 1.0);
+  outline = vec4(0.0, 0.0, 0.0, 1.0);
+  side = vec4(near * 0.5 + 0.5, 1.0);
+  gl_FragDepth = clamp(0.5 - (z + middle.z) / (2.0 * range), 0.0, 0.9999);
 }`;
 const COVER = `#version 300 es
 in vec3 at;
@@ -161,13 +231,15 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
   const solid = build(gl, PLACE, PAINT, ['turn', 'spot', 'target', 'frame', 'view', 'grow', 'base', 'color', 'line', 'plain', 'hole', 'band']);
   const over = build(gl, COVER, OUTLINE, ['fills', 'lines', 'sides', 'depths', 'jump', 'fine']);
   const probe = build(gl, COVER, DEPTH, ['depths', 'spot']);
+  let globe = null; // the map's: built when first drawn
   if (!solid || !over || !probe) return null;
   const { spot } = solid;
   /** `faced`: x, y, z and the face's direction per corner; otherwise x, y, z. */
   const upload = (values, faced = false) => {
     const array = gl.createVertexArray();
     gl.bindVertexArray(array);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, faced ? 24 : 0, 0);
@@ -175,9 +247,10 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
     }
-    return { array, count: values.length / (faced ? 6 : 3) };
+    return { array, buffer, count: values.length / (faced ? 6 : 3) };
   };
-  const meshes = shapes.map((shape) => shape && { solid: upload(shape.solid, true), color: rgb(shape.color), sizes: shape.sizes });
+  const mesh = (shape) => shape && { solid: upload(shape.solid, true), color: rgb(shape.color), sizes: shape.sizes };
+  const meshes = shapes.map(mesh);
   /** How many corners of a mesh to draw at `scale`: its loose parts big enough to be a shape there, always at least the biggest. */
   function legible({ solid: { count }, sizes }, scale) {
     if (!sizes?.length) return count;
@@ -227,7 +300,8 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
     gl.drawArrays(mode, 0, Math.ceil((count / step) * share) * step);
   }
 
-  function draw({ view, width, tall, half, ground, contour, grow, hidden, hovered, bands = WHOLE, edge = 0.12 }) {
+  /** Clears for a picture of `view`, `half` × 8 m deep either way. */
+  function begin(view, width, tall, half) {
     const ratio = window.devicePixelRatio || 1;
     const [w, h] = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(tall * ratio))];
     if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
@@ -250,6 +324,11 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
     gl.uniform1f(spot.grow, 1);
     gl.uniform1f(spot.base, 0);
     gl.uniform3f(spot.band, WHOLE[0].low, WHOLE[0].high, 0);
+    return { w, h, fine, thin };
+  }
+
+  function draw({ view, width, tall, half, ground, contour, grow, hidden, hovered, bands = WHOLE, edge = 0.12 }) {
+    const { w, h, fine, thin } = begin(view, width, tall, half);
     if (land) {
       gl.uniform3f(spot.hole, ...hole);
       // A little under an estimate: what stands on it must not sink into it.
@@ -284,7 +363,11 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
       }
       gl.disable(gl.CULL_FACE);
     }
+    finish({ w, h, fine }, Math.max(edge, 2 / view.scale) / (half * 16));
+  }
 
+  /** Puts what was drawn on the canvas, with its outlines. */
+  function finish({ w, h, fine }, jump) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.DEPTH_TEST);
@@ -296,7 +379,7 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
       gl.uniform1i(over.spot[['fills', 'lines', 'sides', 'depths'][index]], index);
     });
     // At least `edge` m nearer, and further out what a couple of pixels cover; depth runs over 16 halves.
-    gl.uniform1f(over.spot.jump, Math.max(edge, 2 / view.scale) / (half * 16));
+    gl.uniform1f(over.spot.jump, jump);
     gl.uniform1i(over.spot.fine, fine);
     gl.bindVertexArray(screen.array);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -328,5 +411,108 @@ export function scene(canvas, { drawn, land, lines, grid, sea, hole = NONE, shap
     const depth = ((out[0] << 16) | (out[1] << 8) | out[2]) / 16777215;
     return depth > 0.99999 ? null : (1 - 2 * depth) * half * 8;
   }
-  return { draw, pick, end: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
+  /** A planet's looks for `world`: `image` (a bitmap) and `relief` (lib/site.js), or null. */
+  function skin(image, relief) {
+    const texture = (wrap) => {
+      const made = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, made);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, wrap);
+      return made;
+    };
+    gl.activeTexture(gl.TEXTURE0);
+    const colors = texture(gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    const heights = texture(gl.LINEAR);
+    let [low, high] = [Infinity, -Infinity];
+    for (const metres of relief?.metres ?? [0]) [low, high] = [Math.min(low, metres), Math.max(high, metres)];
+    const span = [low, high - low || 1];
+    const values = Float32Array.from(relief?.metres ?? [0], (metres) => (metres - span[0]) / span[1]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, ...(relief?.size ?? [1, 1]), 0, gl.RED, gl.FLOAT, values);
+    return { colors, heights, span, end: () => [colors, heights].forEach((made) => gl.deleteTexture(made)) };
+  }
+
+  /** A place for `world`: its meshes and, where it has one, its ground (triangles) and contours, in its own axes. */
+  function place({ shapes, land, lines }) {
+    const own = { meshes: shapes.map(mesh), soil: land && upload(faced(land), true), rings: (lines ?? []).map((ring) => ({ mesh: upload(new Float32Array(ring.lines.flat(2))), color: rgb(ring.color) })) };
+    const all = [...own.meshes.map((one) => one?.solid), own.soil, ...own.rings.map((ring) => ring.mesh)].filter(Boolean);
+    return { ...own, end: () => all.forEach(({ array, buffer }) => (gl.deleteVertexArray(array), gl.deleteBuffer(buffer))) };
+  }
+
+  /**
+   * The map from any distance: `balls` (`skin`, `radius`, `at`, `every` m between contours, `lifts`) and `sites` (`place`, `parts` with
+   * `at`, `axes` and `width`, `at`, `axes`, `color` of the ground, `share` drawn so far). Every `at` counts from what the
+   * camera looks at: numbers this big would shake on the graphics card.
+   */
+  function world({ view, width, tall, half, balls, sites }) {
+    const { w, h, fine, thin } = begin({ ...view, target: NONE }, width, tall, half);
+    globe ??= build(gl, COVER, GLOBE, ['view', 'middle', 'reach', 'pixels', 'span', 'radius', 'range', 'mpp', 'every', 'skin', 'relief', 'places', 'lifts', 'easts', 'norths', 'patches']);
+    const [cos, sin, up, along] = [Math.cos(view.yaw), Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch)];
+    const seen = ([x, y, z]) => [x * cos - y * sin, (x * sin + y * cos) * up + z * along, z * up - (x * sin + y * cos) * along];
+    if (globe && balls.length) {
+      gl.useProgram(globe.program);
+      const at = globe.spot;
+      gl.uniform4f(at.view, cos, sin, up, along);
+      gl.uniform2f(at.reach, width / 2 / view.scale, tall / 2 / view.scale);
+      gl.uniform2f(at.pixels, w * fine, h * fine);
+      gl.uniform1f(at.range, half * 8);
+      gl.uniform1f(at.mpp, 1 / view.scale);
+      gl.uniform1i(at.skin, 0);
+      gl.uniform1i(at.relief, 1);
+      gl.bindVertexArray(screen.array);
+      for (const ball of balls) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, ball.skin.heights);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, ball.skin.colors);
+        gl.uniform3f(at.middle, ...seen(ball.at));
+        gl.uniform2f(at.span, ...ball.skin.span);
+        gl.uniform1f(at.radius, ball.radius);
+        gl.uniform1f(at.every, ball.every);
+        const lifts = ball.lifts.slice(0, PLACES);
+        gl.uniform1i(at.places, lifts.length);
+        if (lifts.length) {
+          gl.uniform4fv(at.lifts, lifts.flatMap(({ up, lift }) => [...up, lift]));
+          gl.uniform3fv(at.easts, lifts.flatMap(({ east }) => east));
+          gl.uniform3fv(at.norths, lifts.flatMap(({ north }) => north));
+          gl.uniform3fv(at.patches, lifts.flatMap(({ patch }) => patch));
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.useProgram(solid.program);
+    }
+    gl.uniform3f(spot.hole, ...NONE);
+    gl.uniform3f(spot.band, -1e30, 1e30, 0);
+    for (const { place, parts, at, axes, color, share } of sites) {
+      const own = axes.flat();
+      const lifted = (metres) => gl.uniform3f(spot.spot, ...at.map((value, axis) => value + axes[2][axis] * metres));
+      gl.uniformMatrix3fv(spot.turn, false, own);
+      if (place.soil) {
+        lifted(0);
+        gl.polygonOffset(3, 6);
+        paint(gl.TRIANGLES, place.soil, color, -2);
+        lifted(0.1);
+        for (const ring of place.rings) paint(gl.LINES, ring.mesh, ring.color.map((value) => Math.min(1, value * 0.4 * thin)), 1, share);
+        gl.polygonOffset(0, 0);
+      }
+      for (const part of parts) {
+        const big = part.width * view.scale;
+        if (big < SMALL) continue;
+        const spotted = at.map((value, axis) => value + part.at[axis]);
+        const [x, y] = seen(spotted);
+        if (Math.abs(x) * view.scale > width / 2 + big || Math.abs(y) * view.scale > tall / 2 + big) continue;
+        const mesh = place.meshes[part.shape];
+        gl.uniformMatrix3fv(spot.turn, false, part.axes);
+        gl.uniform3f(spot.spot, ...spotted);
+        const strength = Math.min(0.9, 0.45 + big / 350);
+        paint(gl.TRIANGLES, { array: mesh.solid.array, count: legible(mesh, view.scale) }, mesh.color, 0, share, mesh.color.map((value) => Math.max(0.01, value * strength)));
+      }
+    }
+    finish({ w, h, fine }, Math.max(0.3, 2 / view.scale) / (half * 16));
+  }
+  /** Another mesh, later: its number, for a part's `shape`. */
+  const add = (shape) => meshes.push(mesh(shape)) - 1;
+  return { draw, world, skin, place, pick, add, end: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
 }

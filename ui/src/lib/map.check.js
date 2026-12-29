@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, declutter, distance, facing, index, length, merge, project, resolve, sphere, systemOf, unproject } from './map.js';
+import { anchored, bearing, bodyOf, declutter, distance, facing, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -80,5 +80,38 @@ assert.equal(declutter([{ x: 0, y: 0, text: 'abc' }, { x: 5, y: 3, text: 'def' }
   const turned = { ...camera, yaw: 2.1, pitch: 1.2 };
   const after = project({ ...turned, target: anchored(turned, point, spot) }, point);
   for (const key of ['x', 'y', 'depth']) assert.ok(Math.abs(after[key] - spot[key]) < 1e-9);
+}
+// A spot clicked on a body: on its surface, under the pointer, and the same after its trip through a mark's text.
+{
+  const body = map.byId.get('stanton1');
+  const camera = { target: body.at, yaw: 0.7, pitch: 0.4, scale: 200 / body.radius };
+  const offset = touch(camera, body, { x: 60, y: -90 });
+  assert.ok(Math.abs(Math.hypot(...offset) / body.radius - 1) < 1e-6);
+  const place = locate(map, groundCode(body, offset));
+  const seen = project(camera, place.at);
+  assert.ok(Math.abs(seen.x - 60) < 0.01 && Math.abs(seen.y + 90) < 0.01 && seen.depth > 0);
+  assert.equal(place.parent, 'stanton1');
+  assert.ok(groundCode(body, offset).length <= 100);
+  assert.equal(touch(camera, body, { x: 150, y: 150 }), null);
+}
+assert.equal(locate(map, 'stanton1').id, 'stanton1');
+for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton1@1', 'stanton1_lorville@1,2']) assert.equal(locate(map, bad), null);
+// The way flown from a named place: as far off as flown, in the direction flown, and the bearing back is the reverse.
+{
+  const town = map.byId.get('stanton1_lorville');
+  const body = bodyOf(map, town);
+  assert.equal(body.id, 'stanton1');
+  for (const [north, east, angle] of [[50_000, 0, 0], [0, 50_000, 90], [-30_000, -30_000, 225]]) {
+    const place = stand(map, { fix: { place: 'Stanton1_Lorville', north, east, flown: 60_000 } }, {});
+    const way = bearing(body, town, place);
+    assert.ok(Math.abs(way.far - Math.hypot(north, east)) < 40, way.far);
+    assert.ok(Math.abs(((way.angle - angle + 540) % 360) - 180) < 0.1, way.angle);
+    assert.ok(Math.abs(((bearing(body, place, town).angle - angle + 360) % 360) - 180) < 5);
+    assert.equal(place.drift, 6000);
+  }
+  // Without a way flown, or from no spot on the ground: the place the game named.
+  assert.equal(stand(map, {}, { placeCode: 'Stanton1_Lorville' }).id, town.id);
+  assert.equal(stand(map, { fix: { place: 'OOC_Stanton_1_Hurston', north: 1, east: 1, flown: 5 } }, { placeCode: 'Stanton1_Lorville' }).id, town.id);
+  assert.equal(stand(map, null, null), null);
 }
 console.log('ok');

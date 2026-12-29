@@ -107,6 +107,82 @@ export function anchored(camera, point, spot) {
   return point.map((value, axis) => value - from[axis]);
 }
 
+const RADIAN = Math.PI / 180;
+/** The spot of a body's surface (`place` with a `radius`) under `spot` on the screen, from its middle. Null beside it. */
+export function touch(camera, place, spot) {
+  const middle = project(camera, place.at);
+  const near = (place.radius * camera.scale) ** 2 - (spot.x - middle.x) ** 2 - (spot.y - middle.y) ** 2;
+  if (near < 0) return null;
+  return unproject(camera, { ...spot, depth: middle.depth + Math.sqrt(near) }).map((value, axis) => value - place.at[axis]);
+}
+
+/** A spot on a body as text, for org marks: `stanton1@12.3456,-67.8901` (latitude, longitude; about 10 m on a planet). */
+export function groundCode(place, [x, y, z]) {
+  const [lat, lon] = [Math.asin(z / Math.hypot(x, y, z)), Math.atan2(y, x)].map((angle) => (angle / RADIAN).toFixed(4));
+  return `${place.id}@${lat},${lon}`;
+}
+
+/** A spot in open space as text: `stanton~x,y,z` (km). */
+export const spaceCode = (system, point) => `${system}~${point.map((value) => (value / 1000).toFixed(1)).join(',')}`;
+
+/** The place an id, a `groundCode` or a `spaceCode` stands for; the last two come out as places of their own. */
+export function locate(map, id) {
+  const [, system, ...km] = /^([a-z]+)~(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$/.exec(id ?? '') ?? [];
+  if (system) {
+    const at = km.map((value) => value * 1000);
+    return at.every(Number.isFinite) ? { id, kind: 'poi', system, parent: null, pos: at, at, text: { name: 'Open space' } } : null;
+  }
+  const [, body, lat, lon] = /^([^@]+)@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(id ?? '') ?? [];
+  if (!body) return map.byId.get(id) ?? null;
+  const place = map.byId.get(body);
+  if (!place?.radius || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  const across = Math.cos(lat * RADIAN) * place.radius;
+  const pos = [across * Math.cos(lon * RADIAN), across * Math.sin(lon * RADIAN), Math.sin(lat * RADIAN) * place.radius];
+  const side = (value, plus, minus) => `${Math.abs(value).toFixed(2)}° ${value < 0 ? minus : plus}`;
+  return { id, kind: 'poi', ground: true, system: place.system, parent: body, pos, at: add(place.at, pos), text: { name: `${side(lat, 'N', 'S')} ${side(lon, 'E', 'W')}` } };
+}
+
+/** The planet or moon a place is on or around, itself included; null in open space. */
+export const bodyOf = (map, place) => chain(map, place).find((spot) => spot.radius && spot.kind !== 'star') ?? null;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (a) => a.map((value) => value / Math.hypot(...a));
+/** Straight up, north and east for whoever stands `offset` from a body's middle. */
+export function level(offset) {
+  const up = unit(offset);
+  const east = unit(Math.hypot(up[0], up[1]) < 1e-9 ? [0, 1, 0] : [-up[1], up[0], 0]);
+  return { up, east, north: [up[1] * east[2] - up[2] * east[1], up[2] * east[0] - up[0] * east[2], up[0] * east[1] - up[1] * east[0]] };
+}
+const offsetOf = (body, place) => place.at.map((value, axis) => value - body.at[axis]);
+
+/** Over a body, from one place to another: compass `angle` in degrees and metres along the ground, `far`. */
+export function bearing(body, from, to) {
+  const { up, north, east } = level(offsetOf(body, from));
+  const there = unit(offsetOf(body, to));
+  const angle = Math.atan2(dot(there, east), dot(there, north)) / RADIAN;
+  return { angle: (angle + 360) % 360, far: Math.acos(Math.min(1, Math.max(-1, dot(up, there)))) * body.radius };
+}
+
+/**
+ * Where a pilot is: their estimated spot on the ground (`hud.fix`, core/src/track.rs) as a place of its own with
+ * `drift` (metres it may be off), else the last place their game named, or null.
+ */
+export function stand(map, hud, presence, context = {}) {
+  const known = { jurisdiction: presence?.jurisdiction, ...context };
+  const { fix } = hud ?? {};
+  const from = fix && (locate(map, fix.place) ?? resolve(map, fix.place, known));
+  if (from && /[@~]/.test(fix.place) && !fix.flown) return from;
+  const body = from && !from.loose && !from.radius && bodyOf(map, from);
+  if (!body) return resolve(map, presence?.placeCode, known);
+  const { up, north, east } = level(offsetOf(body, from));
+  const far = Math.hypot(fix.north, fix.east);
+  const turn = far / body.radius;
+  const spot = up.map((value, axis) => value * Math.cos(turn) + (far && ((north[axis] * fix.north + east[axis] * fix.east) / far) * Math.sin(turn)));
+  const place = locate(map, groundCode(body, spot));
+  // ponytail: a tenth of the way flown, a guess until flights in the game say better.
+  return { ...place, drift: fix.flown / 10, text: { name: from.ground ? place.text.name : `~${length(far)} from ${from.text.name}` } };
+}
+
 /** The yaw that turns a spot `offset` from its body's middle to the viewer. */
 export const facing = (offset) => Math.atan2(-offset[0], -offset[1]);
 

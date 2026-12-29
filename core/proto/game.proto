@@ -161,6 +161,17 @@ message ActorFrame {
   ActorVitals vitals = 1;
   ActorState state = 2;
   ActorEnvironment environment = 3;
+  // Ours, not the game's (core/src/track.rs); a number far from any the game uses.
+  optional GroundFix fix = 1000;
+}
+
+// Where you are on a planet, estimated: metres north and east of a named place, along the ground.
+message GroundFix {
+  string place = 1;
+  float north = 2;
+  float east = 3;
+  // Metres flown since that place: the longer, the rougher the estimate.
+  float flown = 4;
 }
 
 message ActorEnvironment {
@@ -239,6 +250,7 @@ message QuantumTravel {
   int32 state = 1;
   optional LocationName destination = 4;
   optional float eta_seconds = 5;
+  optional double remaining_distance_m = 6;
 }
 
 // Only present with "Game Telemetry Debug Info" on.

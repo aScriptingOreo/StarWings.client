@@ -23,7 +23,8 @@
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
-  import { followRadio } from './lib/radio.svelte.js';
+  import { followSpot } from './lib/spot.svelte.js';
+  import { followRadio, followWings } from './lib/radio.svelte.js';
   import Radio from './pages/Radio.svelte';
 
   const TABS = [
@@ -80,6 +81,8 @@
   });
   $effect(followLog);
   $effect(followBoard);
+  $effect(followSpot);
+  $effect(followWings);
   $effect(followRadio);
   // Requests waiting for you show on the tab.
   let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'ops' ? `${name} (${board.waiting})` : name]) : TABS);

@@ -5,7 +5,7 @@
   import { plain } from '../lib/markup.js';
   import { anchored, declutter, project, unproject } from '../lib/map.js';
   import { blink, typing } from '../lib/mapfx.js';
-  import { boxOf, contours, crowd, drawable, framing, ground, nice, extent, partsOf, spacing, tiles } from '../lib/site.js';
+  import { boxOf, contours, crowd, drawable, framing, ground, KINDS, nice, extent, partsOf, spacing, tiles } from '../lib/site.js';
   import { scene } from '../lib/scene.js';
 
   /**
@@ -19,15 +19,6 @@
    */
   let { place, rows, shapes, terrain = null, sea = null, marks = null, space = false, here = false, doors = [], shut = false, onback } = $props();
 
-  const KINDS = {
-    building: ['BUILDINGS', '#ff9900'],
-    pad: ['LANDING', '#39ff14'],
-    cargo: ['CARGO', '#00e6ff'],
-    power: ['UTILITIES', '#ffc400'],
-    defence: ['WALLS / DEFENCE', '#ff3030'],
-    road: ['ROADS', '#8a8a8a'],
-    rock: ['ROCKS', '#6b5a43'],
-  };
   const NAMED = ['pad', 'cargo', 'building', 'power', 'defence']; // labelled, in this order
   const LABELS = 14;
   const TILT = { yaw: 0.5, pitch: 0.75 };

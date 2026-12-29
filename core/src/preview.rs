@@ -33,6 +33,7 @@ fn frame() -> TelemetryStreamResponse {
             }),
         }),
         actor: Some(ActorFrame {
+            fix: None,
             vitals: Some(ActorVitals {
                 health: gauge(86.),
                 oxygen: gauge(34.),

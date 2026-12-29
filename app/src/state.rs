@@ -22,7 +22,7 @@ pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
 pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
 /// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
 /// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
-const WIDGETS: [(&str, bool, f64, f64); 11] = [
+const WIDGETS: [(&str, bool, f64, f64); 12] = [
     ("wing", true, 0.02, 0.04),
     ("feed", true, 0.02, 0.6),
     ("hostiles", false, 0.98, 0.04),
@@ -34,6 +34,7 @@ const WIDGETS: [(&str, bool, f64, f64); 11] = [
     ("timers", false, 0.98, 0.98),
     ("notes", false, 0.98, 0.25),
     ("radio", true, 0.98, 0.75),
+    ("compass", true, 0.5, 0.15),
 ];
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -54,6 +55,8 @@ pub struct Settings {
     pub visor_curve: f64,
     /// Full cards in the overlay instead of one line per pilot.
     pub overlay_detailed: bool,
+    /// Take the position the game copies for `/showlocation` (`spot.rs`). Off until the player asks for it.
+    pub exact_spot: bool,
     /// Game.log path; empty means find it.
     pub game_log: String,
     /// Main window zoom, for high-DPI screens. The overlay has its own size.
@@ -99,8 +102,13 @@ pub struct Hotkeys {
     pub chrono_toggle: String,
     pub ready_yes: String,
     pub ready_no: String,
-    /// Held down to talk on the radio (ui/src/lib/radio.svelte.js). Off until the player picks a key.
+    /// Asks the game where you are (`spot::ask`), while `exact_spot` is on.
+    pub locate: String,
+    /// Held down to talk on the radio (ui/src/lib/radio.svelte.js), on the frequency picked there. Off
+    /// until the player picks a key.
     pub radio: String,
+    /// The same for one frequency each: its id (the wing's, for a wing's own) -> key.
+    pub radio_keys: BTreeMap<String, String>,
 }
 
 impl Default for Hotkeys {
@@ -111,22 +119,29 @@ impl Default for Hotkeys {
             chrono_toggle: "Ctrl+Shift+T".into(),
             ready_yes: "Ctrl+Shift+Y".into(),
             ready_no: "Ctrl+Shift+N".into(),
+            // One the game leaves free (F5 to F10 are ship power).
+            locate: "F3".into(),
             radio: String::new(),
+            radio_keys: BTreeMap::new(),
         }
     }
 }
 
 impl Hotkeys {
-    pub fn all(&self) -> [(Hotkey, &str); 6] {
-        [
+    pub fn all(&self) -> Vec<(Hotkey, &str)> {
+        let mut all: Vec<(Hotkey, &str)> = vec![
             (Hotkey::Interact, &self.interact),
             (Hotkey::Chat, &self.chat),
             (Hotkey::ChronoToggle, &self.chrono_toggle),
             (Hotkey::ReadyYes, &self.ready_yes),
             (Hotkey::ReadyNo, &self.ready_no),
-            // Last: it also fires with other modifiers held, so exact combinations go first.
-            (Hotkey::Radio, &self.radio),
-        ]
+            (Hotkey::Locate, &self.locate),
+            // Last: these also fire with other modifiers held, so exact combinations go first.
+            (Hotkey::Radio(0), &self.radio),
+        ];
+        let keys = self.radio_keys.values().enumerate();
+        all.extend(keys.map(|(index, key)| (Hotkey::Radio(index + 1), key.as_str())));
+        all
     }
 }
 
@@ -137,8 +152,10 @@ pub enum Hotkey {
     ChronoToggle,
     ReadyYes,
     ReadyNo,
-    /// Push-to-talk: the only one that also reports its release.
-    Radio,
+    Locate,
+    /// Push-to-talk, the only ones that also report their release: 0 is the main key, the rest are
+    /// `Hotkeys::radio_keys` in order.
+    Radio(usize),
 }
 
 /// What the overlay does with the mouse and keyboard. Runtime only, never saved.
@@ -179,6 +196,7 @@ impl Default for Settings {
             passphrase: String::new(),
             visor_curve: 0.12,
             overlay_detailed: false,
+            exact_spot: false,
             game_log: String::new(),
             ui_zoom: 1.,
             intel_open: true,
@@ -291,6 +309,9 @@ pub struct Core {
     intel: watch::Receiver<LogIntel>,
     game_log: watch::Sender<Option<PathBuf>>,
     passphrase: watch::Sender<String>,
+    anchor: watch::Sender<String>,
+    /// The last `/showlocation`.
+    pub spot: Option<crate::spot::Spot>,
     pub telemetry_setup: bool,
     live: Option<Live>,
     /// The last wing view before an access change, shown until the new link has a roster.
@@ -356,7 +377,8 @@ impl Core {
         let (notify, events) = mpsc::channel();
         let (game_output, game) = watch::channel(game::GameState::default());
         let (passphrase, pass) = watch::channel(settings.passphrase.clone());
-        runtime.spawn(game::collect(game_output, pass));
+        let (anchor, anchors) = watch::channel(String::new());
+        runtime.spawn(game::collect(game_output, pass, anchors));
         let (log_output, log) = watch::channel(LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
         runtime.spawn(gamelog::collect(log_output, chosen_log));
@@ -364,6 +386,8 @@ impl Core {
         runtime.spawn(intel::merge(log, game.clone(), intel_output));
         let telemetry_setup = !settings.passphrase_prompt_seen && settings.passphrase.is_empty();
         let mut core = Self {
+            anchor,
+            spot: None,
             runtime,
             settings,
             dirty: false,
@@ -793,6 +817,12 @@ impl Core {
         }
     }
 
+    pub fn set_anchor(&self, place: String) {
+        if place.len() <= 100 {
+            self.anchor.send_replace(place);
+        }
+    }
+
     /// Starts your wing's chronometer (or the local one), or stops it if it's running.
     pub fn toggle_chrono(&mut self) {
         let wing_id = self.active_org().and_then(|org| org.wing_id.clone());
@@ -909,6 +939,7 @@ impl Core {
                 missions: intel.missions.clone(),
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
                 tally: intel.tally.clone(),
+                spot: self.spot,
             },
             settings: self.settings.clone(),
             overlay_mode: self.overlay_mode,
@@ -1050,6 +1081,7 @@ struct LocalView {
     log_source: Option<String>,
     /// This game session so far (`gamelog::Tally`).
     tally: starwing_core::gamelog::Tally,
+    spot: Option<crate::spot::Spot>,
 }
 
 /// Game.log presence with place codes already turned into names.

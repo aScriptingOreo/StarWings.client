@@ -330,6 +330,26 @@ impl Api {
             .ok_or_else(|| ApiError::new("The StarWing server sent an unreadable answer."))
     }
 
+    /// The frequencies the org's wings were given, after `change` (`{ wingId, code }`) when given.
+    pub async fn wing_radio(
+        &self,
+        token: &str,
+        org_id: &str,
+        change: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let path = format!("/api/desktop/organizations/{org_id}/radio");
+        let method = if change.is_some() {
+            Method::PUT
+        } else {
+            Method::GET
+        };
+        self.send(method, &path, Some(token), change)
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable answer."))
+    }
+
     /// `path` on this server only, whatever the answer says.
     fn radio_url(&self, path: &str) -> Option<Url> {
         let mut url = self.origin.join(path).ok()?;
