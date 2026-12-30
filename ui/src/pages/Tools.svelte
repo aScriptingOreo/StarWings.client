@@ -10,6 +10,8 @@
   import Crafting from './Crafting.svelte';
   import Timers from './Timers.svelte';
   import Keybinds from './Keybinds.svelte';
+  import Trade from './Trade.svelte';
+  import Market from './Market.svelte';
   import { app, gameData, recall, keep, remembered, remember } from '../lib/store.svelte.js';
   import { indexed, placesOf } from '../lib/mining.js';
   import { show, shown } from '../lib/move.js';
@@ -50,6 +52,8 @@
     ['ores', 'ORES'],
     ['refining', 'REFINING'],
     ['craft', 'CRAFTING'],
+    ['trade', 'TRADE'],
+    ['market', 'MARKET'],
     ['keys', 'KEYBINDS'],
     ['timers', 'TIMERS'],
   ];
@@ -129,6 +133,10 @@
 <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={TOOLS} tab={tool} size={13} onselect={pick} /></div>
 {#if tool === 'craft'}
   <Crafting {mined} onfind={(id) => ((ore = id), pick('find'))} />
+{:else if tool === 'trade'}
+  <Trade />
+{:else if tool === 'market'}
+  <Market />
 {:else if tool === 'keys'}
   <Keybinds />
 {:else if tool === 'timers'}

@@ -1,6 +1,7 @@
 // DATABASE > VEHICLES: a vehicle's loadout as a tree of ports, which modules fit where, and what the
 // whole fit adds up to. Data: vehicles.json (`ports`) and parts.json, see server/data/loadouts.py.
 // Checked by `node ui/src/lib/loadout.check.js`.
+import { gun } from './power.js'; // used inside functions only, so the two files may import each other
 
 /** Which page a port's modules belong on, by the port's first type. */
 export const GROUPS = [
@@ -14,8 +15,11 @@ export const GROUPS = [
 const GROUP = Object.fromEntries(GROUPS.flatMap(([name, types]) => types.map((type) => [type, name])));
 export const groupOf = (port) => GROUP[port.t?.[0]?.[0]] ?? 'HULL';
 
-// Turrets whose guns someone else mans; point defence fires on its own. Everything else is the pilot's.
-const CREW = new Set(['MannedTurret', 'TopTurret', 'BottomTurret', 'BallTurret', 'MissileTurret']);
+// Turrets whose guns someone else fires, sitting in them or from a remote seat; point defence fires on its own.
+// Everything else is the pilot's, ball turrets too, and all of it on a ship with one seat.
+const CREW = new Set(['MannedTurret', 'TopTurret', 'BottomTurret', 'MissileTurret']);
+const seatOf = (part) =>
+  part?.sub === 'PDCTurret' ? 'pdc' : part?.stats?.remote && part.sub !== 'BallTurret' ? 'remote' : CREW.has(part?.sub) || part?.type === 'TurretBase' ? 'crew' : null;
 const G = 9.81;
 
 const sum = (values) => Object.values(values ?? {}).reduce((total, value) => total + value, 0);
@@ -48,23 +52,25 @@ export function choices(parts, port, vehicle) {
 }
 
 /**
- * The port tree with what sits in each port: `{ path, port, id, part, depth, crew, children }`.
+ * The port tree with what sits in each port: `{ path, port, id, part, depth, crew, children }`,
+ * `crew` = who fires its guns: 'pilot', 'crew' (in the turret), 'remote' (a remote seat) or 'pdc' (nobody).
  * `picks` maps a path (`port/child/…`) to a part id ('' = empty); the rest keep their defaults. A
  * vehicle's `c` (defaults of the default part's own ports) only holds while that part stays.
  */
 export function slots(vehicle, parts, picks = {}) {
-  const build = (port, path, depth, crew) => {
+  const alone = vehicle?.crew === 1;
+  const build = (port, path, depth, seat) => {
     const id = path in picks ? picks[path] : (port.d ?? '');
     const part = parts[id] ?? null;
-    const manned = crew || CREW.has(part?.sub) || part?.type === 'TurretBase';
-    const pdc = crew === 'pdc' || part?.sub === 'PDCTurret';
+    const turret = seatOf(part);
+    const crew = seat !== 'pilot' ? seat : turret && (!alone || turret === 'pdc') ? turret : 'pilot';
     const own = id === port.d ? (port.c ?? {}) : {};
     const children = (part?.ports ?? []).map((sub) =>
-      build({ ...sub, d: own[sub.n]?.d ?? sub.d, c: own[sub.n]?.c ?? sub.c }, `${path}/${sub.n}`, depth + 1, pdc ? 'pdc' : manned),
+      build({ ...sub, d: own[sub.n]?.d ?? sub.d, c: own[sub.n]?.c ?? sub.c }, `${path}/${sub.n}`, depth + 1, crew),
     );
-    return { path, port, id, part, depth, crew: pdc ? 'pdc' : manned ? 'crew' : 'pilot', children };
+    return { path, port, id, part, depth, crew, children };
   };
-  return (vehicle?.ports ?? []).map((port) => build(port, port.n, 0, false));
+  return (vehicle?.ports ?? []).map((port) => build(port, port.n, 0, 'pilot'));
 }
 
 /** Every node of a tree, depth first. */
@@ -87,7 +93,7 @@ export function totals(vehicle, nodes) {
     const stats = part.stats ?? {};
     if (part.type === 'WeaponGun' && crew !== 'pdc') {
       const dps = dpsOf(part);
-      if (crew === 'crew') out.crewDps += sum(dps);
+      if (crew !== 'pilot') out.crewDps += sum(dps);
       else {
         for (const [kind, value] of Object.entries(dps)) out.dps[kind] = (out.dps[kind] ?? 0) + value;
         out.alpha += sum(stats.dmg);
@@ -110,6 +116,8 @@ export function totals(vehicle, nodes) {
     out.em += part.em ?? 0;
     out.ir += part.ir ?? 0;
   }
+  // Grids that hang inside a ship (Constellation, Nomad) aren't on its ports: `cargo` is all it carries.
+  out.cargo = Math.max(out.cargo, vehicle?.cargo ?? 0);
   const [emMul = 1, irMul = 1] = out.armor?.stats?.sig ?? [];
   out.em *= emMul;
   out.ir *= irMul;
@@ -176,6 +184,7 @@ export const ROWS = [
   ['Cargo', (t) => t.cargo, 'SCU', 'high'],
   ['DURABILITY', null, null, null, 'section'],
   ['Hull HP', (t) => t.hull, '', 'high'],
+  ['Vital hull HP', (t, v) => v.vital, '', 'high'],
   ['Armor HP', (t) => t.armor?.hp, '', 'high'],
   ['Shield HP', (t) => t.shieldHp, '', 'high'],
   ['Shield regen', (t) => t.shieldRegen, '/s', 'high'],
@@ -183,17 +192,19 @@ export const ROWS = [
   ['Energy taken', (t) => t.armor?.stats?.dmg?.energy && t.armor.stats.dmg.energy * 100, '%', 'low'],
   ['FIREPOWER', null, null, null, 'section'],
   ['Pilot DPS', (t) => t.pilotDps, '', 'high'],
+  ['Pilot sustained', (t) => t.sim && (t.sim.seats.pilot?.sustained ?? 0), '', 'high'],
   ['Pilot alpha', (t) => t.alpha, '', 'high'],
   ['Turret DPS', (t) => t.crewDps, '', 'high'],
+  ['Turret sustained', (t) => t.sim && (t.sim.seats.crew?.sustained ?? 0) + (t.sim.seats.remote?.sustained ?? 0), '', 'high'],
   ['Missiles', (t) => t.missiles, '', 'high'],
   ['Missile damage', (t) => t.missileDmg, '', 'high'],
   ['FLIGHT', null, null, null, 'section'],
   ['SCM speed', (t) => t.flight?.scm, 'm/s', 'high'],
   ['Boost speed', (t) => t.flight?.boost, 'm/s', 'high'],
   ['NAV speed', (t) => t.flight?.max, 'm/s', 'high'],
-  ['Pitch', (t) => t.flight?.spin?.[0], '°/s', 'high'],
-  ['Yaw', (t) => t.flight?.spin?.[2], '°/s', 'high'],
-  ['Roll', (t) => t.flight?.spin?.[1], '°/s', 'high'],
+  ['Pitch', (t) => (t.flight?.turn ?? t.flight?.spin)?.[0], '°/s', 'high'],
+  ['Yaw', (t) => (t.flight?.turn ?? t.flight?.spin)?.[2], '°/s', 'high'],
+  ['Roll', (t) => (t.flight?.turn ?? t.flight?.spin)?.[1], '°/s', 'high'],
   ['Accel. forward', (t) => t.accel?.forward, 'G', 'high'],
   ['Accel. strafe', (t) => t.accel?.strafe, 'G', 'high'],
   ['Accel. up', (t) => t.accel?.up, 'G', 'high'],
@@ -204,12 +215,12 @@ export const ROWS = [
   ['Quantum fuel', (t) => t.qtFuel, 'SCU', 'high'],
   ['Hydrogen fuel', (t) => t.fuel, 'SCU', 'high'],
   ['SYSTEMS', null, null, null, 'section'],
-  ['Power output', (t) => t.powerMake, '', 'high'],
-  ['Power draw', (t) => t.powerUse, '', null],
-  ['Cooling', (t) => t.coolMake, '', 'high'],
+  ['Power output', (t) => t.powerMake, 'pips', 'high'],
+  ['Heat load', (t) => t.sim?.load && t.sim.load * 100, '%', 'low'],
   ['EM signature', (t) => t.em, '', 'low'],
   ['IR signature', (t) => t.ir, '', 'low'],
-  ['Radar aim assist', (t) => t.radar?.stats?.aimMax, 'm', 'high'],
+  ['Cross-section', (t) => t.sim?.cs && Math.max(...t.sim.cs), '', 'low'],
+  ['Radar aim assist', (t) => t.sim?.aim ?? t.radar?.stats?.aimMax, 'm', 'high'],
 ];
 
 /** A number as rows show it: no more digits than it's worth. The unit `±%` puts a plus on gains. */
@@ -237,17 +248,22 @@ const MINING = [['Resistance', (p, s) => change(s.resistance), '±%', 'low', 0],
 
 /** What each kind of module is judged by, before the common rows: [label, value(part, stats), unit, better, what none means]. */
 const SPECS = {
-  WeaponGun: [['DPS', (p) => sum(dpsOf(p)) || null, '', 'high'], ['Alpha', (p, s) => total(s.dmg), '', 'high'], ['Fire rate', (p, s) => s.rate, '/min', 'high'],
-    ['Range', (p, s) => s.range, 'm', 'high'], ['Projectile speed', (p, s) => s.speed, 'm/s', 'high'], ['Ammo', (p, s) => s.ammo, '', 'high']],
-  Shield: [['Shield HP', (p, s) => s.hp, '', 'high'], ['Regen', (p, s) => s.regen, '/s', 'high'], ['Down delay', (p, s) => s.downDelay, 's', 'low'], ['Hit delay', (p, s) => s.hitDelay, 's', 'low']],
+  WeaponGun: [['DPS', (p) => sum(dpsOf(p)) || null, '', 'high'], ['Sustained', (p) => gun(p).sustained || null, '', 'high'], ['Alpha', (p, s) => total(s.dmg), '', 'high'], ['Fire rate', (p, s) => s.rate, '/min', 'high'], ['Penetration', (p, s) => s.pen, 'm', 'high'],
+    ['Range', (p, s) => s.range, 'm', 'high'], ['Projectile speed', (p, s) => s.speed, 'm/s', 'high'], ['Ammo', (p, s) => s.ammo, '', 'high'],
+    ['Overheats after', (p, s) => s.overheat, 's', 'high'], ['Hot for', (p, s) => s.fix, 's', 'low'], ['Capacitor', (p, s) => s.cap, 'shots', 'high'], ['Recharge', (p, s) => s.regen, 'shots/s', 'high']],
+  Shield: [['Shield HP', (p, s) => s.hp, '', 'high'], ['Regen', (p, s) => s.regen, '/s', 'high'], ['Down delay', (p, s) => s.downDelay, 's', 'low'], ['Hit delay', (p, s) => s.hitDelay, 's', 'low'],
+    ['Physical resisted', (p, s) => s.resist?.[0]?.[1] && s.resist[0][1] * 100, '%', 'high'], ['Energy resisted', (p, s) => s.resist?.[1]?.[1] && s.resist[1][1] * 100, '%', 'high']],
   PowerPlant: [['Power output', (p) => p.gen, '', 'high']],
   Cooler: [['Cooling', (p) => p.cool, '', 'high']],
-  QuantumDrive: [['Speed', (p, s) => s.speed && s.speed / 1e6, 'Mm/s', 'high'], ['Spool', (p, s) => s.spool, 's', 'low'], ['Cooldown', (p, s) => s.cooldown, 's', 'low'], ['Fuel use', (p, s) => s.fuel, '', 'low']],
+  QuantumDrive: [['Speed', (p, s) => s.speed && s.speed / 1e6, 'Mm/s', 'high'], ['Spool', (p, s) => s.spool, 's', 'low'], ['Cooldown', (p, s) => s.cooldown, 's', 'low'], ['Fuel use', (p) => p.burn, 'mSCU/Gm', 'low']],
   Missile: [['Damage', (p, s) => total(s.dmg), '', 'high'], ['Speed', (p, s) => s.speed, 'm/s', 'high'], ['Lock time', (p, s) => s.lock, 's', 'low'], ['Lock range', (p, s) => s.lockMax, 'm', 'high']],
+  Turret: [['Turn rate', (p, s) => s.turnSpeed, '°/s', 'high']],
+  TurretBase: [['Turn rate', (p, s) => s.turnSpeed, '°/s', 'high']],
   Radar: [['Aim assist', (p, s) => s.aimMax, 'm', 'high']],
   FlightController: [['SCM', (p, s) => s.scm, 'm/s', 'high'], ['Boost', (p, s) => s.boost, 'm/s', 'high'], ['NAV', (p, s) => s.max, 'm/s', 'high'],
-    ['Pitch', (p, s) => s.spin?.[0], '°/s', 'high'], ['Yaw', (p, s) => s.spin?.[2], '°/s', 'high'], ['Roll', (p, s) => s.spin?.[1], '°/s', 'high']],
+    ['Pitch', (p, s) => (s.turn ?? s.spin)?.[0], '°/s', 'high'], ['Yaw', (p, s) => (s.turn ?? s.spin)?.[2], '°/s', 'high'], ['Roll', (p, s) => (s.turn ?? s.spin)?.[1], '°/s', 'high']],
   Armor: [['Physical taken', (p, s) => s.dmg?.phys && s.dmg.phys * 100, '%', 'low'], ['Energy taken', (p, s) => s.dmg?.energy && s.dmg.energy * 100, '%', 'low'],
+    ['Turns away, physical', (p, s) => s.deflect?.phys, 'dmg', 'high'], ['Turns away, energy', (p, s) => s.deflect?.energy, 'dmg', 'high'],
     ['EM ×', (p, s) => s.sig?.[0], '', 'low'], ['IR ×', (p, s) => s.sig?.[1], '', 'low']],
   WeaponMining: [['Power', (p, s) => total(s.beam), '', 'high'], ['Range', (p, s) => s.beamRange, 'm', 'high'], ...MINING, ['Module slots', (p, s) => s.slots ?? p.ports?.length, '', 'high']],
   MiningModifier: [['Power', (p, s) => change(s.power), '±%', 'high', 0], ...MINING, ['Lasts', (p, s) => s.life, 's', 'high']],

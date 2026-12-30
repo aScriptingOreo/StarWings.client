@@ -26,7 +26,7 @@
   let hud = $derived(app.view.local.hud);
   let ship = $derived(data && (flown(data.list, hud?.type === 'Ship' && hud.model) ?? data.list.find((vehicle) => vehicle.id === remembered('vehicle', null))));
   let sums = $derived(ship?.ports ? totals(ship, slots(ship, data.parts, remembered('vehicleBuilds', {})[ship.id] ?? {})) : null);
-  let jump = $derived(sums?.quantum ? trip(sums.quantum.stats, sums.qtFuel, metres) : null);
+  let jump = $derived(sums?.quantum ? trip(sums.quantum, sums.qtFuel, metres) : null);
   const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
 </script>
 

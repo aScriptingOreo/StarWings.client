@@ -17,7 +17,8 @@
   import { unpack } from '../lib/site.js';
   import { HOW, matches } from '../lib/vehicles.js';
   import { owners } from '../lib/marks.js';
-  import { shown as figure, slots, totals } from '../lib/loadout.js';
+  import { shown as figure, slots } from '../lib/loadout.js';
+  import { summed } from '../lib/power.js';
   import { nav } from '../lib/nav.svelte.js';
 
   // The list, the modules, the shops, your marks and the org's; each model when its vehicle is picked.
@@ -96,7 +97,7 @@
   let built = $derived(list?.find((vehicle) => vehicle.id === building) ?? null);
   const custom = (id) => Object.keys(builds[id] ?? {}).length > 0;
   // The picked vehicle as you built it (or stock), for its quick line.
-  let quick = $derived(parts && chosen?.ports ? totals(chosen, slots(chosen, parts, builds[chosen.id] ?? {})) : null);
+  let quick = $derived(parts && chosen?.ports ? summed(chosen, slots(chosen, parts, builds[chosen.id] ?? {})) : null);
   const startBuild = (id) => ((building = id), (open.build = true));
   const pick = (path, id) => (builds = { ...builds, [building]: { ...(builds[building] ?? {}), [path]: id } });
   const loadBuild = (id, picks) => ((builds = { ...builds, [id]: picks }), startBuild(id));
@@ -177,7 +178,7 @@
                   </button>
                   {#if quick}
                     <span class="quick" title={custom(chosen.id) ? 'Your build' : 'Stock loadout'}>
-                      <span><i>DPS</i> {figure(quick.pilotDps)}</span>
+                      <span title="What all its guns keep up, turrets too; then the pilot's"><i>DPS</i> {figure(quick.sim.total.sustained)} <i>PILOT {figure(quick.sim.seats.pilot?.sustained ?? 0)}</i></span>
                       <span><i>SHIELD</i> {figure(quick.shieldHp)}</span>
                       <span><i>HULL</i> {figure(quick.hull)}</span>
                       <span><i>SCM</i> {figure(quick.flight?.scm, 'm/s')}</span>
@@ -249,7 +250,7 @@
       {:else if !built.ports}
         <p class="dim">{list.some((vehicle) => vehicle.ports) ? 'No loadout for this one in the game files.' : "The server's data pack has no loadouts yet. They come with its next upload (Ctrl+R to sync)."}</p>
       {:else}
-        <Build vehicle={built} {parts} picks={builds[built.id] ?? {}} onpick={pick} onreset={() => (builds = { ...builds, [built.id]: {} })} />
+        <Build vehicle={built} {list} {parts} picks={builds[built.id] ?? {}} onpick={pick} onreset={() => (builds = { ...builds, [built.id]: {} })} />
       {/if}
     </Slide>
 

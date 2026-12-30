@@ -712,6 +712,8 @@ pub struct GameState {
     life: Option<(i32, Option<f32>)>,
     /// The game refused the passphrase.
     pub denied: bool,
+    /// The game took the passphrase, whether or not it has anything to send yet (it hasn't in the main menu).
+    pub accepted: bool,
     pub(crate) situation: Situation,
     track: crate::track::Track,
 }
@@ -914,7 +916,7 @@ pub async fn collect(
     }
 }
 
-async fn follow(
+pub(crate) async fn follow(
     endpoint: &str,
     passphrase: &str,
     output: &watch::Sender<GameState>,
@@ -925,8 +927,16 @@ async fn follow(
         let mut state = GameState::default();
         let error = match game_stream(endpoint, passphrase).await {
             Ok(mut stream) => loop {
-                match timeout(Duration::from_secs(10), stream.message()).await {
+                // An open stream proves nothing yet: a refusal may come right after it. A frame does, and so
+                // does a stream that stays open without one (main menu).
+                let wait = if state.accepted { 10 } else { 2 };
+                match timeout(Duration::from_secs(wait), stream.message()).await {
+                    Err(_) if !state.accepted => {
+                        state.accepted = true;
+                        output.send_replace(state.clone());
+                    }
                     Ok(Ok(Some(frame))) => {
+                        state.accepted = true;
                         retry = Duration::from_secs(1);
                         if anchors.has_changed().unwrap_or(false) {
                             state.track.anchor(anchors.borrow_and_update().clone());

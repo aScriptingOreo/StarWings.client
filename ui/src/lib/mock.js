@@ -198,7 +198,7 @@ export function mock() {
       },
       hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N', locate: 'F3', radio: 'CapsLock', radioKeys: {} },
       hudBackgroundTransparency: Number(new URLSearchParams(location.search).get('clear') ?? 0.2),
-      passphrase: '',
+      passphrase: new URLSearchParams(location.search).has('setup') ? '' : 'preview',
       visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
       overlayDetailed: new URLSearchParams(location.search).has('detailed'),
       overlayHideOthers: new URLSearchParams(location.search).has('hide'),

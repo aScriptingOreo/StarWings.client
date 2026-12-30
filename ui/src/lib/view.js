@@ -30,3 +30,6 @@ export function orgAfter(org, action) {
   if (type === 'deleteWing') return { ...org, wings: org.wings.filter((one) => one.id !== wingId), members: org.members.map((one) => (one.wingId === wingId ? { ...one, wingId: null } : one)) };
   return org;
 }
+
+/** Whether the player shares their telemetry, as `Settings::sharing` in app/src/state.rs has it: a passphrase the game took. */
+export const sharing = (settings) => Boolean(settings.passphrase) && settings.telemetryProven !== false;

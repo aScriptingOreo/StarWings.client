@@ -26,6 +26,7 @@
   import Notice from './hud/Notice.svelte';
   import Scanning from './hud/Scanning.svelte';
   import { app, call, remembered, remember } from './lib/store.svelte.js';
+  import { sharing } from './lib/view.js';
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
@@ -124,6 +125,8 @@
       call('sync_data');
     }
   }
+  // Signed in, but not sharing telemetry yet (`Settings::sharing` in app/src/state.rs is the rule).
+  let locked = $derived(Boolean(view?.session) && !sharing(view.settings));
   let lastTab = untrack(() => tab);
   $effect(() => {
     if (tab !== lastTab && (tab === 'org' || tab === 'settings')) call('refresh_org');
@@ -135,13 +138,15 @@
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={inOrg ? tabs : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={locked ? [] : inOrg ? tabs : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
     <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
         {#if !view.session}
           <!-- Closed beta: nothing but this until Discord knows who you are. -->
           <SignIn />
+        {:else if locked}
+          <!-- Nor before they share their own telemetry: the setup below covers the window until then. -->
         {:else if tab === 'tools'}
           <Tools />
         {:else if tab === 'database'}
@@ -169,7 +174,7 @@
           <Settings />
         {/if}
       </main>
-      {#if inOrg && tab === 'org'}<Intel />{/if}
+      {#if inOrg && !locked && tab === 'org'}<Intel />{/if}
     </div>
   </div>
   <!-- Windows and right-click menus any page can open (lib/dialogs.svelte.js). -->

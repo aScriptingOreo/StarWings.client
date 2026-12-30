@@ -1,36 +1,46 @@
 <script>
   import Intro from '../hud/Intro.svelte';
   import { app, call, setSettings } from '../lib/store.svelte.js';
+  import { sharing } from '../lib/view.js';
 
+  /**
+   * Step 2 of a first start, and "Telemetry setup" later on. Nobody gets past it before the game has taken their
+   * passphrase once (`Settings::sharing` in app/src/state.rs), because everyone in here sees everyone else's telemetry.
+   */
   let view = $derived(app.view);
-  let receiving = $derived(view.local.receiving);
+  let settings = $derived(view.settings);
+  let ready = $derived(sharing(settings));
   let passphrase = $state(app.view.settings.passphrase ?? '');
   // The game's own limits: up to 128 printable ASCII characters, no space at either end.
   let valid = $derived(/^[\x20-\x7e]{0,128}$/.test(passphrase.trim()));
   // Not on every keystroke: the game stalls for a second after each wrong passphrase.
-  const save = () => valid && setSettings({ passphrase: passphrase.trim() });
-  const rows = ['Game Telemetry', 'Game Telemetry Debug Info'];
+  const save = () => {
+    const typed = passphrase.trim();
+    if (valid && typed && typed !== settings.passphrase) setSettings({ passphrase: typed, telemetryProven: settings.telemetryProven ?? (settings.passphrase ? null : false) });
+  };
 </script>
 
 <div class="backdrop">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-    <Intro step={2} title="Game telemetry" id="setup-title">
-      <p>StarWing reads your ship and vitals from the game itself. The game only answers with your passphrase.</p>
+    <Intro step={2} title="Share your telemetry" id="setup-title">
+      <p>You see your wing because they share their telemetry. To come in, share yours: it takes a minute, once.</p>
+      <p class="shares"><b>Your org sees</b> your ship, health, shields, fuel, place and contracts. <b>Stays on this PC:</b> your aUEC and this passphrase.</p>
       <ol>
-        <li>In Star Citizen, open <b>Options</b>, then <b>Comms, FOIP, VR &amp; Head Tracking</b>.</li>
-        <li>Scroll to the <b>end of the list</b>.</li>
-        <li>Set both switches to <b>Yes</b>, then click <b>Game Telemetry Passphrase</b> to copy it:</li>
+        <li><b>Start Star Citizen</b> and wait for the main menu.</li>
+        <li>Open <b>Options</b>, then the tab <b>Comms, FOIP, VR &amp; Head Tracking</b>.</li>
+        <li>Scroll to the <b>very bottom</b>. Set the two switches to <b>Yes</b>, as below.</li>
+        <li>Click the button beside <b>Game Telemetry Passphrase</b>. That copies it.</li>
       </ol>
       <!-- A drawing of those rows in the game's menu. -->
       <div class="menu" aria-hidden="true">
         <div class="head">COMMS, FOIP, VR &amp; HEAD TRACKING <span>bottom of the list</span></div>
-        {#each rows as row (row)}
-          <div class="line"><span>{row}</span><em>Yes</em></div>
-        {/each}
-        <div class="line pick"><span>Game Telemetry Passphrase</span><em>click to copy</em></div>
+        <div class="line"><i>3</i><span>Game Telemetry</span><em>Yes</em></div>
+        <div class="line"><i>3</i><span>Game Telemetry Debug Info</span><em>Yes</em></div>
+        <div class="line pick"><i>4</i><span>Game Telemetry Passphrase</span><em>click to copy</em></div>
+        <div class="line rest"><i></i><span>Everything else there</span><em>leave as it is</em></div>
       </div>
-      <ol start="4">
-        <li>Paste it here (Ctrl+V). Debug Info adds shard, ping and server FPS.</li>
+      <ol start="5">
+        <li>Come back here, click the field and press <b>Ctrl+V</b>:</li>
       </ol>
       <!-- svelte-ignore a11y_autofocus -->
       <input
@@ -42,25 +52,25 @@
         bind:value={passphrase}
         onchange={save}
         onpaste={() => setTimeout(save)}
-        placeholder="paste your passphrase"
+        placeholder="paste your passphrase here"
       />
-    <hr />
-    {#if !valid}
-      <p class="warn">That isn't a passphrase: copy it again with the button in game.</p>
-    {:else if receiving}
-      <p class="ok">Connected. Receiving game telemetry.</p>
-    {:else if view.local.denied}
-      <p class="warn">The game refused this passphrase. Copy it again.</p>
-    {:else if view.settings.passphrase}
-      <p>Saved. Waiting for the game: start Star Citizen and load into the universe.</p>
-    {:else}
-      <p>Without it your wing sees nothing from you.</p>
-    {/if}
-    <div class="row">
-      <button onclick={() => (save(), call('close_telemetry_setup'))}>
-        {receiving ? 'Done' : view.settings.passphrase ? 'Continue' : 'Skip for now'}
-      </button>
-    </div>
+      <div class="status" role="status">
+        {#if !valid}
+          <p class="warn">That isn't a passphrase. Click the button beside Game Telemetry Passphrase again, then paste.</p>
+        {:else if view.local.denied}
+          <p class="warn">The game refused this passphrase. Click its button in the game again and paste the new copy.</p>
+        {:else if view.local.receiving || (ready && settings.telemetryProven)}
+          <p class="ok">{view.local.receiving ? 'Connected: your telemetry is coming in.' : 'The game took your passphrase. You are set.'}</p>
+        {:else if settings.passphrase}
+          <p class="warn">No answer from the game yet. Is it running, with Game Telemetry on Yes? This goes green on its own.</p>
+        {:else}
+          <p>Waiting for your passphrase.</p>
+        {/if}
+      </div>
+      <div class="row">
+        <button class="go" disabled={!ready} onclick={() => (save(), call('close_telemetry_setup'))}>{ready ? 'Enter StarWing' : 'Enter once the game has answered'}</button>
+        {#if !ready}<button onclick={() => call('sign_out')}>Sign out</button>{/if}
+      </div>
     </Intro>
   </div>
 </div>
@@ -125,10 +135,31 @@
   input {
     width: 100%;
   }
-  hr {
-    border: none;
-    border-top: 1px solid var(--line);
-    width: 100%;
+  .shares {
+    font-size: 13px;
+  }
+  .line i {
+    width: 10px;
+    font-style: normal;
+    color: var(--orange);
+  }
+  .line span {
+    flex: 1;
+  }
+  .rest,
+  .rest em {
+    color: var(--grey);
+  }
+  .status {
+    min-height: 2.6em;
+    display: grid;
+    align-content: center;
+    text-align: center;
+  }
+  .go:disabled {
+    color: var(--grey);
+    border-color: var(--line);
+    cursor: default;
   }
   .ok {
     color: var(--green);

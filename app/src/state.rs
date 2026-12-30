@@ -49,6 +49,8 @@ pub struct Settings {
     pub hud_background_transparency: f64,
     /// Game Telemetry Passphrase, from the game's options.
     pub passphrase: String,
+    /// Whether the game ever took a passphrase from here. Unset for those who set theirs up before this was asked.
+    pub telemetry_proven: Option<bool>,
     /// How much the overlay bends toward the screen edge, like the game's visor HUD.
     pub visor_curve: f64,
     /// Full cards in the overlay instead of one line per pilot.
@@ -195,6 +197,7 @@ impl Default for Settings {
             hotkeys: Hotkeys::default(),
             hud_background_transparency: 0.,
             passphrase: String::new(),
+            telemetry_proven: None,
             visor_curve: 0.12,
             overlay_detailed: false,
             overlay_hide_others: false,
@@ -215,6 +218,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The player shares their telemetry: nobody gets in without it, since everyone here sees everyone else's.
+    pub fn sharing(&self) -> bool {
+        !self.passphrase.is_empty() && self.telemetry_proven != Some(false)
+    }
+
     fn chosen_log(&self) -> Option<PathBuf> {
         let path = self.game_log.trim();
         (!path.is_empty()).then(|| path.into())
@@ -420,8 +428,7 @@ impl Core {
         runtime.spawn(gamelog::collect(log_output, chosen_log));
         let (intel_output, intel) = watch::channel(LogIntel::default());
         runtime.spawn(intel::merge(log, game.clone(), intel_output));
-        // Asked at every start until there is one: nothing is shared without it.
-        let telemetry_setup = settings.passphrase.is_empty();
+        let telemetry_setup = !settings.sharing();
         let mut core = Self {
             anchor,
             spot: None,
@@ -484,7 +491,12 @@ impl Core {
         if settings.chosen_log() != self.settings.chosen_log() {
             self.game_log.send_replace(settings.chosen_log());
         }
+        settings.telemetry_proven = self.settings.telemetry_proven;
         if settings.passphrase != self.settings.passphrase {
+            // A first one counts once the game has taken it; later ones don't lock anybody out again.
+            if self.settings.passphrase.is_empty() && settings.telemetry_proven.is_none() {
+                settings.telemetry_proven = Some(false);
+            }
             self.passphrase.send_replace(settings.passphrase.clone());
         }
         self.dirty |= settings != self.settings;
@@ -533,10 +545,9 @@ impl Core {
         });
     }
 
-    /// What fetching game data takes: the server, and the session's token when signed in.
-    /// Signed in with Discord. The app does nothing without it (closed beta).
+    /// Signed in with Discord and sharing telemetry. The app does nothing without both (closed beta).
     pub fn signed_in(&self) -> bool {
-        self.session.is_some()
+        self.session.is_some() && self.settings.sharing()
     }
 
     /// The org picked now, for calls that act on it (`org_fleet`).
@@ -638,6 +649,11 @@ impl Core {
 
     /// Applies finished account work and reacts to the wing link. Called every tick.
     pub fn tick(&mut self) {
+        if self.settings.telemetry_proven == Some(false) && self.game.borrow().accepted {
+            self.settings.telemetry_proven = Some(true);
+            self.dirty = true;
+            self.start_live();
+        }
         let presence = self.intel.borrow().presence.clone();
         if reached(&mut self.stay, &presence, &self.settings.flagged_servers) && self.signed_in() {
             self.flagged_reached = presence.shard;
@@ -822,6 +838,9 @@ impl Core {
         else {
             return;
         };
+        if !self.settings.sharing() {
+            return;
+        }
         if org.wing_id.is_none() && !org.role.sees_org() {
             return;
         }
@@ -1346,6 +1365,23 @@ mod tests {
         steady(kept, &mut members, at);
         let [row] = members;
         (row.connected, row.hud.is_some(), row.stale)
+    }
+
+    #[test]
+    fn sharing_takes_a_passphrase_the_game_took() {
+        let mut settings = Settings::default();
+        assert!(!settings.sharing(), "none yet");
+        settings.passphrase = "secret".into();
+        assert!(
+            settings.sharing(),
+            "set up before the game's word was asked for"
+        );
+        settings.telemetry_proven = Some(false);
+        assert!(!settings.sharing(), "typed, never taken");
+        settings.telemetry_proven = Some(true);
+        assert!(settings.sharing());
+        settings.passphrase.clear();
+        assert!(!settings.sharing());
     }
 
     #[test]

@@ -185,6 +185,65 @@ impl GameTelemetryService for Loop {
     }
 }
 
+/// Takes the passphrase "right" and then sends nothing, like the main menu. "late" is refused only after the stream opened.
+struct Menu;
+
+#[tonic::async_trait]
+impl GameTelemetryService for Menu {
+    type TelemetryStreamStream = Frames;
+    async fn telemetry_stream(
+        &self,
+        request: tonic::Request<TelemetryStreamRequest>,
+    ) -> Result<tonic::Response<Frames>, tonic::Status> {
+        let sent = format!("{:?}", request.metadata());
+        let refused = || tonic::Status::unauthenticated("wrong passphrase");
+        if sent.contains("right") {
+            return Ok(tonic::Response::new(Box::pin(
+                futures_util::stream::pending(),
+            )));
+        }
+        if sent.contains("late") {
+            return Ok(tonic::Response::new(Box::pin(futures_util::stream::once(
+                async move { Err(refused()) },
+            ))));
+        }
+        Err(refused())
+    }
+}
+
+#[tokio::test]
+async fn only_the_right_passphrase_is_accepted() {
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(GameTelemetryServiceServer::new(Menu))
+            .serve(address),
+    );
+    for (passphrase, taken) in [("wrong", false), ("late", false), ("right", true)] {
+        let (output, mut seen) = tokio::sync::watch::channel(crate::game::GameState::default());
+        let (_keep, mut anchors) = tokio::sync::watch::channel(String::new());
+        let endpoint = format!("http://{address}");
+        let verdict = async {
+            loop {
+                seen.changed().await.unwrap();
+                let state = seen.borrow_and_update().clone();
+                if state.accepted || state.denied {
+                    return (state.accepted, state.denied);
+                }
+            }
+        };
+        let found = tokio::select! {
+            found = verdict => found,
+            () = crate::game::follow(&endpoint, passphrase, &output, &mut anchors) => unreachable!(),
+            () = tokio::time::sleep(Duration::from_secs(20)) => panic!("no answer for {passphrase}"),
+        };
+        assert_eq!(found, (taken, !taken), "{passphrase}");
+    }
+}
+
 #[tokio::test]
 #[ignore]
 async fn preview_server() {

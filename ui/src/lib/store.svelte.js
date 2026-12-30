@@ -176,6 +176,7 @@ export async function orgBoard(change = null) {
       from('Remlco', { kind: 'stock', item: 'Tungsten', qty: 12 }),
       from('Remlco', { kind: 'job', item: 'Quantanium', qty: 32, place: 'ARC-L1', ends: Date.now() + 5_000_000 }),
       from('Kilo', { kind: 'job', item: 'Beryl', qty: 64, place: 'CRU-L1', ends: Date.now() - 100_000 }),
+      from('Kilo', { kind: 'route', item: 'Gold', qty: 96, place: '[["Gold","HDMS-Norgaard","TDD - Trade and Development Division - Area 18"]]' }, 90),
       from('Kilo', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
     ];
   }

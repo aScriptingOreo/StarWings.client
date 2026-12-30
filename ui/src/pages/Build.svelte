@@ -2,7 +2,12 @@
   import Tag from '../hud/Tag.svelte';
   import Split from '../hud/Split.svelte';
   import PartPicker from '../hud/PartPicker.svelte';
-  import { GROUPS, ROWS, brief, choices, every, groupOf, shown as figure, slots, totals } from '../lib/loadout.js';
+  import Power from './Power.svelte';
+  import Combat from './Combat.svelte';
+  import Versus from './Versus.svelte';
+  import { GROUPS, ROWS, brief, choices, every, groupOf, shown as figure, slots } from '../lib/loadout.js';
+  import { summed } from '../lib/power.js';
+  import { trip } from '../lib/quantum.js';
   import { buyAt, loadShops, shops } from '../lib/shops.svelte.js';
   import { plan } from '../lib/shopping.js';
   import { openPlace } from '../lib/missions.svelte.js';
@@ -10,13 +15,28 @@
 
   /**
    * BUILD: one vehicle's ports, grouped, each with the module in it (a picker where the game lets you
-   * swap it) and what that module's own ports hold. The right column sums the fit, next to stock.
+   * swap it) and what that module's own ports hold. The right column is what the fit does with its power:
+   * pips, firepower, defense, flight, a fight against another ship, a jump, and every number next to stock.
    */
-  let { vehicle, parts, picks = {}, onpick, onreset } = $props();
+  let { vehicle, list, parts, picks = {}, onpick, onreset } = $props();
 
   let tree = $derived(slots(vehicle, parts, picks));
-  let now = $derived(totals(vehicle, tree));
-  let stock = $derived(totals(vehicle, slots(vehicle, parts)));
+  // Power: SCM or NAV, gimbals, and the pips you set per vehicle and mode (none = dealt by us).
+  let nav = $state(false);
+  let free = $state(remembered('buildGimbals', false));
+  let pips = $state.raw(remembered('buildPips', {}));
+  $effect(() => remember('buildGimbals', free));
+  $effect(() => remember('buildPips', pips));
+  let mode = $derived(`${vehicle.id}:${nav ? 'nav' : 'scm'}`);
+  const setPips = (next) => (pips = { ...pips, [mode]: next ?? undefined });
+  let now = $derived(summed(vehicle, tree, { pips: pips[mode], nav, free }));
+  let stock = $derived(summed(vehicle, slots(vehicle, parts), { nav, free }));
+  let shutPanels = $state(remembered('buildPanels', { all: true }));
+  $effect(() => remember('buildPanels', shutPanels));
+  let far = $state(remembered('buildJump', 50));
+  $effect(() => remember('buildJump', far));
+  let jump = $derived(now.quantum ? trip(now.quantum, now.qtFuel, Math.max(0, far || 0) * 1e9) : null);
+  const time = (seconds) => `${Math.floor(seconds / 60)} min ${String(Math.round(seconds) % 60).padStart(2, '0')} s`;
   let changed = $derived(Object.keys(picks).length > 0);
 
   // Shopping list: every module the build adds over stock, bought in as few stops as possible.
@@ -78,7 +98,7 @@
 </script>
 
 <!-- The sums go under the ports when both have no room side by side. -->
-<Split id="build" start={270} min={210} rest={280} stack={640} end>
+<Split id="build" start={330} min={270} rest={280} stack={620} end>
   {#snippet first()}<div class="ports">
     {#each groups as [name, nodes] (name)}
       {@const all = MASS[name] && editable(nodes, MASS[name])}
@@ -137,6 +157,38 @@
       <span class="line"></span>
       {#if changed}<button class="reset" onclick={onreset}>Reset</button>{/if}
     </div>
+    <div class="panels">
+      {@render panel('power', 'POWER', power)}
+      {@render panel('fire', 'FIREPOWER', fire)}
+      {@render panel('defense', 'DEFENSE', defense)}
+      {#if vehicle.vital && list}{@render panel('versus', 'VERSUS', versus)}{/if}
+      {#if now.flight}{@render panel('flight', 'FLIGHT', flight)}{/if}
+      {#if jump}{@render panel('jump', 'QUANTUM JUMP', travel)}{/if}
+      {#if vehicle.claim}{@render panel('claim', 'INSURANCE CLAIM', claim)}{/if}
+      {@render panel('all', 'ALL NUMBERS', numbers)}
+    </div>
+  </div>{/snippet}
+</Split>
+
+{#snippet panel(id, title, body)}
+  <section>
+    <button class="toggle head" onclick={() => (shutPanels[id] = !shutPanels[id])}>
+      <Tag text={title} color="var(--orange)" size={11} /><span class="line"></span><span class="fold">{shutPanels[id] ? '+' : '−'}</span>
+    </button>
+    {#if !shutPanels[id]}{@render body()}{/if}
+  </section>
+{/snippet}
+{#snippet power()}<Power sim={now.sim} onpips={setPips} onnav={(on) => (nav = on)} />{/snippet}
+{#snippet fire()}<Combat show="fire" sum={now} {stock} {vehicle} {free} onfree={(on) => (free = on)} />{/snippet}
+{#snippet defense()}<Combat show="defense" sum={now} {stock} {vehicle} />{/snippet}
+{#snippet flight()}<Combat show="flight" sum={now} {stock} {vehicle} />{/snippet}
+{#snippet versus()}<Versus sim={now.sim} {vehicle} {list} {parts} />{/snippet}
+{#snippet travel()}
+  <div class="jump"><input type="number" min="0" step="1" bind:value={far} aria-label="Distance in Gm" /> Gm <b>{time(jump.seconds)}</b>
+    {#if jump.share}<b class:none={jump.share > 1}>{jump.share > 1 ? 'too far for one tank' : `${Math.max(1, Math.round(jump.share * 100))}% of the tank`}</b>{/if}</div>
+  <p class="note">{now.quantum.text.name}, spool included{jump.range ? `; a full tank goes ${figure(jump.range / 1e9)} Gm` : ''}.</p>
+{/snippet}
+{#snippet numbers()}
     <table>
       <tbody>
         {#each ROWS as [name, value, unit, better, kind] (name)}
@@ -157,10 +209,10 @@
         {/each}
       </tbody>
     </table>
-    {#if vehicle.claim}
+    <p class="note">Signatures and heat are for the pips above. Rules read from the game's files and checked against erkul.games.</p>
+{/snippet}
+{#snippet claim()}
       {@const [wait, least, fee] = vehicle.claim}
-      <div class="claim">
-        <div class="head"><Tag text="INSURANCE CLAIM" color="var(--orange)" size={11} /><span class="line"></span></div>
         <table>
           <tbody>
             <tr><td class="label">Claim</td><td class="value">{wait < 1 ? `${Math.round(wait * 60)} s` : `${Math.round(wait * 10) / 10} min`}</td></tr>
@@ -169,11 +221,7 @@
           </tbody>
         </table>
         <p class="note">From the ship's insurance record. The files price claims per ship: fitted modules don't change it.</p>
-      </div>
-    {/if}
-    <p class="note">Power and cooling in the game's own units. Signatures: every module's nominal EM/IR, times the armor's multiplier.</p>
-  </div>{/snippet}
-</Split>
+{/snippet}
 
 {#snippet many(set, placeholder)}
   <span class="many" title="Change every one at once">
@@ -344,13 +392,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .sum {
-    position: sticky;
-    top: 0;
-  }
-  :global(.stacked) .sum {
-    position: static;
-  }
   .reset {
     padding: 1px 8px;
     border: 1px solid var(--orange);
@@ -392,8 +433,24 @@
   .delta.bad {
     color: var(--red);
   }
-  .claim {
-    margin-top: 10px;
+  /* As many columns as fit; a panel never breaks across two. */
+  .panels {
+    columns: 270px;
+    column-gap: 14px;
+  }
+  section {
+    break-inside: avoid;
+    padding-bottom: 6px;
+  }
+  .jump {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .jump input {
+    width: 76px;
   }
   .shopping {
     margin-top: 10px;

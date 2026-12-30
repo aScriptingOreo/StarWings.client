@@ -73,6 +73,9 @@ export const PLATES = {
   deposit: ['DEPOSIT', '鉱床', 'var(--amber)'],
   ore: ['ORE', '鉱石', 'var(--green)'],
   process: ['PROCESS', '精製', 'var(--orange)'],
+  route: ['ROUTE', '航路', 'var(--green)'],
+  good: ['COMMODITY', '商品', 'var(--amber)'],
+  listing: ['LISTING', '出品', 'var(--cyan)'],
 };
 
 let stripes = 0;

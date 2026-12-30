@@ -942,7 +942,7 @@ fn list_monitors(app: AppHandle) -> Vec<String> {
 #[tauri::command]
 fn close_telemetry_setup(app: AppHandle) {
     with_core(&app, |core| {
-        core.telemetry_setup = false;
+        core.telemetry_setup = !core.settings.sharing();
         core.dirty = true;
     });
 }

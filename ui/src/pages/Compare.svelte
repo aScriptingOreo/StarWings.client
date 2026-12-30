@@ -1,9 +1,10 @@
 <script>
   import Tag from '../hud/Tag.svelte';
-  import { ROWS, best, shown, slots, totals } from '../lib/loadout.js';
+  import { ROWS, best, shown, slots } from '../lib/loadout.js';
+  import { summed } from '../lib/power.js';
 
   /**
-   * COMPARE: vehicles side by side, each as you built it (BUILD) or stock. The best value of a row
+   * COMPARE: vehicles side by side, each as you built it (BUILD) or stock, its power dealt by us. The best value of a row
    * shows green. `list` is every vehicle, for the add picker.
    */
   let { ids, list, parts, builds, onremove, onadd, onopen } = $props();
@@ -12,7 +13,7 @@
     ids
       .map((id) => list.find((vehicle) => vehicle.id === id))
       .filter(Boolean)
-      .map((vehicle) => ({ vehicle, built: Boolean(builds[vehicle.id] && Object.keys(builds[vehicle.id]).length), sum: totals(vehicle, slots(vehicle, parts, builds[vehicle.id] ?? {})) })),
+      .map((vehicle) => ({ vehicle, built: Boolean(builds[vehicle.id] && Object.keys(builds[vehicle.id]).length), sum: summed(vehicle, slots(vehicle, parts, builds[vehicle.id] ?? {})) })),
   );
   let addable = $derived(list.filter((vehicle) => vehicle.ports && !ids.includes(vehicle.id)));
 </script>
