@@ -81,7 +81,7 @@
     {@render slider('Overlay transparency', 'hudBackgroundTransparency', 0, 1)}
     <label class="check">
       <input type="checkbox" checked={settings.overlayDetailed} onchange={(event) => setSettings({ overlayDetailed: event.currentTarget.checked })} />
-      Detailed overlay (full cards instead of one line per pilot)
+      Detailed overlay (adds each pilot's ship, place and quantum destination)
     </label>
     {#if !view.wayland}
       {@render slider('Visor curve', 'visorCurve', 0, 0.4)}
@@ -93,7 +93,7 @@
           {#each monitors as name}<option value={name}>{name}</option>{/each}
         </select>
       </label>
-      <p class="muted">The overlay covers the whole monitor and lets clicks through. Press the "Use the overlay" hotkey to click its widgets, Esc to hand the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn't use. Leave one empty to turn it off.</p>
+      <p class="muted">The overlay covers the whole monitor, shows only while the game is in front, and lets clicks through. Press the "Use the overlay" hotkey to click its widgets, Esc to hand the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn't use. Leave one empty to turn it off.</p>
       {#each HOTKEYS as [key, label] (key)}
         <div class="slider">
           <span>{label}</span>

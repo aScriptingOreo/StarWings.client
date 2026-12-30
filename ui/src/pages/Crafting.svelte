@@ -8,6 +8,7 @@
   import { app, gameData, remembered, remember } from '../lib/store.svelte.js';
   import { amount, applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
   import { queue } from '../lib/queue.svelte.js';
+  import { nav } from '../lib/nav.svelte.js';
 
   /** `mined`: material name -> ore id, for those that can be mined; `onfind(id)` opens it in FIND ORE. */
   let { mined = new Map(), onfind } = $props();
@@ -47,6 +48,7 @@
   let blueprint = $derived(data?.blueprints.find((entry) => entry.id === id));
 
   // Typed qualities per blueprint, by material path (lib/crafting.js); unset means 500.
+  nav('blueprint', () => id, (was) => (id = was));
   let typed = $state({});
   let qualities = $derived(typed[id] ?? {});
   const setQuality = (path, value) => (typed[id] = { ...qualities, [path]: value });

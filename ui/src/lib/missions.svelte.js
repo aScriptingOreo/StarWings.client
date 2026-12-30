@@ -106,6 +106,9 @@ export function openBlueprint(id) {
   jump.tab = 'tools';
 }
 
+/** A vehicle in DATABASE > VEHICLES, by its id. */
+export const openVehicle = (id) => openLink({ vehicle: id });
+
 /** An ore in TOOLS > BREAK ROCK, by its id. */
 export function openBreak(ore) {
   remember('toolsTab', 'break');

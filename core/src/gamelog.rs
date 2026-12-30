@@ -473,8 +473,8 @@ pub fn history(log: Option<PathBuf>) -> Vec<Tally> {
     sessions
 }
 
-/// Every log the game still keeps, oldest first, `log` itself last.
-fn kept_logs(log: PathBuf) -> Vec<PathBuf> {
+/// The finished logs the game still keeps next to `log`, oldest first.
+fn old_logs(log: &Path) -> Vec<PathBuf> {
     let folder = log.parent().map(|parent| parent.join("logbackups"));
     let mut files: Vec<_> = folder
         .and_then(|folder| std::fs::read_dir(folder).ok())
@@ -485,15 +485,78 @@ fn kept_logs(log: PathBuf) -> Vec<PathBuf> {
         .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
         .collect();
     files.sort();
-    files
-        .into_iter()
-        .map(|(_, path)| path)
-        .chain([log])
-        .collect()
+    files.into_iter().map(|(_, path)| path).collect()
+}
+
+/// What the finished logs of one install said, so each is read once and nothing is lost when the game deletes it.
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Book {
+    /// File names of the logs already in here.
+    read: HashSet<String>,
+    stays: Vec<Stay>,
+    stash: Stash,
+}
+
+/// The saved books by log folder. Add fields with a default: a file that doesn't parse is started over from the
+/// logs that are left.
+type Books = HashMap<String, Book>;
+
+/// The book of `log`'s install with every log not in it yet added, saved to `cache`, and then `log` itself, which
+/// is still being written and so never saved.
+fn book(log: PathBuf, cache: Option<&Path>) -> Book {
+    // One at a time: two lists opened together would both read everything and share the temp file.
+    static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _reading = READING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let saved = cache.map(std::fs::read);
+    // There, but not readable right now: don't replace it with less.
+    let blocked =
+        matches!(&saved, Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound);
+    let mut books: Books = saved
+        .and_then(Result::ok)
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let folder = log.parent().unwrap_or(&log).to_string_lossy().into_owned();
+    let book = books.entry(folder).or_default();
+    let mut added = false;
+    for path in old_logs(&log) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if book.read.contains(name.as_ref()) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            book.add(&String::from_utf8_lossy(&bytes), false);
+            book.read.insert(name.into_owned());
+            added = true;
+        }
+    }
+    let mut now = book.clone();
+    if let Some(cache) = cache.filter(|_| added && !blocked) {
+        let temp = cache.with_extension("json.tmp");
+        let written = serde_json::to_vec(&books)
+            .map_err(std::io::Error::from)
+            .and_then(|json| std::fs::write(&temp, json))
+            .and_then(|()| std::fs::rename(&temp, cache));
+        if let Err(error) = written {
+            eprintln!("log book not saved: {error}");
+        }
+    }
+    if let Ok(bytes) = std::fs::read(&log) {
+        now.add(&String::from_utf8_lossy(&bytes), !game_closed(&log));
+    }
+    now
+}
+
+impl Book {
+    fn add(&mut self, text: &str, running: bool) {
+        self.stays.extend(stays(text, running));
+        self.stash.read(text);
+    }
 }
 
 /// One stay on a game server (shard). Times are the log's, ISO 8601 UTC.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Stay {
     pub shard: String,
     pub joined: String,
@@ -501,19 +564,14 @@ pub struct Stay {
     pub left: Option<String>,
 }
 
-/// Every server you were on, over the logs the game still keeps, newest first.
-pub fn shards(log: Option<PathBuf>) -> Vec<Stay> {
+/// Every server you were on, over every log seen so far (kept in the file `cache`), newest first.
+pub fn shards(log: Option<PathBuf>, cache: Option<&Path>) -> Vec<Stay> {
     let Some(log) = log.or_else(find_log) else {
         return Vec::new();
     };
-    let mut all = Vec::new();
-    for path in kept_logs(log.clone()) {
-        if let Ok(bytes) = std::fs::read(&path) {
-            let running = path == log && !game_closed(&log);
-            all.extend(stays(&String::from_utf8_lossy(&bytes), running));
-        }
-    }
+    let mut all = book(log, cache).stays;
     all.sort_by(|a, b| b.joined.cmp(&a.joined));
+    all.dedup_by(|a, b| a.joined == b.joined);
     all
 }
 
@@ -565,26 +623,19 @@ pub struct Left {
     pub at: String,
 }
 
-/// Where items were left, over every log the game still keeps, last moved first.
-pub fn stash(log: Option<PathBuf>) -> Vec<Left> {
-    let Some(log) = log.or_else(find_log) else {
-        return Vec::new();
-    };
-    let mut stash = Stash::default();
-    for path in kept_logs(log) {
-        if let Ok(bytes) = std::fs::read(path) {
-            stash.read(&String::from_utf8_lossy(&bytes));
-        }
-    }
-    stash.rows()
+/// Where items were left, over every log seen so far (kept in the file `cache`), last moved first.
+pub fn stash(log: Option<PathBuf>, cache: Option<&Path>) -> Vec<Left> {
+    log.or_else(find_log)
+        .map(|log| book(log, cache).stash.rows())
+        .unwrap_or_default()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct Stash {
     /// Storage id -> place code: the moves only name the id, the request before them the place.
     places: HashMap<String, String>,
-    /// (storage id, item class) -> moves in minus moves out, and when last.
-    items: HashMap<(String, String), (i32, String)>,
+    /// Storage id -> item class -> moves in minus moves out, and when last.
+    items: HashMap<String, HashMap<String, (i32, String)>>,
 }
 
 impl Stash {
@@ -626,7 +677,9 @@ impl Stash {
         {
             let row = self
                 .items
-                .entry((id.clone(), class.to_string()))
+                .entry(id.clone())
+                .or_default()
+                .entry(class.to_string())
                 .or_default();
             // What was there before the oldest log can be taken out too: never below none.
             *row = ((row.0 + step).max(0), clip(timestamp(line), 32));
@@ -638,8 +691,13 @@ impl Stash {
         let mut rows: Vec<Left> = self
             .items
             .into_iter()
-            .filter(|(_, (count, _))| *count > 0)
-            .filter_map(|((id, item), (count, at))| {
+            .flat_map(|(id, items)| {
+                items
+                    .into_iter()
+                    .map(move |(item, row)| (id.clone(), item, row))
+            })
+            .filter(|(_, _, (count, _))| *count > 0)
+            .filter_map(|(id, item, (count, at))| {
                 Some(Left {
                     name: strings::class_name(&item).map(str::to_string),
                     place: places::name(self.places.get(&id)?),
@@ -1238,7 +1296,7 @@ mod tests {
         if let Some(appdata) = std::env::var_os("APPDATA") {
             strings::init(&PathBuf::from(appdata).join("dev.starwing.desktop/strings"));
         }
-        for row in stash(None) {
+        for row in stash(None, None) {
             println!("{row:?}");
         }
     }
@@ -1247,9 +1305,56 @@ mod tests {
     #[test]
     #[ignore]
     fn real_shards() {
-        for stay in shards(None) {
+        let cache = std::env::temp_dir().join(format!("starwing-real-{}.json", std::process::id()));
+        for _ in 0..2 {
+            let start = std::time::Instant::now();
+            let rows = shards(None, Some(&cache));
+            println!("{} stays in {:?}", rows.len(), start.elapsed());
+        }
+        println!("{} bytes kept", std::fs::metadata(&cache).unwrap().len());
+        for stay in shards(None, Some(&cache)) {
             println!("{stay:?}");
         }
+        std::fs::remove_file(cache).unwrap();
+    }
+
+    #[test]
+    fn logs_are_read_once_and_kept_when_the_game_deletes_them() {
+        let dir = std::env::temp_dir().join(format!("starwing-book-{}", std::process::id()));
+        let backups = dir.join("logbackups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let (log, cache) = (dir.join("Game.log"), dir.join("logbook.json"));
+        let text = |day: u32, item: &str| {
+            format!(
+                "<2026-12-{day:02}T10:00:00.000Z> [Notice] <Join PU> address[1] port[2] shard[pub_use1b_1_0{day}] locationId[1]\n\
+                 <2026-12-{day:02}T10:01:00.000Z> [Notice] <RequestLocationInventory> Player[me] requested inventory for Location[Stanton1_Lorville] [Inventory]\n\
+                 <2026-12-{day:02}T10:02:00.000Z> [Notice] <Add Inventory Management Move> New Request[1] Player[me] Type[Move] SourceInventory[9:Container:0] TargetInventory[8:Location:17] ItemClass[{item}] StoredEntity[NULL]\n\
+                 <2026-12-{day:02}T11:00:00.000Z> [Notice] <SystemQuit> bye\n"
+            )
+        };
+        let old = backups.join("Game Build(1) 10 Dec 26 (10 00 00).log");
+        std::fs::write(&old, text(10, "gun_a")).unwrap();
+        std::fs::write(&log, text(11, "gun_a")).unwrap();
+        let days = || -> Vec<String> {
+            let rows = shards(Some(log.clone()), Some(&cache));
+            rows.iter().map(|stay| stay.joined[8..10].into()).collect()
+        };
+        let guns = || stash(Some(log.clone()), Some(&cache))[0].count;
+        assert_eq!((days(), guns()), (vec!["11".into(), "10".into()], 2));
+
+        // The next start of the game: its log becomes an old one, and the oldest goes.
+        std::fs::rename(&log, backups.join("Game Build(1) 11 Dec 26 (10 00 00).log")).unwrap();
+        std::fs::remove_file(&old).unwrap();
+        std::fs::write(&log, text(12, "gun_a")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(days(), ["12", "11", "10"]);
+            assert_eq!(guns(), 3, "each log counts once");
+        }
+
+        // A damaged file starts over from what is left.
+        std::fs::write(&cache, "{").unwrap();
+        assert_eq!(days(), ["12", "11"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `cargo test real_log -- --ignored --nocapture` prints what your own Game.log yields.

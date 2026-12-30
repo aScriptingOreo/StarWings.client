@@ -20,9 +20,9 @@ export const supported = 'AudioEncoder' in window && 'AudioDecoder' in window;
 /**
  * `channels`: `[{ id, name, code, volume, on }]`, `talk`: the id your key talks on, `muted`: names you don't
  * want to hear here (they're in your Discord channel, say), `input` / `output`: device ids, '' = the system's,
- * `tones`: the key's own sounds, `wings`: wing id → `{ volume, on }` for the frequency your wing was given.
+ * `tones`: the key's own sounds, `denoise`: noise taken off your microphone, `wings`: wing id → `{ volume, on }` for the frequency your wing was given.
  */
-const saved = $state({ channels: [], talk: null, muted: [], input: '', output: '', tones: true, wings: {}, ...remembered('radio', {}) });
+const saved = $state({ channels: [], talk: null, muted: [], input: '', output: '', tones: true, denoise: true, wings: {}, ...remembered('radio', {}) });
 const save = () => remember('radio', $state.snapshot(saved));
 /** Channel id → `{ state: 'tuning' | 'on' | 'lost', why, you, members: [{ slot, name }], talking: [slot] }`. */
 const links = $state({});
@@ -144,6 +144,13 @@ export const radio = {
   },
   setTones(on) {
     saved.tones = on;
+    save();
+  },
+  get denoise() {
+    return saved.denoise;
+  },
+  setDenoise(on) {
+    saved.denoise = on;
     save();
   },
   setInput(id) {
@@ -429,7 +436,7 @@ function stop() {
 
 /** Opens the microphone for `on` and answers its sample rate; from then on `said` gets the sound. */
 async function openMic(on) {
-  if (inTauri) return invoke('mic_open', { turn: on.turn, device: saved.input, sound: new Channel((data) => said(on, new Float32Array(data))) });
+  if (inTauri) return invoke('mic_open', { turn: on.turn, device: saved.input, denoise: saved.denoise, sound: new Channel((data) => said(on, new Float32Array(data))) });
   if (import.meta.env.DEV) return previewMic(on);
 }
 function closeMic(on) {

@@ -1,6 +1,6 @@
 // node ui/src/lib/pilots.check.js
 import assert from 'node:assert/strict';
-import { along, clock, heading, running, seat } from './pilots.js';
+import { arrows, along, clock, heading, running, seat } from './pilots.js';
 
 assert.deepEqual(running({ eta: 100, left: 1000 }, 25_000), { eta: 75, left: 750 });
 assert.deepEqual(running({ eta: 5, left: 10 }, 60_000), { eta: 0, left: 0 });
@@ -27,4 +27,9 @@ assert.deepEqual(seat([{ id: 'a', x: 0, y: 0, ...card }], 800, 600, [[0, -50, 30
 const two = seat([{ id: 'a', x: 0, y: 0, ...card }, { id: 'b', x: 10, y: 0, ...card }], 800, 600);
 assert.ok(two.size < 2 || Math.abs(two.get('a')[1] - two.get('b')[1]) >= 40 || Math.abs(two.get('a')[0] - two.get('b')[0]) >= 100);
 assert.equal(seat([{ id: 'a', x: 2000, y: 0, ...card }], 800, 600).size, 0);
+// Arrowheads point to the far end, and only the part in view has them.
+assert.match(arrows({ x: 0, y: 0 }, { x: 100, y: 0 }, 400, 300), /^M28\.0 4\.0L34\.0 0\.0L28\.0 -4\.0/);
+assert.equal(arrows({ x: 0, y: 0 }, { x: 1e7, y: 0 }, 400, 300).split('M').length - 1, 5);
+assert.equal(arrows({ x: 0, y: 500 }, { x: 100, y: 500 }, 400, 300), '');
+assert.equal(arrows({ x: 5, y: 5 }, { x: 5, y: 5 }, 400, 300), '');
 console.log('pilots ok');

@@ -3,8 +3,9 @@
   import Status from '../hud/Status.svelte';
   import { remembered, remember } from '../lib/store.svelte.js';
   import Cards from '../hud/Cards.svelte';
+  import PilotRow from '../hud/PilotRow.svelte';
   import { shortShard } from '../lib/hud.js';
-  import { fold, held, still, typed, unfold } from '../lib/move.js';
+  import { arrive, fold, held, leave, still, typed, unfold } from '../lib/move.js';
 
   /**
    * Pilots in game first, grouped by shard (named once when the whole wing shares one),
@@ -48,7 +49,14 @@
     <button class="toggle" class:open={idleOpen} data-typed in:typed|global out:typed|global onclick={() => (fold(), (idleOpen = !idleOpen))}>
       LINKED / OFFLINE ({idle.length})
     </button>
-    {#if idleOpen}<div in:unfold out:unfold><Cards people={idle} {extra} {moving} /></div>{/if}
+    {#if idleOpen}
+      <!-- Nothing to put on a card: a line each. -->
+      <div in:unfold out:unfold>
+        {#each idle as person (person.key)}
+          <div data-key={person.key} in:arrive|global={{ key: person.key, caret: true }} out:leave|global={{ key: person.key, caret: true }}><PilotRow {person} {extra} /></div>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}
 

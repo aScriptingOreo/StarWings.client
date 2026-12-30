@@ -8,6 +8,7 @@
   import { jump } from '../lib/missions.svelte.js';
   import { app, mapFile, remembered, remember } from '../lib/store.svelte.js';
   import { show } from '../lib/move.js';
+  import { nav } from '../lib/nav.svelte.js';
 
   const PAGES = [
     ['finder', 'FINDER'],
@@ -29,6 +30,7 @@
   let page = $state(asked.has('page') ? asked.get('page') : asked.has('find') ? 'finder' : asked.has('vehicle') ? 'vehicles' : remembered('databaseTab', 'finder'));
   $effect(() => remember('databaseTab', page));
   let strip = $state(0); // the pinned strip's height: search panels pin right under it
+  nav('database', () => page, (next) => (show(), (page = next)));
   $effect(() => {
     if (!jump.page) return;
     page = jump.page;

@@ -2,7 +2,7 @@
   import Tag from './Tag.svelte';
 
   /** State tags, only for what differs from a ship cruising normally. */
-  let { ship } = $props();
+  let { ship, row = false } = $props();
 
   let tags = $derived.by(() => {
     const tags = [];
@@ -31,7 +31,7 @@
 </script>
 
 {#if tags.length}
-  <div class="tags">
+  <div class="tags" class:row>
     {#each tags as [text, color]}<Tag {text} {color} />{/each}
   </div>
 {/if}
@@ -42,5 +42,8 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+  }
+  .row {
+    flex-direction: row;
   }
 </style>

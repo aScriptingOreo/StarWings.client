@@ -1,4 +1,4 @@
-// How the map prints in (pages/StarMap.svelte, pages/Survey.svelte): wireframes draw first, markers
+// How the map prints in (pages/StarMap.svelte): wireframes draw first, markers
 // blink onto them, then names type out. Each plays once; pass `on: false` for things that merely
 // came into view.
 

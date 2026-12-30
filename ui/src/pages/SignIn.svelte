@@ -1,45 +1,76 @@
 <script>
-  import Section from '../hud/Section.svelte';
+  import Intro from '../hud/Intro.svelte';
   import { app, call, openUrl } from '../lib/store.svelte.js';
 
   let view = $derived(app.view);
   let server = $state(app.view.server);
 </script>
 
-<Section title="SIGN IN">
-  <div class="label">SERVER</div>
-  <input class="server" bind:value={server} placeholder="https://starwing.dev" disabled={view.busy} />
-  {#if view.pairing}
-    <p>Match this code in your browser.</p>
-    <div class="code">{view.pairing.code}</div>
-    <div class="row">
-      <button onclick={() => openUrl(view.pairing.url)}>Open sign-in page</button>
-      <button onclick={() => call('cancel_sign_in')}>Cancel</button>
+<div class="center">
+  <Intro step={1} title="Pilot authentication">
+    <div class="body">
+      {#if view.pairing}
+        <p>Match this code in your browser.</p>
+        <div class="code">{view.pairing.code}</div>
+        <div class="row">
+          <button onclick={() => openUrl(view.pairing.url)}>Open sign-in page</button>
+          <button onclick={() => call('cancel_sign_in')}>Cancel</button>
+        </div>
+      {:else}
+        <p>Sign in with Discord to use StarWing.</p>
+        <button class="go" disabled={view.busy} onclick={() => call('sign_in', { server })}>
+          {view.busy ? 'Signing in…' : 'Sign in with Discord'}
+        </button>
+      {/if}
+      <!-- Only self-hosters and development need another server. -->
+      <details>
+        <summary class="label">SERVER</summary>
+        <input bind:value={server} placeholder="https://starwing.dev" disabled={view.busy || Boolean(view.pairing)} />
+      </details>
     </div>
-  {:else}
-    <button class="wide" disabled={view.busy} onclick={() => call('sign_in', { server })}>
-      {view.busy ? 'Signing in…' : 'Sign in with Discord'}
-    </button>
-  {/if}
-</Section>
+  </Intro>
+</div>
 
 <style>
-  .server {
-    width: 100%;
-    margin: 2px 0 8px;
+  .center {
+    min-height: 100%;
+    display: grid;
+    place-content: center;
+    place-items: center;
+    grid-template-columns: minmax(0, 100%);
   }
-  .wide {
-    width: 100%;
-    min-height: 28px;
+  .body {
+    text-align: center;
   }
   p {
-    margin: 4px 0;
+    margin: 4px 0 10px;
+  }
+  .go {
+    width: 100%;
+    min-height: 40px;
+    font-size: 20px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .row {
+    justify-content: center;
   }
   .code {
-    font-size: 34px;
+    font-size: 48px;
+    letter-spacing: 0.2em;
     color: var(--amber);
-    margin-bottom: 6px;
+    margin-bottom: 10px;
     user-select: text;
     -webkit-user-select: text;
+  }
+  details {
+    margin-top: 12px;
+  }
+  summary {
+    cursor: pointer;
+  }
+  input {
+    width: 100%;
+    margin-top: 4px;
   }
 </style>

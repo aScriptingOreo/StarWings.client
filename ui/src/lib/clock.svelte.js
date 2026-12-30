@@ -1,6 +1,4 @@
-// One 1 Hz clock for everything time-based in the overlay. Each visor strip is its own copy of a
-// widget (overlay/Widget.svelte), so per-copy timers drift apart and the strips show different
-// lines; reading this one keeps every copy on the same second.
+// One 1 Hz clock for everything time-based in the overlay, so all of it changes on the same second.
 let now = $state(Date.now());
 setInterval(() => (now = Date.now()), 1000);
 

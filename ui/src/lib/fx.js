@@ -12,16 +12,16 @@ const last = new Map();
 /**
  * What changed for this pilot since a card last showed them:
  * 'lost' | 'moved' | 'ingame' | 'mode' (on foot / EVA / seated, lib/hud.js `mode`) | 'online'
- * | 'hurt' | 'healed' (`health`, 0–100) | null (first sight, or nothing worth a cue).
+ * | 'down' | 'up' (`life`, what the game calls it: Downed, Dead) | 'hurt' | 'healed' (`health`, 0–100) | null (first sight, or nothing worth a cue).
  * `wing` is compared only when both sides know it (the org view does, other views don't).
  */
 export function change(id, now) {
   const before = last.get(id);
   const at = performance.now();
-  // The overlay draws each widget as up to 24 copies (visor strips) whose cards all ask at once:
-  // the same state asked again within a moment is the same change, so every copy gets the cue.
+  // A pilot may be drawn twice in a window: the same state asked again within a moment is the same change, so
+  // every copy gets the cue.
   // ponytail: time window, not a per-flush token; fine while copies render in one frame.
-  const same = before && ['status', 'inGame', 'wing', 'mode', 'health'].every((k) => before[k] === now[k]);
+  const same = before && ['status', 'inGame', 'wing', 'mode', 'health', 'life'].every((k) => before[k] === now[k]);
   if (same && at - before.at < 50) return before.cue;
   let cue = before ? cueFor(before, now) : null;
   // Health is measured from the last value that got a plate (or first sight), so a slow drain
@@ -43,10 +43,11 @@ export function change(id, now) {
 const HEALTH_STEP = 2; // points: rounding jitter stays quiet
 const HEALTH_REST = 5000; // ms between two health plates (DAMAGED or HEALED)
 
-function cueFor(before, { status, inGame, wing, mode }) {
+function cueFor(before, { status, inGame, wing, mode, life }) {
   if (status === 'OFFLINE' && before.status !== 'OFFLINE') return 'lost';
   if (wing !== undefined && before.wing !== undefined && wing !== before.wing) return 'moved';
   if (inGame && !before.inGame) return 'ingame';
+  if (inGame && life !== before.life) return life ? 'down' : 'up'; // before mode: dying also ends the seat
   if (inGame && mode !== before.mode) return 'mode';
   if (status !== 'OFFLINE' && before.status === 'OFFLINE') return 'online';
   return null;
@@ -62,6 +63,8 @@ export const PLATES = {
   lost: ['OFFLINE', '切断', 'var(--red)'],
   hurt: ['DAMAGED', '被弾', 'var(--red)'],
   healed: ['HEALED', '回復', 'var(--green)'],
+  down: ['DOWN', '戦闘不能', 'var(--red)'], // says Downed or Dead itself (hud/Cue.svelte)
+  up: ['BACK UP', '復帰', 'var(--green)'],
   // Mission cards revealing (pages/Missions.svelte).
   contract: ['CONTRACT', '契約', 'var(--orange)'],
   blueprint: ['BLUEPRINT', '設計図', 'var(--amber)'],

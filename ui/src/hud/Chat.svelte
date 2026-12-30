@@ -2,8 +2,7 @@
   import { liveFile, mapFile } from '../lib/store.svelte.js';
   import { linkables } from '../lib/links.js';
 
-  // "[Name]" links: FINDER's and VEHICLES' names, loaded once on first need and shared by every chat
-  // (overlay strip copies included).
+  // "[Name]" links: FINDER's and VEHICLES' names, loaded once on first need and shared by every chat.
   const linked = $state({ links: null });
   let asked = false;
   function loadLinks() {
@@ -42,7 +41,7 @@
   let draft = $state('');
   let box = $state();
 
-  // Shared clock (lib/clock.svelte.js): overlay strip copies fade a line at the same moment.
+  // Shared clock (lib/clock.svelte.js): lines fade on the same second as everything else.
   let now = $derived(fade ? clock.now + (wing?.clockOffset ?? 0) : 0);
   let lines = $derived.by(() => {
     const recent = (wing?.chat ?? []).filter((line) => !fade || now - line.at < FADE_MS).slice(-max);

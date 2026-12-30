@@ -2,7 +2,7 @@
 // ground needs how far its planet has turned by then. Day lengths are the game files' (`planetRotationSpeed`); where each
 // day started isn't in them, so that is measured: a `/showlocation` at a named place, whose spot the map knows.
 // Checked by `node ui/src/lib/spot.check.js`.
-import { groundCode, spaceCode } from './map.js';
+import { GAS, groundCode, spaceCode } from './map.js';
 
 // Hours per turn, by body. ponytail: belongs in the map files (server/data/starmap.py) at the next pack build.
 const DAYS = {
@@ -52,5 +52,7 @@ export function codeOf(map, system, { point, at }, starts) {
   const body = over(map, system, point);
   if (!body) return spaceCode(system, point);
   if (!starts[body.id]) return null;
-  return groundCode(body, spun(point.map((value, axis) => value - body.at[axis]), -starts[body.id].start - turned(body.id, at)));
+  const offset = spun(point.map((value, axis) => value - body.at[axis]), -starts[body.id].start - turned(body.id, at));
+  // A gas giant has no ground to put them on: they keep their height, as what floats there does.
+  return GAS.has(body.id) ? spaceCode(system, offset.map((value, axis) => value + body.at[axis])) : groundCode(body, offset);
 }

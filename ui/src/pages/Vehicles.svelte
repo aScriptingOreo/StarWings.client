@@ -1,6 +1,8 @@
 <script>
   import Section from '../hud/Section.svelte';
   import Slide from '../hud/Slide.svelte';
+  import Grip from '../hud/Grip.svelte';
+  import Split from '../hud/Split.svelte';
   import Tag from '../hud/Tag.svelte';
   import Rich from '../hud/Rich.svelte';
   import NoData from './NoData.svelte';
@@ -8,44 +10,19 @@
   import Build from './Build.svelte';
   import Compare from './Compare.svelte';
   import Builds from './Builds.svelte';
-  import { app, liveFile, mapFile, openUrl, orgFleet, remember, remembered, setSettings, told } from '../lib/store.svelte.js';
-  import { openPlace } from '../lib/missions.svelte.js';
-  import { index } from '../lib/finder.js';
+  import { mapFile, openUrl, remember, remembered } from '../lib/store.svelte.js';
+  import { jump, openPlace } from '../lib/missions.svelte.js';
+  import { garage } from '../lib/garage.svelte.js';
+  import { copies, withCopies } from '../lib/garage.js';
   import { unpack } from '../lib/site.js';
-  import { HOW, fleetOf, hangarShips, matches, shopsFor } from '../lib/vehicles.js';
-  import { owners, sharing } from '../lib/marks.js';
+  import { HOW, matches } from '../lib/vehicles.js';
+  import { owners } from '../lib/marks.js';
   import { shown as figure, slots, totals } from '../lib/loadout.js';
+  import { nav } from '../lib/nav.svelte.js';
 
-  // Every ship and ground vehicle (vehicles.json, server/data/vehicles.py), fetched when the page
-  // first opens; each model when its vehicle is picked; every ship module (parts.json, which
-  // vehicles.json names) right after the list. Owned marks live in settings (`fleet`).
-  let list = $state.raw(null);
-  let parts = $state.raw(null);
-  let loading = $state(true);
-  let version = $derived(app.view.dataVersion);
-  $effect(() => {
-    const now = version;
-    loading = true;
-    mapFile('vehicles')
-      .then((file) => {
-        if (now !== version) return;
-        list = file?.vehicles ?? null;
-        // Packs from before loadouts name no parts file: nothing to wait for.
-        if (file?.parts) mapFile(...file.parts).then((pack) => now === version && (parts = pack?.parts ?? null));
-        else if (file) parts = {};
-      })
-      .catch((error) => console.error('vehicles', error))
-      .finally(() => now === version && (loading = false));
-  });
-
-  // Where each vehicle sells or rents in game: FINDER's data (UEX through our server), read when the page opens.
-  let finder = $state.raw(null);
-  $effect(() => {
-    liveFile('finder')
-      .then((data) => data?.shops && (finder = index(data)))
-      .catch((error) => console.error('finder', error));
-  });
-  let shops = $derived(shopsFor(finder, list));
+  // The list, the modules, the shops, your marks and the org's; each model when its vehicle is picked.
+  const all = garage();
+  let { list, parts, loading, finder, shops, fleet, org, shared } = $derived(all);
   const price = (value) => (value ? `${value.toLocaleString('en-US')} aUEC` : '–');
 
   // `?vehicle=aegs-gladius&build=aegs-gladius&compare=aegs-gladius,anvl-arrow` (previews)
@@ -63,29 +40,36 @@
   let building = $state(preset.get('build') ?? remembered('vehicleBuild', ''));
   let builds = $state(remembered('vehicleBuilds', {}));
   let compared = $state(preset.get('compare')?.split(',') ?? remembered('vehicleCompare', []));
+  // The slides and which ship each shows. Loadout edits are not steps.
+  nav('vehicles', () => ({ picked, open, building }), (was) => (({ picked, building } = was), Object.assign(open, was.open)));
   if (preset.get('build')) open.build = true;
   if (preset.get('compare')) open.compare = true;
   $effect(() => remember('vehicleSlides', open));
+  // Each slide's share of the width, moved between two open neighbours by the divider between them.
+  const SHARES = { list: 1.1, build: 1.5, compare: 1 };
+  const LEAST = 280;
+  let shares = $state(remembered('vehicleShares', { ...SHARES }));
+  $effect(() => remember('vehicleShares', shares));
+  let widths = $state({ list: 0, build: 0, compare: 0 });
+  const before = (id) => Object.keys(SHARES).slice(0, Object.keys(SHARES).indexOf(id)).findLast((one) => open[one]);
+  const share2 = (left, right, part) => {
+    const both = shares[left] + shares[right];
+    Object.assign(shares, { [left]: both * part, [right]: both * (1 - part) });
+  };
+  function widen(left, right, px) {
+    const room = widths[left] + widths[right];
+    const least = Math.min(LEAST, room / 2);
+    share2(left, right, Math.max(least, Math.min(px, room - least)) / room);
+  }
+  // The model's height.
+  const STAGE = 420;
+  let stage = $state(remembered('vehicleStage', STAGE));
+  $effect(() => remember('vehicleStage', stage));
   $effect(() => remember('vehicleBuild', building));
   $effect(() => remember('vehicleBuilds', builds));
   $effect(() => remember('vehicleCompare', compared));
 
-  let fleet = $derived(fleetOf(app.view?.settings));
-
-  // The org's shared fleet (server, members of this org only), read when the page opens and after each share.
-  let org = $derived(app.view?.session && app.view?.activeOrg ? app.view.activeOrg : null);
-  let shared = $state.raw(null);
-  let shareError = $state('');
-  const share = (next) =>
-    orgFleet(next)
-      .then((answer) => ((shared = answer), (shareError = '')))
-      .catch((error) => (shareError = told(error)));
-  $effect(() => {
-    shared = null;
-    if (org?.orgId) share(null);
-  });
   let held = $derived(owners(shared, 'vehicles'));
-  let sharingNow = $derived(sharing(shared));
 
   const KEEP = { '': () => true, mine: (vehicle) => fleet[vehicle.id], org: (vehicle) => held[vehicle.id] };
   let shown = $derived((list ?? []).filter((vehicle) => (KEEP[only] ?? KEEP[''])(vehicle) && matches(vehicle, query)));
@@ -103,29 +87,8 @@
   });
 
   const mark = (id, how) => {
-    const next = { ...fleet };
-    if (how) next[id] = how;
-    else delete next[id];
-    setSettings({ fleet: next });
-    if (sharingNow) share(next);
+    all.set(withCopies(fleet, id, how ? [how] : []));
   };
-  // Fill the fleet in from an export of the player's own RSI hangar. Marks already set stay as they are.
-  let imported = $state('');
-  async function importHangar(event) {
-    const [file] = event.currentTarget.files;
-    event.currentTarget.value = '';
-    if (!file) return;
-    const { ids, unknown } = hangarShips(await file.text(), list);
-    const fresh = ids.filter((id) => !fleet[id]);
-    if (fresh.length) {
-      const next = { ...fleet, ...Object.fromEntries(fresh.map((id) => [id, 'pledge'])) };
-      setSettings({ fleet: next });
-      if (sharingNow) share(next);
-    }
-    imported = ids.length
-      ? `${ids.length} ${ids.length === 1 ? 'ship' : 'ships'} found, ${fresh.length} newly marked as pledged.${unknown.length ? ` Not a ship here: ${unknown.slice(0, 8).join(', ')}${unknown.length > 8 ? ` and ${unknown.length - 8} more` : ''}.` : ''}`
-      : 'No ship names found in that file. Pick a JSON or CSV export of your hangar.';
-  }
   const claimText = ([wait, least, fee]) => `${minutes(wait)} wait · expedite ${fee.toLocaleString('en-US')} aUEC (${minutes(least)})`;
   const minutes = (value) => (value < 1 ? `${Math.round(value * 60)} s` : `${Math.round(value * 10) / 10} min`);
   const metres = (value) => `${Math.round(value * 10) / 10} m`;
@@ -146,9 +109,17 @@
 {#if !list}
   {#if loading}<p class="dim">Loading vehicles…</p>{:else}<NoData />{/if}
 {:else}
+  {#snippet divider(right)}
+    {@const left = before(right)}
+    {#if left && open[right]}
+      <Grip label="Resize the slides" size={() => widths[left]} onsize={(px) => widen(left, right, px)} onreset={() => share2(left, right, SHARES[left] / (SHARES[left] + SHARES[right]))} />
+    {/if}
+  {/snippet}
   <div class="slides">
-    <Slide title="VEHICLES" grow={1.1} open={open.list} ontoggle={() => (open.list = !open.list)} count={shown.length}>
+    <Slide title="VEHICLES" grow={shares.list} bind:width={widths.list} open={open.list} ontoggle={() => (open.list = !open.list)} count={shown.length}>
       <div class="vehicles">
+      <Split id="vehicles" start={300} min={200} rest={240}>
+        {#snippet first()}
         <Section title="LIST">
           <div class="filters">
             <input class="find" bind:value={query} placeholder="Ship, maker, role…" />
@@ -158,18 +129,7 @@
               {#if org}<option value="org">Org fleet ({Object.keys(held).length})</option>{/if}
             </select>
           </div>
-          <label class="import" title="Pick a JSON or CSV export of your RSI hangar, made with a tool of your choice. It is read on this PC only.">
-            <input type="file" accept=".json,.csv,.txt" onchange={importHangar} />
-            <span>IMPORT MY HANGAR</span>
-          </label>
-          {#if imported}<p class="dim">{imported}</p>{/if}
-          {#if org}
-            <label class="check share" title="Members of {org.name} see what you marked as owned. Untick to take it back.">
-              <input type="checkbox" checked={sharingNow} onchange={(event) => share(event.currentTarget.checked ? fleet : {})} />
-              Share my fleet with {org.name}
-            </label>
-            {#if shareError}<p class="error">{shareError}</p>{/if}
-          {/if}
+          <button class="act mine" title="How strong it is, import and export, sharing" onclick={() => (jump.tab = 'fleet')}>OPEN FLEET</button>
           <div class="list">
             {#each shown as vehicle (vehicle.id)}
               <button class="row" class:on={vehicle === chosen} onclick={() => (picked = vehicle.id)}>
@@ -177,8 +137,8 @@
                 <span class="name"><Rich text={vehicle.text.name} /></span>
                 <span class="role">{vehicle.role?.name ?? ''}</span>
                 {#if custom(vehicle.id)}<span class="built" title="You have a build for this one">◆</span>{/if}
-                {#if held[vehicle.id]}<span class="count" title="Members of the org who own one">×{held[vehicle.id].length}</span>{/if}
-                {#if fleet[vehicle.id]}<Tag text={HOW[fleet[vehicle.id]]} color="var(--green)" size={10} />{/if}
+                {#if held[vehicle.id]}<span class="count" title="How many the org's members own">×{held[vehicle.id].reduce((sum, owner) => sum + owner.count, 0)}</span>{/if}
+                {#if fleet[vehicle.id]}{@const many = copies(fleet, vehicle.id).length}<Tag text={many > 1 ? `OWNED ×${many}` : HOW[fleet[vehicle.id]]} color="var(--green)" size={10} />{/if}
               </button>
             {:else}
               <p class="dim">{only === 'mine' ? 'Nothing marked as owned yet.' : only === 'org' ? 'Nobody in the org shared one yet.' : 'No match.'}</p>
@@ -186,11 +146,13 @@
           </div>
           <p class="credit">Unreleased ships: RSI's ship matrix, through the <a href="https://star-citizen.wiki" onclick={(event) => (event.preventDefault(), openUrl('https://star-citizen.wiki'))}>Star Citizen Wiki</a>.</p>
         </Section>
+        {/snippet}
 
+        {#snippet second()}
         {#if chosen}
           <Section title={chosen.text.name.toUpperCase()}>
             <div class="shown">
-              <div class="stage" class:empty={!chosen.model}>
+              <div class="stage" class:empty={!chosen.model} style:height={chosen.model ? `${stage}px` : null}>
                 {#key chosen.id}
                   {#if model?.id === chosen.id}
                     <ShipView mesh={model.mesh} packed={model.packed} />
@@ -203,6 +165,7 @@
                   {/if}
                 {/key}
               </div>
+              {#if chosen.model}<Grip flat label="Resize the model" size={() => stage} onsize={(px) => (stage = Math.max(262, Math.min(1200, Math.round(px))))} onreset={() => (stage = STAGE)} />{/if}
               {#if chosen.unreleased}
                 <p class="note"><Tag text="UNRELEASED" color="var(--amber)" size={10} /> Not flight ready on RSI's ship matrix.</p>
               {/if}
@@ -233,10 +196,14 @@
               </dl>
               <div class="owned">
                 <span class="label">OWNED</span>
-                {#each Object.entries(HOW) as [how, label] (how)}
-                  <button class:on={fleet[chosen.id] === how} onclick={() => mark(chosen.id, fleet[chosen.id] === how ? null : how)}>{label}</button>
-                {/each}
-                <span class="dim">{sharingNow ? `Shared with ${org.name}` : 'Kept on this PC.'}</span>
+                {#if copies(fleet, chosen.id).length > 1}
+                  <button class="on" title="Several are counted in FLEET" onclick={() => (jump.tab = 'fleet')}>×{copies(fleet, chosen.id).length} IN FLEET</button>
+                {:else}
+                  {#each Object.entries(HOW) as [how, label] (how)}
+                    <button class:on={fleet[chosen.id] === how} onclick={() => mark(chosen.id, fleet[chosen.id] === how ? null : how)}>{label}</button>
+                  {/each}
+                {/if}
+                <span class="dim">{all.sharing ? `Shared with ${org.name}` : 'Kept on this PC.'}</span>
               </div>
               <div class="buy">
                 <span class="label">BUY IN GAME</span>
@@ -255,7 +222,7 @@
                 <div class="owners">
                   <span class="label">IN {org.name.toUpperCase()}</span>
                   {#each held[chosen.id] ?? [] as owner (owner.name + owner.how)}
-                    <span class="owner" class:you={owner.you}>{owner.name} <i>{HOW[owner.how]}</i></span>
+                    <span class="owner" class:you={owner.you}>{owner.name} <i>{HOW[owner.how]}{owner.count > 1 ? ` ×${owner.count}` : ''}</i></span>
                   {:else}
                     <span class="dim">Nobody shared one.</span>
                   {/each}
@@ -264,10 +231,13 @@
             </div>
           </Section>
         {/if}
+        {/snippet}
+      </Split>
       </div>
     </Slide>
 
-    <Slide title="BUILD" grow={1.5} color="var(--cyan)" open={open.build} ontoggle={() => (open.build = !open.build)} count={built ? 1 : null}>
+    {@render divider('build')}
+    <Slide title="BUILD" grow={shares.build} bind:width={widths.build} color="var(--cyan)" open={open.build} ontoggle={() => (open.build = !open.build)} count={built ? 1 : null}>
       {#snippet actions()}{#if built}<button class="slide-name" title="Show in VEHICLES" onclick={() => ((picked = built.id), (open.list = true))}>{built.text.name.toUpperCase()}</button>{/if}{/snippet}
       {#if parts}
         <Builds {list} {parts} {org} current={built?.ports ? { vehicle: built.id, picks: builds[built.id] ?? {} } : null} onload={loadBuild} />
@@ -283,7 +253,8 @@
       {/if}
     </Slide>
 
-    <Slide title="COMPARE" color="var(--amber)" open={open.compare} ontoggle={() => (open.compare = !open.compare)} count={compared.length}>
+    {@render divider('compare')}
+    <Slide title="COMPARE" grow={shares.compare} bind:width={widths.compare} color="var(--amber)" open={open.compare} ontoggle={() => (open.compare = !open.compare)} count={compared.length}>
       {#if parts}
         <Compare
           ids={compared}
@@ -304,7 +275,6 @@
 <style>
   .slides {
     display: flex;
-    gap: 4px;
     height: calc(100vh - 84px);
     min-height: 0;
   }
@@ -316,32 +286,9 @@
     color: var(--white);
     font-size: 13px;
   }
-  .vehicles {
-    display: grid;
-    grid-template-columns: minmax(240px, 320px) 1fr;
-    gap: 6px;
-    align-items: start;
-  }
-  .import {
-    color: var(--amber);
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .import input {
-    position: absolute;
-    opacity: 0;
-    width: 1px;
-    height: 1px;
-  }
-  .import span {
-    display: inline-block;
-    padding: 1px 8px;
-    border: 1px solid var(--orange);
-  }
-  .import:focus-within span,
-  .import:hover span {
-    border-color: var(--amber);
-    background: rgba(255, 153, 0, 0.15);
+  /* Too narrow for both side by side: the vehicle comes under a shorter list. */
+  .vehicles > :global(.stacked .list) {
+    max-height: 30vh;
   }
   .filters {
     display: flex;
@@ -353,12 +300,6 @@
   .find {
     flex: 1;
     min-width: 140px;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
   }
   .stage.empty {
     height: 70px;
@@ -382,6 +323,9 @@
     padding: 2px 12px;
     border: 1px solid var(--cyan);
     color: var(--cyan);
+  }
+  .act.mine {
+    margin-bottom: 4px;
   }
   .act.compare {
     border-color: var(--amber);
@@ -410,13 +354,6 @@
   }
   .credit a {
     color: var(--orange);
-  }
-  .share {
-    margin-bottom: 4px;
-  }
-  .error {
-    color: var(--red);
-    font-size: 12px;
   }
   .count {
     color: var(--cyan);
@@ -508,9 +445,9 @@
     font-size: 11px;
   }
   .stage {
-    height: min(50vh, 480px);
     border: 1px solid var(--line);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
   }
   dl {

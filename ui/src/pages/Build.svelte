@@ -1,5 +1,6 @@
 <script>
   import Tag from '../hud/Tag.svelte';
+  import Split from '../hud/Split.svelte';
   import PartPicker from '../hud/PartPicker.svelte';
   import { GROUPS, ROWS, brief, choices, every, groupOf, shown as figure, slots, totals } from '../lib/loadout.js';
   import { buyAt, loadShops, shops } from '../lib/shops.svelte.js';
@@ -76,8 +77,9 @@
   const options = (node) => choices(parts, node.port, vehicle);
 </script>
 
-<div class="wrap"><div class="build">
-  <div class="ports">
+<!-- The sums go under the ports when both have no room side by side. -->
+<Split id="build" start={270} min={210} rest={280} stack={640} end>
+  {#snippet first()}<div class="ports">
     {#each groups as [name, nodes] (name)}
       {@const all = MASS[name] && editable(nodes, MASS[name])}
       <div class="group">
@@ -128,8 +130,8 @@
         {/if}
       </div>
     {/if}
-  </div>
-  <div class="sum">
+  </div>{/snippet}
+  {#snippet second()}<div class="sum">
     <div class="head">
       <Tag text={changed ? 'YOUR BUILD' : 'STOCK'} color={changed ? 'var(--cyan)' : 'var(--orange)'} size={11} />
       <span class="line"></span>
@@ -170,8 +172,8 @@
       </div>
     {/if}
     <p class="note">Power and cooling in the game's own units. Signatures: every module's nominal EM/IR, times the armor's multiplier.</p>
-  </div>
-</div></div>
+  </div>{/snippet}
+</Split>
 
 {#snippet many(set, placeholder)}
   <span class="many" title="Change every one at once">
@@ -206,18 +208,11 @@
 {/snippet}
 
 <style>
-  .wrap {
+  .ports {
     container-type: inline-size;
   }
-  .build {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 270px;
-    gap: 10px;
-    align-items: start;
-  }
-  /* Narrow (other slides open): the sums go under the ports, and each slot takes two lines: its name,
-     then the picker and what the module does. */
-  @container (width < 720px) {
+  /* Narrow: each slot takes two lines: its name, then the picker and what the module does. */
+  @container (width < 440px) {
     .slot {
       grid-template-columns: 44px minmax(0, 1fr) auto;
       grid-template-areas: 'size port brief' '. pick pick';
@@ -250,12 +245,6 @@
     }
     .head .many {
       width: 45%;
-    }
-    .build {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .sum {
-      position: static;
     }
   }
   .head {
@@ -358,6 +347,9 @@
   .sum {
     position: sticky;
     top: 0;
+  }
+  :global(.stacked) .sum {
+    position: static;
   }
   .reset {
     padding: 1px 8px;

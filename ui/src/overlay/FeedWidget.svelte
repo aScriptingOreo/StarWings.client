@@ -1,6 +1,6 @@
 <script module>
-  // When this window first saw each event: shared by every visor strip copy of the widget, so
-  // they all drop a line at the same moment (a copy made later would otherwise restart its minute).
+  // When this window first saw each event: kept outside the widget, so
+  // hiding and showing it doesn't restart a line's minute.
   const seen = new Map();
 </script>
 
@@ -32,7 +32,7 @@
 
 <div class="feed">
   {#if ticker.length}
-    <Feed entries={ticker} {background} />
+    <Feed entries={ticker} {background} short />
   {:else if mode === 'layout'}
     <Notice text="NEW WING EVENTS SHOW HERE FOR A MINUTE" color="var(--grey)" {background} />
   {/if}
@@ -41,7 +41,6 @@
 <style>
   .feed {
     width: max-content;
-    min-width: 280px;
-    max-width: 700px;
+    max-width: 340px;
   }
 </style>

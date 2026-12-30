@@ -49,3 +49,31 @@ export function seat(cards, width, height, blocked = []) {
   }
   return out;
 }
+
+/**
+ * Arrowheads along the line `from` → `to` (`{ x, y }` px from the middle of a `width` × `height` view), pointing to
+ * `to`, as an SVG path. Only the stretch in view gets them: the ends may be far off it.
+ */
+export function arrows(from, to, width, height, every = 34) {
+  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const long = Math.hypot(dx, dy);
+  if (!long) return '';
+  let [first, last] = [0, 1];
+  for (const [start, move, half] of [[from.x, dx, width / 2], [from.y, dy, height / 2]]) {
+    if (!move) {
+      if (Math.abs(start) > half) return '';
+      continue;
+    }
+    const [a, b] = [(-half - start) / move, (half - start) / move];
+    [first, last] = [Math.max(first, Math.min(a, b)), Math.min(last, Math.max(a, b))];
+  }
+  const [ux, uy] = [dx / long, dy / long];
+  const at = (x, y) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+  let path = '';
+  // Counted from the ship, clear of it and of what it's headed for.
+  for (let far = Math.ceil(Math.max(every, first * long) / every) * every; far <= Math.min(long - every / 2, last * long); far += every) {
+    const [x, y] = [from.x + ux * far, from.y + uy * far];
+    path += `M${at(x - ux * 6 - uy * 4, y - uy * 6 + ux * 4)}L${at(x, y)}L${at(x - ux * 6 + uy * 4, y - uy * 6 - ux * 4)}`;
+  }
+  return path;
+}

@@ -1,7 +1,7 @@
 <script module>
   import { remember, remembered } from '../lib/store.svelte.js';
 
-  // Shared by every visor strip (see lib/clock.svelte.js). Kept on this PC.
+  // Kept on this PC.
   let text = $state(remembered('notes', ''));
 </script>
 

@@ -6,11 +6,11 @@ use starwing_core::{
     auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Wing},
     game::{self, HudTelemetry},
     gamelog::{self, LogEvent, LogIntel, Mission, Presence, place_name},
-    intel,
+    intel::{self, ago_iso},
     live::{self, ChatLine, Chrono, Command, Connection, ReadyCheck, WingView, wall_ms},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::mpsc,
 };
@@ -47,8 +47,6 @@ pub struct Settings {
     pub overlay_widgets: BTreeMap<String, WidgetLayout>,
     pub hotkeys: Hotkeys,
     pub hud_background_transparency: f64,
-    /// The "paste your passphrase" card was dismissed.
-    pub passphrase_prompt_seen: bool,
     /// Game Telemetry Passphrase, from the game's options.
     pub passphrase: String,
     /// How much the overlay bends toward the screen edge, like the game's visor HUD.
@@ -57,6 +55,8 @@ pub struct Settings {
     pub overlay_detailed: bool,
     /// Take the position the game copies for `/showlocation` (`spot.rs`). Off until the player asks for it.
     pub exact_spot: bool,
+    /// Shards the player wants to hear about when they land on one again (`reached`).
+    pub flagged_servers: BTreeSet<String>,
     /// Game.log path; empty means find it.
     pub game_log: String,
     /// Main window zoom, for high-DPI screens. The overlay has its own size.
@@ -102,7 +102,7 @@ pub struct Hotkeys {
     pub chrono_toggle: String,
     pub ready_yes: String,
     pub ready_no: String,
-    /// Asks the game where you are (`spot::ask`), while `exact_spot` is on.
+    /// Copies `/showlocation` for you to paste in the game (`spot::ask`), while `exact_spot` is on.
     pub locate: String,
     /// Held down to talk on the radio (ui/src/lib/radio.svelte.js), on the frequency picked there. Off
     /// until the player picks a key.
@@ -192,11 +192,11 @@ impl Default for Settings {
             overlay_widgets: BTreeMap::new(),
             hotkeys: Hotkeys::default(),
             hud_background_transparency: 0.,
-            passphrase_prompt_seen: false,
             passphrase: String::new(),
             visor_curve: 0.12,
             overlay_detailed: false,
             exact_spot: false,
+            flagged_servers: BTreeSet::new(),
             game_log: String::new(),
             ui_zoom: 1.,
             intel_open: true,
@@ -273,6 +273,8 @@ enum AccountEvent {
     Error(String),
     /// Startup found no saved session.
     NoSession,
+    /// Startup has a saved session, but the server didn't answer: ask again later.
+    Unreachable(String),
 }
 
 struct Live {
@@ -297,12 +299,18 @@ pub struct Core {
     session: Option<Session>,
     pairing: Option<(String, Url)>,
     pub message: Option<String>,
+    /// The flagged server just joined, for the ticker to announce.
+    pub flagged_reached: Option<String>,
+    /// The shard you were last on, and when that stay was first seen (`reached`).
+    stay: Option<(String, String)>,
     /// A newer release being downloaded or waiting for a click (`updates` in main.rs).
     pub update: Option<UpdateView>,
     account_task: Option<JoinHandle<()>>,
     /// The saved session is being restored at startup and its result isn't applied yet: the
     /// window waits for it, so it opens straight on the remembered tab.
     restoring: bool,
+    /// The saved session couldn't be checked yet (offline): `tick` retries.
+    unreachable: bool,
     events: mpsc::Receiver<AccountEvent>,
     notify: mpsc::Sender<AccountEvent>,
     game: watch::Receiver<game::GameState>,
@@ -312,6 +320,8 @@ pub struct Core {
     anchor: watch::Sender<String>,
     /// The last `/showlocation`.
     pub spot: Option<crate::spot::Spot>,
+    /// The latest word on it: what to do, or what became of it.
+    spot_said: Option<Said>,
     pub telemetry_setup: bool,
     live: Option<Live>,
     /// The last wing view before an access change, shown until the new link has a roster.
@@ -361,6 +371,29 @@ pub fn write_local(
     std::fs::rename(tmp, path)
 }
 
+/// Whether a stay on a flagged server has just begun. `last` is the shard of the stay before and when that was first seen:
+/// the join time of one stay can move back a little (telemetry names the shard, then the log does), never past that.
+fn reached(
+    last: &mut Option<(String, String)>,
+    presence: &Presence,
+    flagged: &BTreeSet<String>,
+) -> bool {
+    let (Some(shard), Some(since)) = (&presence.shard, &presence.shard_since) else {
+        return false;
+    };
+    if last
+        .as_ref()
+        .is_some_and(|(known, seen)| known == shard && since <= seen)
+    {
+        return false;
+    }
+    let now = ago_iso(std::time::Duration::ZERO);
+    *last = Some((shard.clone(), now.max(since.clone())));
+    // Starting the app hours into a stay is no arrival.
+    flagged.contains(shard) && *since >= ago_iso(ARRIVAL)
+}
+const ARRIVAL: std::time::Duration = std::time::Duration::from_secs(300);
+
 impl Core {
     pub fn new(app: &AppHandle) -> Self {
         let runtime = Runtime::new().expect("start network runtime");
@@ -384,10 +417,12 @@ impl Core {
         runtime.spawn(gamelog::collect(log_output, chosen_log));
         let (intel_output, intel) = watch::channel(LogIntel::default());
         runtime.spawn(intel::merge(log, game.clone(), intel_output));
-        let telemetry_setup = !settings.passphrase_prompt_seen && settings.passphrase.is_empty();
+        // Asked at every start until there is one: nothing is shared without it.
+        let telemetry_setup = settings.passphrase.is_empty();
         let mut core = Self {
             anchor,
             spot: None,
+            spot_said: None,
             runtime,
             settings,
             dirty: false,
@@ -400,9 +435,12 @@ impl Core {
             session: None,
             pairing: None,
             message: None,
+            flagged_reached: None,
+            stay: None,
             update: None,
             account_task: None,
             restoring: false,
+            unreachable: false,
             events,
             notify,
             game,
@@ -471,7 +509,10 @@ impl Core {
             tokio::spawn(sync_data(api.clone(), token.clone()));
             let event = match api.profile(&token).await {
                 Ok(profile) => AccountEvent::SignedIn(token, profile),
-                Err(error) => profile_error(error),
+                Err(error) => match profile_error(error) {
+                    AccountEvent::Error(message) => AccountEvent::Unreachable(message),
+                    other => other,
+                },
             };
             let _ = notify.send(event);
         }));
@@ -490,6 +531,11 @@ impl Core {
     }
 
     /// What fetching game data takes: the server, and the session's token when signed in.
+    /// Signed in with Discord. The app does nothing without it (closed beta).
+    pub fn signed_in(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// The org picked now, for calls that act on it (`org_fleet`).
     pub fn active_org_id(&self) -> Option<String> {
         self.active_org().map(|org| org.org_id.clone())
@@ -523,6 +569,7 @@ impl Core {
         self.dirty = true;
         self.api = Some(api.clone());
         self.message = None;
+        self.unreachable = false;
         let notify = self.notify.clone();
         self.account_task = Some(self.runtime.spawn(async move {
             if let Err(error) = link_desktop(api, &notify).await {
@@ -556,6 +603,7 @@ impl Core {
 
     pub fn abort_account(&mut self) {
         self.restoring = false;
+        self.unreachable = false;
         if let Some(task) = self.account_task.take() {
             task.abort();
         }
@@ -587,15 +635,25 @@ impl Core {
 
     /// Applies finished account work and reacts to the wing link. Called every tick.
     pub fn tick(&mut self) {
+        let presence = self.intel.borrow().presence.clone();
+        if reached(&mut self.stay, &presence, &self.settings.flagged_servers) && self.signed_in() {
+            self.flagged_reached = presence.shard;
+        }
         while let Ok(event) = self.events.try_recv() {
             // Whatever the restore task sends first is its result.
             self.restoring = false;
             match event {
-                AccountEvent::NoSession => {}
+                AccountEvent::NoSession => self.unreachable = false,
+                AccountEvent::Unreachable(message) => {
+                    self.unreachable = true;
+                    self.profile_polled = std::time::Instant::now();
+                    self.message = Some(format!("{message} Trying again shortly."));
+                }
                 AccountEvent::Pairing(code, url) => self.pairing = Some((code, url)),
                 AccountEvent::SignedIn(token, profile) => {
                     self.pairing = None;
                     self.message = None;
+                    self.unreachable = false;
                     self.stop_live();
                     // One org (the usual case): open it instead of showing the picker.
                     let only = match profile.organizations.as_slice() {
@@ -662,6 +720,11 @@ impl Core {
             if stale && !self.org_loading() {
                 self.load_org(None);
             }
+        }
+        if self.unreachable && !self.account_busy() && self.profile_polled.elapsed() >= PROFILE_POLL
+        {
+            self.profile_polled = std::time::Instant::now();
+            self.restore_session();
         }
         if self.session.is_some()
             && self.live.is_none()
@@ -817,6 +880,11 @@ impl Core {
         }
     }
 
+    pub fn say_spot(&mut self, text: String) {
+        let at = crate::spot::now();
+        self.spot_said = Some(Said { at, text });
+    }
+
     pub fn set_anchor(&self, place: String) {
         if place.len() <= 100 {
             self.anchor.send_replace(place);
@@ -940,6 +1008,7 @@ impl Core {
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
                 tally: intel.tally.clone(),
                 spot: self.spot,
+                spot_said: self.spot_said.clone(),
             },
             settings: self.settings.clone(),
             overlay_mode: self.overlay_mode,
@@ -1082,6 +1151,14 @@ struct LocalView {
     /// This game session so far (`gamelog::Tally`).
     tally: starwing_core::gamelog::Tally,
     spot: Option<crate::spot::Spot>,
+    spot_said: Option<Said>,
+}
+
+#[derive(Clone, Serialize)]
+struct Said {
+    /// Unix ms.
+    at: u64,
+    text: String,
 }
 
 /// Game.log presence with place codes already turned into names.
@@ -1259,6 +1336,28 @@ mod tests {
         steady(kept, &mut members, at);
         let [row] = members;
         (row.connected, row.hud.is_some(), row.stale)
+    }
+
+    #[test]
+    fn a_flagged_server_is_announced_once_per_stay() {
+        let flagged = BTreeSet::from(["a".to_string()]);
+        let ago = |seconds| ago_iso(std::time::Duration::from_secs(seconds));
+        let on = |shard: &str, since: String| Presence {
+            shard: Some(shard.into()),
+            shard_since: Some(since),
+            ..Presence::default()
+        };
+        let mut last = None;
+        let mut check = |presence: &Presence| reached(&mut last, presence, &flagged);
+        assert!(!check(&on("a", ago(3600))), "the app started mid-stay");
+        assert!(!check(&on("b", ago(20))));
+        assert!(!check(&Presence::default()));
+        assert!(check(&on("a", ago(10))));
+        assert!(!check(&on("a", ago(12))), "the log's own join time");
+        assert!(!check(&Presence::default()), "a gap in the feed");
+        assert!(!check(&on("a", ago(10))));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(check(&on("a", ago(0))), "left and back on it");
     }
 
     #[test]

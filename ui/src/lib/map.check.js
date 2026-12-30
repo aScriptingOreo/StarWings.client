@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, bearing, bodyOf, declutter, distance, facing, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject } from './map.js';
+import { anchored, bearing, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject, within } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -114,4 +114,68 @@ for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton
   assert.equal(stand(map, { fix: { place: 'OOC_Stanton_1_Hurston', north: 1, east: 1, flown: 5 } }, { placeCode: 'Stanton1_Lorville' }).id, town.id);
   assert.equal(stand(map, null, null), null);
 }
+// Near a body the camera stands on it: above the ground, the ground's way up upright on the screen. Far off it's free.
+{
+  assert.equal(closeness(100, 100), 0);
+  const free = footed({ yaw: 0.3, pitch: -1 }, [0, 0, 1], 0, 0.1, -0.1);
+  assert.ok(Math.abs(free.yaw - 0.4) < 1e-9 && Math.abs(free.pitch + 1.1) < 1e-9 && free.roll === 0);
+  const up = [1, 0, 0]; // ground on the side of a planet
+  const view = { target: [0, 0, 0], scale: 1, yaw: 0.7, pitch: -0.4 };
+  const stood = footed(view, up, 1);
+  const head = project(stood, up);
+  assert.ok(Math.abs(head.x) < 1e-9 && head.y < 0 && head.depth > 0, JSON.stringify(head));
+  const again = footed(stood, up, 1);
+  for (const key of ['yaw', 'pitch', 'roll']) assert.ok(Math.abs(again[key] - stood[key]) < 1e-9, key);
+  // Turning goes round the ground's up, which stays where it was; tipping can't go under.
+  const turned = project(footed(stood, up, 1, 1.3, 0), up);
+  assert.ok(Math.abs(turned.x) < 1e-9 && Math.abs(turned.y - head.y) < 1e-9);
+  assert.ok(project(footed(stood, up, 1, 0, -3), up).depth >= Math.sin(0.2) - 1e-9);
+  // Straight down stays upright too, and unproject takes roll back off.
+  assert.ok(Math.abs(project(footed(stood, up, 1, 0, 3), up).x) < 1e-9);
+  const spot = [3, -2, 5];
+  unproject(stood, project(stood, spot)).forEach((value, axis) => assert.ok(Math.abs(value - spot[axis]) < 1e-9));
+}
+// Perspective: nearer is bigger, unproject takes it back, and moving the target's depth leaves the picture as it was.
+{
+  const eye = { target: [10, 0, 0], yaw: 0.4, pitch: 0.7, scale: 2, focal: 900 };
+  const point = [40, 30, 90];
+  const spot = project(eye, point);
+  const flat = project({ ...eye, focal: 0 }, point);
+  assert.ok(spot.depth > 0 && Math.abs(spot.x / flat.x - 900 / (900 - spot.depth)) < 1e-9);
+  unproject(eye, spot).forEach((value, axis) => assert.ok(Math.abs(value - point[axis]) < 1e-9));
+  const moved = focused(eye, point);
+  assert.ok(Math.abs(project(moved, point).depth) < 1e-9);
+  for (const other of [point, [0, 0, 0], [-50, 20, 5]]) {
+    const [a, b] = [project(eye, other), project(moved, other)];
+    assert.ok(Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6);
+  }
+  const ball = { at: [0, 0, 0], radius: 100 };
+  const hit = touch({ ...eye, target: [0, 0, 0] }, ball, { x: 60, y: -90 });
+  assert.ok(Math.abs(Math.hypot(...hit) - 100) < 1e-6);
+  const back = project({ ...eye, target: [0, 0, 0] }, hit);
+  assert.ok(Math.abs(back.x - 60) < 1e-6 && Math.abs(back.y + 90) < 1e-6);
+}
+// Near a station with its planet far behind: a pointer beside the hull holds the station's depth, not the planet.
+{
+  const view = { x: 650, y: 400 };
+  const camera = { target: [0, 0, 0], yaw: 0.4, pitch: 0.3, scale: 0.2, focal: 1000 };
+  const station = { at: unproject(camera, { x: 40, y: 10, depth: -100 }), size: 1500 };
+  const spot = { x: 300, y: -200 };
+  const depthOf = (point) => project(camera, point).depth;
+  const planet = unproject(camera, { ...spot, depth: -30000 });
+  for (const point of [planet, null]) {
+    const got = within(camera, spot, point, [station], view);
+    const seen = project(camera, got);
+    assert.ok(Math.hypot(seen.x - spot.x, seen.y - spot.y) < 0.01 && Math.abs(seen.depth + 100) < 0.01);
+  }
+  const hull = unproject(camera, { x: 100, y: -50, depth: -120 });
+  assert.equal(within(camera, spot, hull, [station], view), hull); // the station itself
+  const closer = unproject(camera, { ...spot, depth: 500 });
+  assert.equal(within(camera, spot, closer, [station], view), closer); // in front of it
+  const aside = { at: unproject(camera, { x: 9000, y: 0, depth: -100 }), size: 1500 };
+  assert.equal(within(camera, spot, planet, [aside], view), planet); // out of view: the planet can be reached
+  const around = { at: unproject(camera, { x: 0, y: 0, depth: 1100 }), size: 1500 };
+  assert.ok(Math.abs(depthOf(within(camera, spot, planet, [around], view))) < 0.01); // inside it: what the camera looks at
+}
+
 console.log('ok');

@@ -1,8 +1,10 @@
 <script>
   import Panel from './Panel.svelte';
+  import Cue from './Cue.svelte';
   import Badge from './Badge.svelte';
   import Tag from './Tag.svelte';
   import Bar from './Bar.svelte';
+  import Segments from './Segments.svelte';
   import Shield from './Shield.svelte';
   import Lamps from './Lamps.svelte';
   import Readout from './Readout.svelte';
@@ -12,41 +14,57 @@
   import ShardTime from './ShardTime.svelte';
   import Glyph from './Glyph.svelte';
   import { mode, state as cardState, health, level, fixed, GREY } from '../lib/hud.js';
-  import { change, dress, PLATES, MODE_KANJI } from '../lib/fx.js';
-  import { quiet } from '../lib/move.js';
   import { plain } from '../lib/markup.js';
 
-  /** A pilot card: mode badge, state tag, gauges and readouts. `children` adds rows under them. */
+  /**
+   * A pilot card: mode badge, state tag, gauges and readouts. The same slots for everybody, "--" where the
+   * game says nothing, so cards are all one size and nothing moves while it updates. `children` adds
+   * rows under them.
+   */
   let { name, hud, status = 'OFFLINE', presence, background, children, id, wing, stale = false } = $props();
 
   let [label, accent] = $derived(cardState(hud, status));
   let ship = $derived(hud?.type === 'Ship' ? hud : null);
   let actor = $derived(hud?.type === 'Actor' ? hud : null);
-  const near = (value, target) => value != null && Math.abs(value - target) > 0.05;
-
-  // `id` turns on the change cues (see lib/fx.js); a new object replays the animation.
-  // Online, in game, offline, a mode change (on foot / EVA / seated) and health going down
-  // (DAMAGED, red) or up (HEALED, green) get a status plate
-  // (app.css `.plate`), a reassignment a lit frame.
-  let inGame = $derived(Boolean(hud));
-  let cue = $state(null);
-  $effect(() => {
-    const kind = id && change(id, { status, inGame, wing, mode: mode(hud), health: hud ? health(hud) : null });
-    // A fold or tab switch remounts cards: they get no stale news (a fold plays its own plates).
-    if (kind && !quiet()) cue = { kind };
-  });
+  const say = (value, text) => (value == null ? null : text(value));
+  let gauges = $derived(
+    ship
+      ? [['H2', ship.hydrogen], ['QT', ship.quantum], ['BOOST', ship.boost]]
+      : [['O2', actor?.oxygen], ['FOOD', actor?.hunger], ['WATER', actor?.thirst]],
+  );
+  let altitude = $derived(ship?.radarAltitude ?? ship?.altitude);
+  // [label, value, caution], always eight.
+  let slots = $derived(
+    ship
+      ? [
+          ['SPD', say(ship.speed, (v) => `${v.toFixed(0)} M/S`)],
+          ['VS', say(ship.verticalSpeed, (v) => `${v >= 0.5 ? '+' : ''}${Math.abs(v) < 0.5 ? 0 : v.toFixed(0)}`)],
+          ['ALT', say(altitude, (v) => (v < 10_000 ? `${v.toFixed(0)} M` : `${(v / 1000).toFixed(0)} KM`))],
+          ['HDG', say(ship.heading, (v) => `${v.toFixed(0).padStart(3, '0')}°`)],
+          ['G', say(ship.gLoad, (v) => v.toFixed(1)), Math.abs(ship.gLoad) >= (ship.gLimit ?? Infinity) * 0.8],
+          ['GUNS', say(ship.gunsReady, (v) => `${v[0]}/${v[1]}`), ship.gunsReady?.[0] === 0],
+          ['DECOY', say(ship.decoys, String), ship.decoys === 0],
+          ['NOISE', say(ship.noise, String), ship.noise === 0],
+        ]
+      : actor
+        ? [
+            ['HR', say(actor.heartRate, (v) => `${v.toFixed(0)} BPM`)],
+            ['TEMP', say(actor.temperature, (v) => `${v.toFixed(1)}°C`)],
+            ['EXT', say(actor.outsideTemperature, (v) => `${v.toFixed(0)}°C`)],
+            ['GRAV', say(actor.gravity, (v) => `${v.toFixed(2)} G`)],
+            ['AIR', say(actor.breathable, (v) => (v ? 'OK' : 'NONE')), actor.breathable === false],
+            ['PRESS', say(actor.pressure, (v) => v.toFixed(2)), actor.pressure < 0.5],
+            ['RAD', say(actor.radiation, (v) => v.toFixed(2)), true],
+            ['INTOX', say(actor.intoxication, String), true],
+          ]
+        : [],
+  );
 </script>
 
 <Panel {accent} {background}>
   <div class="card">
-    {#key cue}
-      {#if cue?.kind === 'moved'}
-        <div class="cue" style:--c="var(--orange)"><span>REASSIGNED</span></div>
-      {:else if cue}
-        {@const [text, kanji, color] = cue.kind === 'mode' ? [label, MODE_KANJI[mode(hud)], accent] : PLATES[cue.kind]}
-        <div class="plate {cue.kind}" style:--c={color} use:dress={[text, kanji]}></div>
-      {/if}
-    {/key}
+    <!-- `id` turns on the change cues. -->
+    <Cue {id} {hud} {status} {wing} />
     <div class="side">
       <!-- Health rings the badge; the number sits under it. -->
       <Badge mode={mode(hud)} health={hud ? health(hud) : undefined} />
@@ -62,57 +80,37 @@
         <Tag text={label} color={accent} size={12} />
         {#if ship?.model}<span class="detail">{plain(ship.model).toUpperCase()}</span>{/if}
       </NameLine>
-      {#if actor}
+      {#if hud}
+        {#if ship}
         <div class="gauges">
-          {#if actor.oxygen != null}<Bar label="O2" value={actor.oxygen} />{/if}
-          {#if actor.hunger != null}<Bar label="FOOD" value={actor.hunger} />{/if}
-          {#if actor.thirst != null}<Bar label="WATER" value={actor.thirst} />{/if}
-        </div>
-        <div class="readouts">
-          {#if actor.heartRate != null}<Readout label="HR" value="{actor.heartRate.toFixed(0)} BPM" />{/if}
-          {#if actor.temperature != null}<Readout label="TEMP" value="{actor.temperature.toFixed(1)}°C" />{/if}
-          {#if actor.outsideTemperature != null}<Readout label="EXT" value="{actor.outsideTemperature.toFixed(0)}°C" />{/if}
-          {#if actor.radiation != null}<Readout label="RAD" value={actor.radiation.toFixed(2)} caution />{/if}
-          {#if actor.breathable === false}<Readout label="ATMO" value="NO AIR" caution />{/if}
-          {#if actor.intoxication != null}<Readout label="INTOX" value={actor.intoxication} caution />{/if}
-          {#if near(actor.gravity, 1)}<Readout label="GRAV" value="{actor.gravity.toFixed(2)} G" />{/if}
-          {#if near(actor.pressure, 1)}<Readout label="PRESS" value={actor.pressure.toFixed(2)} caution={actor.pressure < 0.5} />{/if}
-        </div>
-      {:else if ship}
-        <div class="gauges ship">
           <Shield {ship} />
           <div class="stack">
-            <Bar label="H2" value={ship.hydrogen} />
-            <!-- The game often sends no quantum fuel; keep the slot so missing data reads as "--". -->
-            {#if !ship.kind || ship.quantum != null}<Bar label="QT" value={ship.quantum} />{/if}
-            {#if ship.boost != null}<Bar label="BOOST" value={ship.boost} />{/if}
+            {#each gauges as [kind, value] (kind)}<Bar label={kind} {value} />{/each}
           </div>
           {#if ship.annunciators.length}<Lamps lamps={ship.annunciators} />{/if}
-          <ShipTags {ship} />
         </div>
-        <div class="readouts">
-          {#if ship.speed != null}<Readout label="SPD" value="{ship.speed.toFixed(0)} M/S" />{/if}
-          {#if ship.verticalSpeed != null && Math.abs(ship.verticalSpeed) >= 0.5}
-            <Readout label="VS" value="{ship.verticalSpeed > 0 ? '+' : ''}{ship.verticalSpeed.toFixed(0)} M/S" />
-          {/if}
-          {#if (ship.radarAltitude ?? ship.altitude) != null}
-            <Readout label="ALT" value="{(ship.radarAltitude ?? ship.altitude).toFixed(0)} M" />
-          {/if}
-          {#if ship.heading != null}<Readout label="HDG" value="{ship.heading.toFixed(0).padStart(3, '0')}°" />{/if}
-          {#if ship.gLoad != null}
-            <Readout label="G" value={ship.gLoad.toFixed(1)} caution={Math.abs(ship.gLoad) >= (ship.gLimit ?? Infinity) * 0.8} />
-          {/if}
-          {#if ship.preset}<Readout label="GRP" value={ship.preset.toUpperCase()} />{/if}
-          {#if ship.gunsReady}<Readout label="GUNS" value="{ship.gunsReady[0]}/{ship.gunsReady[1]}" caution={ship.gunsReady[0] === 0} />{/if}
-          {#if ship.decoys != null}<Readout label="DECOY" value={ship.decoys} caution={ship.decoys === 0} />{/if}
-          {#if ship.noise != null}<Readout label="NOISE" value={ship.noise} caution={ship.noise === 0} />{/if}
-          {#if ship.powerOff.length}<Readout label="PWR OFF" value={ship.powerOff.join(' ')} caution />{/if}
+        <div class="tags">
+          {#if ship.powerOff.length}<Tag text="{ship.powerOff.join(' ')} NO POWER" color="var(--red)" />{/if}
+          <ShipTags {ship} row />
+          {#if ship.preset}<Tag text="GUNS: {ship.preset.toUpperCase()}" color="var(--grey)" />{/if}
         </div>
+        {:else}
+          <!-- On foot there is less to say: it takes the ship's room, larger. -->
+          <div class="vitals">
+            {#each gauges as [kind, value] (kind)}
+              <div>
+                <span class="vital" style:color={value == null ? GREY : level(value)}><Glyph {kind} size={22} color={value == null ? GREY : level(value)} />{fixed(value)}</span>
+                <Segments {value} width={84} height={11} />
+              </div>
+            {/each}
+          </div>
+        {/if}
+        <div class="slots">
+          {#each slots as [kind, value, caution] (kind)}<Readout label={kind} value={value ?? '--'} {caution} color={value == null ? 'var(--grey)' : undefined} />{/each}
+        </div>
+        <div class="qt"><Readout label="QT" value={presence?.qt ? plain(presence.qt).toUpperCase() : '--'} color={presence?.qt ? 'var(--cyan)' : 'var(--grey)'} /></div>
       {/if}
-      {#if presence?.qt}
-        <div class="readouts"><Readout label="QT" value={plain(presence.qt).toUpperCase()} color="var(--cyan)" /></div>
-      {/if}
-      {#if children}{@render children()}{/if}
+      {#if children}<div class="extra">{@render children()}</div>{/if}
     </div>
   </div>
 </Panel>
@@ -149,65 +147,60 @@
     color: var(--white);
   }
   .detail {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 13px;
     color: var(--amber);
   }
+  /* Heights are fixed: a lamp lighting up must not push anything. */
   .gauges {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 2px 8px;
+    align-items: center;
+    gap: 8px;
+    height: 62px;
+    overflow: hidden;
   }
   .stack {
     display: flex;
     flex-direction: column;
     gap: 3px;
   }
-  .readouts {
+  .tags {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0 10px;
+    gap: 2px;
+    height: 15px;
+    overflow: hidden;
+  }
+  .vitals {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+    height: 80px; /* .gauges, .tags and the gap between them */
+  }
+  .vitals div {
+    display: grid;
+    gap: 5px;
+  }
+  .vital {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 26px;
+    line-height: 1;
+  }
+  .slots {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0 8px;
+  }
+  .slots,
+  .qt {
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .extra {
+    min-height: 30px;
   }
   /* Reassigned: the frame lights orange and a tag holds, then both fade. Solid, no flicker. */
-  .cue {
-    position: absolute;
-    inset: -5px -8px;
-    z-index: 3;
-    pointer-events: none;
-    animation: cue-edge 1600ms ease-out both;
-    animation-delay: 450ms; /* once the card has wiped in at its new spot (lib/move.js) */
-  }
-  .cue span {
-    position: absolute;
-    right: 6px;
-    bottom: 4px;
-    padding: 0 10px;
-    background: var(--c);
-    color: #000;
-    font-size: 12px;
-    letter-spacing: 0.12em;
-    clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
-    animation: cue-tag 1600ms ease-out both;
-    animation-delay: inherit;
-  }
-  @keyframes cue-edge {
-    from {
-      box-shadow: inset 0 0 0 1px var(--c);
-    }
-    to {
-      box-shadow: inset 0 0 0 1px transparent;
-    }
-  }
-  @keyframes cue-tag {
-    0% {
-      opacity: 0;
-    }
-    10%,
-    75% {
-      opacity: 1;
-    }
-    100% {
-      opacity: 0;
-    }
-  }
 </style>

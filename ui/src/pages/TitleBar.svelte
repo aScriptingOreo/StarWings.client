@@ -2,6 +2,7 @@
   import Tabs from '../hud/Tabs.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Tag from '../hud/Tag.svelte';
+  import { steps, go } from '../lib/nav.svelte.js';
   import { app, call, inTauri } from '../lib/store.svelte.js';
 
   /** The header is the title bar: drag anything but the buttons to move, double-click to maximize. */
@@ -32,6 +33,13 @@
   <span class="brand"><Tag text="STARWING" color="var(--orange)" size={15} /></span>
   {#if title}<span class="title brand">{title.toUpperCase()}</span>{/if}
   {#if tabs.length}
+    <div class="steps">
+      {#each [[-1, 'Back (Alt+Left)', '3,-5 -3,0 3,5', steps.back], [1, 'Forward (Alt+Right)', '-3,-5 3,0 -3,5', steps.forward]] as [by, name, points, can] (by)}
+        <button title={name} aria-label={name} disabled={!can} onclick={() => go(by)}>
+          <svg viewBox="-6 -7 12 14"><polyline {points} /></svg>
+        </button>
+      {/each}
+    </div>
     <Tabs {tabs} bind:tab />
   {/if}
   <div class="drag" data-tauri-drag-region>
@@ -105,9 +113,12 @@
     font-size: 15px;
     color: var(--orange);
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .drag {
-    flex: 1;
+    flex: 1 0 auto;
     align-self: stretch;
     display: flex;
     align-items: center;
@@ -148,6 +159,22 @@
   }
   .buttons {
     display: flex;
+    flex: none;
+  }
+  /* Too narrow for one line: the tabs get their own under the rest. */
+  @media (max-width: 1180px) {
+    header {
+      flex-wrap: wrap;
+    }
+    .title {
+      max-width: 30%;
+    }
+    header > :global(.tabs) {
+      order: 1;
+      flex: 1 0 100%;
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
   }
   /* Status plate look (app.css `.plate`) in one tone, `--c`. Blinks on purpose: an update
      waits on the user; the stripes only drift while it downloads. */
@@ -253,5 +280,20 @@
   }
   button:hover .front {
     fill: #2a1a00;
+  }
+  .steps {
+    display: flex;
+    gap: 2px;
+  }
+  .steps button {
+    padding: 2px 6px;
+  }
+  .steps svg {
+    display: block;
+    width: 10px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
   }
 </style>

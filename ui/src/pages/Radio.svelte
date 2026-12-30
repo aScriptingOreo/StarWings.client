@@ -155,6 +155,10 @@
       <div class="field"><span>Speakers</span><button onclick={unlock}>CHOOSE…</button></div>
     {/if}
     <label class="check">
+      <input type="checkbox" checked={radio.denoise} onchange={(event) => radio.setDenoise(event.currentTarget.checked)} />
+      Noise suppression (fans, keyboard, hiss). Turn off if your headset or another app already does it.
+    </label>
+    <label class="check">
       <input type="checkbox" checked={radio.tones} onchange={(event) => radio.setTones(event.currentTarget.checked)} />
       Short tones when you go on and off air (only you hear them)
     </label>

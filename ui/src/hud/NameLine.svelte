@@ -31,13 +31,19 @@
     gap: 6px;
     white-space: nowrap;
   }
+  /* Always one line: names and places too long for it are cut. */
   .left {
-    flex-wrap: wrap;
+    min-width: 0;
+    overflow: hidden;
   }
   .right {
     margin-left: auto;
+    min-width: 0;
+    max-width: 55%;
   }
   .place {
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 13px;
   }
 </style>

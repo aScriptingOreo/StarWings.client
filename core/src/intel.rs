@@ -50,10 +50,15 @@ fn clip(text: &str, max: usize) -> String {
 
 /// UTC now, `2026-12-19T10:50:12.000Z`, like the log's own timestamps.
 fn now_iso() -> String {
-    iso(SystemTime::now()
+    ago_iso(Duration::ZERO)
+}
+
+/// `time` before now, in the same form: such times compare as text.
+pub fn ago_iso(time: Duration) -> String {
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64)
+        .unwrap_or_default();
+    iso(now.saturating_sub(time).as_millis() as i64)
 }
 
 fn iso(millis: i64) -> String {

@@ -11,6 +11,7 @@
   import Org from './pages/Org.svelte';
   import Intel from './pages/Intel.svelte';
   import Ops from './pages/Ops.svelte';
+  import Fleet from './pages/Fleet.svelte';
   import Settings from './pages/Settings.svelte';
   import Tools from './pages/Tools.svelte';
   import Database from './pages/Database.svelte';
@@ -26,11 +27,13 @@
   import { followSpot } from './lib/spot.svelte.js';
   import { followRadio, followWings } from './lib/radio.svelte.js';
   import Radio from './pages/Radio.svelte';
+  import { nav, go } from './lib/nav.svelte.js';
 
   const TABS = [
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
     ['ops', 'OPS'],
+    ['fleet', 'FLEET'],
     ['radio', 'RADIO'],
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
@@ -40,6 +43,7 @@
   // Signed in without an org: TOOLS still works (standalone use).
   const SOLO_TABS = [
     ['me', 'ME'],
+    ['fleet', 'FLEET'],
     ['radio', 'RADIO'],
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
@@ -72,6 +76,7 @@
     jump.page = 'missions';
   }
   $effect(() => remember('tab', picked));
+  nav('tab', () => picked, (next) => (show(), (picked = next)));
   // Other pages can send you to a tab (a contract line → its mission, lib/missions.svelte.js).
   $effect(() => {
     if (!jump.tab) return;
@@ -89,12 +94,22 @@
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
-  let tab = $derived(inOrg || ['radio', 'tools', 'database', 'map'].includes(picked) ? picked : 'me');
+  let tab = $derived(inOrg || ['fleet', 'radio', 'tools', 'database', 'map'].includes(picked) ? picked : 'me');
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
   // The org and settings tabs reload the roster.
   // Ctrl+R fetches game data again instead of reloading the window.
+  // Back and forward: Alt+arrows and the mouse's side buttons, besides the title bar's.
+  function side(event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    if (event.type === 'mouseup' && view?.session) go(event.button === 3 ? -1 : 1);
+  }
   function keydown(event) {
+    if (event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && view?.session) {
+      event.preventDefault();
+      go(event.key === 'ArrowLeft' ? -1 : 1);
+    }
     if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'r') {
       event.preventDefault();
       call('sync_data');
@@ -107,7 +122,7 @@
   });
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onmousedown={side} onmouseup={side} />
 
 {#if view}
   <div class="window">
@@ -116,14 +131,16 @@
       <main>
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
         {#if !view.session}
+          <!-- Closed beta: nothing but this until Discord knows who you are. -->
           <SignIn />
-          <Settings />
         {:else if tab === 'tools'}
           <Tools />
         {:else if tab === 'database'}
           <Database />
         {:else if tab === 'map'}
           <StarMap />
+        {:else if tab === 'fleet'}
+          <Fleet />
         {:else if tab === 'radio'}
           <Radio />
         {:else if !inOrg}
@@ -144,7 +161,8 @@
       {#if inOrg && tab === 'org'}<Intel />{/if}
     </div>
   </div>
-  {#if view.telemetrySetup}<TelemetrySetup />{/if}
+  <!-- Second step of a first start, after Discord. -->
+  {#if view.session && view.telemetrySetup}<TelemetrySetup />{/if}
 {:else if booted}
   <!-- Boot card done, saved session still coming back: a status plate instead of a blank window. -->
   <div class="restoring" data-tauri-drag-region><Scanning text="RESTORING" small="復元中" /></div>

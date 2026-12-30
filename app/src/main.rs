@@ -45,6 +45,7 @@ fn main() {
         // Mouse hotkeys own the process's mouse Raw Input registration (one per process).
         .device_event_filter(tauri::DeviceEventFilter::Never)
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -168,6 +169,7 @@ fn main() {
             set_overlay_mode,
             list_monitors,
             set_anchor,
+            say_spot,
             comms,
             suspend_hotkeys,
             close_telemetry_setup,
@@ -181,6 +183,7 @@ fn main() {
             log_stash,
             map_file,
             org_fleet,
+            save_fleet,
             org_blueprints,
             org_builds,
             org_board,
@@ -334,13 +337,46 @@ fn install_update(app: AppHandle) -> Result<(), String> {
     })
 }
 
+/// Whether the overlay belongs on screen: over the game, or while you're using it. Chat stays
+/// open when you click away, so it only counts while it still has the keyboard.
+fn overlay_wanted(enabled: bool, mode: OverlayMode, game: bool, focused: bool) -> bool {
+    enabled
+        && match mode {
+            OverlayMode::Passive => game,
+            OverlayMode::Chat => game || focused,
+            OverlayMode::Interactive | OverlayMode::Layout => true,
+        }
+}
+
+/// Keeps the overlay off everything but the game. Windows only: elsewhere we can't tell what's in
+/// front, so it stays as set. Never call with the core lock held.
+#[cfg(windows)]
+fn follow_game(app: &AppHandle) {
+    let (mode, wayland, enabled) = {
+        let state = app.state::<Shared>();
+        let core = state.lock().expect("core lock");
+        let enabled = core.settings.show_overlay && core.signed_in();
+        (core.overlay_mode, core.wayland, enabled)
+    };
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if !wayland {
+        let focused = overlay.is_focused().unwrap_or(false);
+        let want = overlay_wanted(enabled, mode, spot::game_in_front(), focused);
+        foreground::show(&overlay, want);
+    }
+}
+#[cfg(not(windows))]
+fn follow_game(_: &AppHandle) {}
+
 /// Pushes the snapshot to every window when it changes; saves settings now and then.
 fn ticker(app: AppHandle) {
     let mut last = serde_json::Value::Null;
     let mut beats = 0u32;
     loop {
         std::thread::sleep(TICK);
-        let view = {
+        let (view, flagged) = {
             let state = app.state::<Shared>();
             let mut core = state.lock().expect("core lock");
             core.tick();
@@ -348,12 +384,48 @@ fn ticker(app: AppHandle) {
             if beats.is_multiple_of(8) {
                 core.save(&app);
             }
-            serde_json::to_value(core.view()).expect("serialize view")
+            let view = serde_json::to_value(core.view()).expect("serialize view");
+            (view, core.flagged_reached.take())
         };
+        if let Some(shard) = flagged {
+            announce(&app, "Flagged server reached", &shard);
+        }
         if view != last {
             let _ = app.emit("state", &view);
             last = view;
         }
+        follow_game(&app);
+    }
+}
+
+/// A notification of the operating system.
+fn announce(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    // Windows drops notifications of programs it doesn't know. The installer registers StarWing, the standalone exe has to.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+        let key = wide(&format!(
+            "Software\\Classes\\AppUserModelId\\{}",
+            app.config().identifier
+        ));
+        let (value, name) = (wide("DisplayName"), wide("StarWing"));
+        // SAFETY: strings end in a null, and the size is the name's own in bytes.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                REG_SZ,
+                name.as_ptr().cast(),
+                size_of_val(name.as_slice()) as u32,
+            );
+        }
+    }
+    let shown = app.notification().builder().title(title).body(body).show();
+    if let Err(error) = shown {
+        eprintln!("notification failed: {error}");
     }
 }
 
@@ -494,11 +566,14 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
     if !down {
         return;
     }
-    let mode = app
-        .state::<Shared>()
-        .lock()
-        .expect("core lock")
-        .overlay_mode;
+    let (mode, signed_in) = {
+        let state = app.state::<Shared>();
+        let core = state.lock().expect("core lock");
+        (core.overlay_mode, core.signed_in())
+    };
+    if !signed_in {
+        return;
+    }
     match which {
         Hotkey::Interact => {
             let next = if mode == OverlayMode::Interactive {
@@ -536,26 +611,17 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
         }),
         Hotkey::Locate => {
             let app = app.clone();
-            // Off the input thread: typing takes a moment.
+            // Off the input thread: the player takes a moment.
             std::thread::spawn(move || {
                 let state = app.state::<Shared>();
-                let before = {
-                    let core = state.lock().expect("core lock");
-                    if !core.settings.exact_spot {
-                        return;
-                    }
-                    core.spot
-                };
-                let mut said = spot::ask().err();
-                if said.is_none() {
-                    std::thread::sleep(std::time::Duration::from_secs(3));
-                    let same = state.lock().expect("core lock").spot == before;
-                    said = same.then_some(
-                        "The game gave no position. Its chat window has to be open (F12).",
-                    );
+                let say = |text: &str| with_core(&app, |core| core.say_spot(text.into()));
+                if !state.lock().expect("core lock").settings.exact_spot {
+                    return say("Exact position is off: switch it on in the MAP tab");
                 }
-                if let Some(said) = said {
-                    with_core(&app, |core| core.message = Some(said.into()));
+                match spot::ask(|| say("/showlocation copied: paste it in chat, press Enter")) {
+                    Ok(None) => {}
+                    Ok(spot) => with_core(&app, |core| core.spot = spot),
+                    Err(said) => say(said),
                 }
             });
         }
@@ -603,6 +669,9 @@ fn set_mode(app: &AppHandle, mode: OverlayMode, restore: bool) {
         overlay.set_ignore_cursor_events(matches!(mode, OverlayMode::Passive | OverlayMode::Chat));
     if before == OverlayMode::Passive {
         foreground::remember();
+        // It's hidden if the game isn't in front, and a hidden window can't take the keyboard.
+        #[cfg(windows)]
+        foreground::show(&overlay, true);
         let _ = overlay.set_focus();
     } else if mode == OverlayMode::Passive && restore {
         foreground::restore();
@@ -613,7 +682,24 @@ fn set_mode(app: &AppHandle, mode: OverlayMode, restore: bool) {
 #[cfg(windows)]
 mod foreground {
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow,
+        ShowWindowAsync,
+    };
+
+    /// Shows or hides without taking focus from the game, which Tauri's `show` would.
+    pub fn show(window: &tauri::WebviewWindow, on: bool) {
+        let Ok(handle) = window.hwnd() else {
+            return;
+        };
+        let handle = handle.0 as _;
+        // SAFETY: plain Win32 calls on our own window.
+        unsafe {
+            if (IsWindowVisible(handle) != 0) != on {
+                ShowWindowAsync(handle, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+        }
+    }
 
     // ponytail: one global slot; there is only one overlay.
     static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
@@ -812,13 +898,19 @@ fn comms(app: AppHandle, command: Command) {
     with_core(&app, |core| core.command(command));
 }
 
-/// Overlay mode from the UI: Settings' "Edit layout", the overlay's own Done / Esc.
 /// The exact place the page made of `spot` (`stanton1@lat,lon`): positions are worked out from there.
 #[tauri::command]
 fn set_anchor(app: AppHandle, place: String) {
     with_core(&app, |core| core.set_anchor(place));
 }
 
+/// What became of the last `spot`, for the overlay.
+#[tauri::command]
+fn say_spot(app: AppHandle, text: String) {
+    with_core(&app, |core| core.say_spot(text));
+}
+
+/// Overlay mode from the UI: Settings' "Edit layout", the overlay's own Done / Esc.
 #[tauri::command]
 fn set_overlay_mode(app: AppHandle, mode: OverlayMode) {
     set_mode(&app, mode, true);
@@ -849,7 +941,6 @@ fn list_monitors(app: AppHandle) -> Vec<String> {
 fn close_telemetry_setup(app: AppHandle) {
     with_core(&app, |core| {
         core.telemetry_setup = false;
-        core.settings.passphrase_prompt_seen = true;
         core.dirty = true;
     });
 }
@@ -907,19 +998,32 @@ async fn log_history(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Tal
     Ok(read.await.unwrap_or_default())
 }
 
+/// Where what the old logs said is kept, so each is read once (`gamelog::shards`, `gamelog::stash`).
+fn log_book(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(app.path().app_data_dir().ok()?.join("logbook.json"))
+}
+
 /// The servers you were on, from those logs and this session's, newest first.
 #[tauri::command]
-async fn log_shards(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Stay>, ()> {
+async fn log_shards(
+    app: AppHandle,
+    state: tauri::State<'_, Shared>,
+) -> Result<Vec<gamelog::Stay>, ()> {
+    let book = log_book(&app);
     let log = state.lock().expect("core lock").log_source();
-    let read = tauri::async_runtime::spawn_blocking(move || gamelog::shards(log));
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::shards(log, book.as_deref()));
     Ok(read.await.unwrap_or_default())
 }
 
 /// Where your gear was left, from the inventory moves in those logs and this session's.
 #[tauri::command]
-async fn log_stash(state: tauri::State<'_, Shared>) -> Result<Vec<gamelog::Left>, ()> {
+async fn log_stash(
+    app: AppHandle,
+    state: tauri::State<'_, Shared>,
+) -> Result<Vec<gamelog::Left>, ()> {
+    let book = log_book(&app);
     let log = state.lock().expect("core lock").log_source();
-    let read = tauri::async_runtime::spawn_blocking(move || gamelog::stash(log));
+    let read = tauri::async_runtime::spawn_blocking(move || gamelog::stash(log, book.as_deref()));
     Ok(read.await.unwrap_or_default())
 }
 
@@ -995,6 +1099,18 @@ async fn org_builds(
         .await
         .map(Some)
         .map_err(|error| error.to_string())
+}
+
+/// Writes your fleet as a file other hangar tools import, to Downloads. Answers with where it is.
+#[tauri::command]
+async fn save_fleet(app: tauri::AppHandle, text: String) -> Result<String, String> {
+    let folder = app
+        .path()
+        .download_dir()
+        .map_err(|error| error.to_string())?;
+    let file = folder.join("starwing-fleet.json");
+    std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    Ok(file.display().to_string())
 }
 
 /// The active org's shared fleet, after sharing your own (`share`: vehicle id -> how; `{}` withdraws).
@@ -1101,4 +1217,19 @@ fn quit(app: AppHandle) {
     let state = app.state::<Shared>();
     state.lock().expect("core lock").save(&app);
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OverlayMode, overlay_wanted};
+
+    #[test]
+    fn overlay_is_only_over_the_game_or_in_use() {
+        assert!(overlay_wanted(true, OverlayMode::Passive, true, false));
+        assert!(!overlay_wanted(true, OverlayMode::Passive, false, false));
+        assert!(overlay_wanted(true, OverlayMode::Layout, false, false));
+        assert!(overlay_wanted(true, OverlayMode::Chat, false, true));
+        assert!(!overlay_wanted(true, OverlayMode::Chat, false, false));
+        assert!(!overlay_wanted(false, OverlayMode::Interactive, true, true));
+    }
 }

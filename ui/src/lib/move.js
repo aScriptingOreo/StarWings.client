@@ -50,7 +50,7 @@ let rows = 0; // rows of the current pass so far
 // list (`more`), so a batch never prints in ahead of the rows above it.
 let last = -Infinity;
 let end = 0; // when the slowest of them is done
-const slots = new Map(); // key → delay: copies of one thing (overlay visor strips) move together
+const slots = new Map(); // key → delay: copies of one thing move together
 function enter(next, keep = false) {
   mode = next;
   if (!keep) last = -Infinity;
@@ -263,11 +263,11 @@ export function held(node) {
 
 /**
  * Overlay cards: a card arriving wipes in under its plate, which wipes away (`appear`, which
- * skips the widget or a visor strip copy mounting, except at startup);
+ * skips the widget mounting, except at startup);
  * one leaving gets its plate back (OFFLINE, or ONLINE when still linked) and wipes out.
  */
 export function appear(node, { key, born }) {
-  // Global, so it also runs when the widget (or a visor strip copy) mounts: only at startup.
+  // Global, so it also runs when the widget mounts: only at startup.
   if (performance.now() - born < 100) return mode === 'show' ? shown(node, { key }) : still();
   reset(node);
   return { duration: plateIn(node, 0) };

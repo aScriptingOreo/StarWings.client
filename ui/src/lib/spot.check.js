@@ -29,6 +29,14 @@ assert.equal(better(HURSTON, { start: 10, off: 50 }, { start: 10.01, off: 20 }),
 assert.equal(better(HURSTON, { start: 10, off: 10 }, { start: 10.01, off: 20 }), true);
 assert.equal(better(HURSTON, { start: 90, off: 50 }, { start: 10, off: 20 }), true);
 
+// Over a gas giant: turned back by its day, the height kept.
+{
+  const giant = { ...HURSTON, id: 'stanton2', radius: 7e6 };
+  const deck = [HURSTON.pos[0] + 7.5e6, 0, 0];
+  const code = codeOf(index([giant]), 'stanton', { at: Date.UTC(2020, 0, 1), point: deck }, { stanton2: { start: 0 } });
+  assert.ok(distance(locate(map, code).at, deck) < 100, code);
+}
+
 const space = { at: now, point: [5e9, -2e9, 1e6] };
 assert.equal(over(map, 'stanton', space.point), null);
 assert.deepEqual(locate(map, codeOf(map, 'stanton', space, {})).at, space.point);

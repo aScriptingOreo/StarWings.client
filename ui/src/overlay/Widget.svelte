@@ -3,7 +3,7 @@
   import { app, setSettings } from '../lib/store.svelte.js';
   import { WIDGET_SCALE, updatesOnly } from './widgets.js';
   import { clock } from '../lib/clock.svelte.js';
-  import { strips } from './visor.js';
+  import { bend } from './visor.js';
   import { shown } from '../lib/move.js';
 
   /**
@@ -28,22 +28,15 @@
     until = Date.now() + hold;
   });
   let dormant = $derived(onUpdate && !flow && mode === 'passive' && clock.now >= until);
-  // Bent onto the visor cylinder (visor.js). Each strip is its own copy of the content; modes that
-  // take input keep one copy, since inputs and their drafts can't be split across copies.
+  // Bent onto the visor cylinder (visor.js).
   let w = $state(0);
   let h = $state(0);
+  let curve = $derived(flow ? 0 : (app.view.settings.visorCurve ?? 0));
+  // Bending resamples what is drawn, which smears small text: drawn twice as large and shrunk by the bend, it stays crisp.
+  // `will-change` (below) keeps Chromium from drawing it at the final size after all.
+  let sharp = $derived(curve ? 2 : 1);
   let screen = $state({ W: innerWidth, H: innerHeight });
-  let parts = $derived(
-    strips({
-      ...screen,
-      w,
-      h,
-      ax: x,
-      ay: y,
-      curve: flow ? 0 : (app.view.settings.visorCurve ?? 0),
-      single: mode === 'interactive' || mode === 'chat',
-    }),
-  );
+  let matrix = $derived(bend({ ...screen, w, h, ax: x, ay: y, curve }));
 
   function save(patch) {
     const widgets = app.view.settings.overlayWidgets;
@@ -79,7 +72,8 @@
   class:editing
   class:off={!layout.on}
   class:dormant
-  class:bent={parts.length > 1}
+  style:width={curve ? `${w}px` : null}
+  style:height={curve ? `${h}px` : null}
   bind:this={box}
   style:left={flow ? null : `${x * 100}%`}
   style:top={flow ? null : `${y * 100}%`}
@@ -104,23 +98,14 @@
       </button>
     </div>
   {/if}
-  <!-- The first strip stays in the flow and sizes the widget; the others lie over it.
-       Not clientWidth: it rounds, and a copy a fraction too narrow wraps lines the first one doesn't. -->
-  {#each parts as part, i (i)}
-    <div
-      class="strip"
-      class:copy={i > 0}
-      inert={i > 0}
-      aria-hidden={i > 0}
-      bind:contentRect={null, (rect) => i === 0 && rect && ((w = rect.width), (h = rect.height))}
-      style:width={i > 0 ? `${w}px` : null}
-      style:transform={part.matrix}
-      style:clip-path={parts.length > 1 ? `inset(-4px ${i === parts.length - 1 ? -4 : w - part.x1}px -4px ${i === 0 ? -4 : part.x0}px)` : null}
-    >
-      <!-- Keyed by widget: every visor strip copy wipes in at the same moment. -->
-      <div style:zoom={layout.scale} in:shown|global={{ key: id }}>{@render children()}</div>
-    </div>
-  {/each}
+  <div
+    class="pane"
+    class:sharp={curve}
+    bind:contentRect={null, (rect) => rect && ((w = rect.width / sharp), (h = rect.height / sharp))}
+    style:transform={curve ? `${matrix ?? ''} scale(${1 / sharp})` : null}
+  >
+    <div style:zoom={layout.scale * sharp} in:shown|global={{ key: id }}>{@render children()}</div>
+  </div>
 </div>
 
 <svelte:window onresize={() => (screen = { W: innerWidth, H: innerHeight })} />
@@ -129,7 +114,7 @@
   .widget {
     position: absolute;
     min-width: 120px;
-    /* Wide margins: visor strips can bend past the box. */
+    /* Wide margins: the pane can bend past the box. */
     clip-path: inset(-200px);
     transition: clip-path 350ms cubic-bezier(0.65, 0, 0.35, 1);
   }
@@ -146,24 +131,18 @@
     outline-offset: 2px;
     background: rgba(255, 153, 0, 0.05);
   }
-  .strip {
+  .pane {
     transform-origin: 0 0;
     backface-visibility: hidden;
   }
-  /* Visor strips meet edge to edge. Each edge pixel is only partly covered (antialiasing), so
-     normal blending leaves a faint line at every seam (overlapping them instead stacks the
-     translucent background into a dark line). Adding them up inside an isolated group makes the
-     two partial pixels sum to one full layer again; the group then blends normally over the game. */
-  .widget.bent {
-    isolation: isolate;
-  }
-  .bent .strip {
-    mix-blend-mode: plus-lighter;
-  }
-  .copy {
+  /* Out of the flow, or its double size would size the widget. */
+  .sharp {
     position: absolute;
     left: 0;
     top: 0;
+    width: max-content;
+    min-width: 240px;
+    will-change: transform;
   }
   .off {
     opacity: 0.4;

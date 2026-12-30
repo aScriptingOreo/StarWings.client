@@ -12,6 +12,7 @@
   import { missionPack, dropsOf, openBlueprint, openDrop, openPlace } from '../lib/missions.svelte.js';
   import { plain } from '../lib/markup.js';
   import { index, lootOf, search, suggestions } from '../lib/finder.js';
+  import { nav } from '../lib/nav.svelte.js';
 
   // Items from the game files, shops and prices from UEX (finder.json, which the server keeps up to
   // date: asked for each time the page opens, downloaded only when it changed). Blueprints come from CRAFTING's file, mission drops from MISSIONS'.
@@ -88,6 +89,8 @@
   });
   // The item whose window is open. `?item=<name>` opens one (previews).
   let opened = $state.raw(null);
+  nav('finder', () => ({ query, chips, only }), (was) => (({ query, chips, only } = was), (text = query), (limit = PAGE)));
+  nav('finder.item', () => opened, (was) => (opened = was));
   $effect(() => {
     if (data && preset.has('item')) opened = data.items.find((item) => item.name.toLowerCase() === preset.get('item').toLowerCase()) ?? null;
   });
@@ -122,16 +125,17 @@
     <Scanning />
   {:else if asked}
     {#key reveal.round}
-      <div class="grid">
+      <div class="tile-grid">
         {#each found.slice(0, limit) as item (item.id)}
           {@const loot = item.looted ? lootOf(data, item, chips) : []}
           {@const source = sources.get(item.name.toLowerCase())}
-          <article class="card" data-plate-kind="contract" in:shown|global>
+          <article class="tile" data-plate-kind="contract" in:shown|global>
             <header>
               <h3><button class="open" title="Full information" onclick={() => (opened = data.items[item.id])}><Rich text={item.text.name} /></button></h3>
               <div class="meta">{#each detail(item) as part, at (at)}<span>{part}</span>{/each}</div>
             </header>
-            <div class="offers">
+            {#if item.offers.length || !loot.length}
+            <div class="offers fill">
               {#if item.offers.length}
                 <table>
                   <thead><tr><th>WHERE</th><th>BUY</th><th>{item.offers.some((offer) => offer.rent) ? 'RENT' : 'SELL'}</th><th></th></tr></thead>
@@ -152,12 +156,13 @@
                     {/each}
                   </tbody>
                 </table>
-              {:else if !loot.length}
+              {:else}
                 <div class="dim">No shop or loot spot known</div>
               {/if}
             </div>
+            {/if}
             {#if loot.length}
-              <div class="offers loot">
+              <div class="offers fill">
                 <table>
                   <thead><tr><th>LOOT</th><th>SPOTS</th></tr></thead>
                   <tbody>
@@ -262,41 +267,6 @@
   .link:hover {
     color: var(--white);
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-    gap: 6px;
-    margin-top: 3px;
-  }
-  /* The same card as MISSIONS: thin frame, clipped top-right corner, 3 px accent on the left. */
-  .card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    background: var(--panel);
-    border: 1px solid rgba(255, 153, 0, 0.45);
-    border-left: 3px solid var(--orange);
-    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-    padding: 6px 10px 0;
-  }
-  .card::after {
-    content: '';
-    position: absolute;
-    top: 6px;
-    right: -4px;
-    width: 20px;
-    height: 1px;
-    background: rgba(255, 153, 0, 0.7);
-    transform: rotate(45deg);
-  }
-  h3 {
-    margin: 0 14px 2px 0;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--white);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-  }
   .open {
     padding: 0;
     border: none;
@@ -310,25 +280,14 @@
   .open:hover {
     color: var(--amber);
   }
-  .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 10px;
-    font-size: 12px;
-    color: var(--orange);
+  .tile-grid {
+    --tall: 3;
   }
-  /* Every shop, scrolling past about five. */
+  /* Shops and loot share the card, each scrolling in its part. */
   .offers {
-    flex: 1;
     margin: 6px 0;
-    max-height: 210px;
-    overflow-y: auto;
     padding-right: 8px;
     font-size: 13px;
-  }
-  .loot {
-    flex: none;
-    max-height: 130px;
   }
   table {
     border-collapse: collapse;

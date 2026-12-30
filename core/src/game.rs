@@ -449,8 +449,8 @@ fn ship_hud(
         seat: actor
             .and_then(|actor| short_label(&actor.state.as_ref()?.seat_name.replace('_', " "))),
         speed: speed(flight),
-        hydrogen: flight.and_then(|flight| fuel(Some(flight.hydrogen_fuel))),
-        quantum: flight.and_then(|flight| fuel(flight.quantum_fuel)),
+        hydrogen: tank(vehicle, flight.map(|flight| flight.hydrogen_fuel)),
+        quantum: tank(vehicle, flight.and_then(|flight| flight.quantum_fuel)),
         hull: vehicle.and_then(|vehicle| fuel(vehicle.health)),
         shields: vehicle.and_then(|vehicle| fuel(Some(vehicle.shields.as_ref()?.level))),
         boost: flight.and_then(|flight| fuel(Some(flight.boost.as_ref()?.reserves))),
@@ -588,12 +588,12 @@ fn ship_hud(
         let total = active.clone().count();
         ship.guns_ready =
             (total > 0).then(|| (active.filter(|weapon| weapon.ready).count(), total));
+        // One entry per launcher: a ship may have several of a kind.
         let remaining = |kind| {
-            weapons
-                .countermeasures
-                .iter()
-                .find(|item| item.kind == kind)
+            let pods = weapons.countermeasures.iter();
+            pods.filter(|item| item.kind == kind)
                 .map(|item| item.remaining)
+                .reduce(u32::saturating_add)
         };
         ship.decoys = remaining(1);
         ship.noise = remaining(2);
@@ -833,8 +833,8 @@ impl GameState {
         let reading = Reading {
             ship_model: vehicle.and_then(|vehicle| model(&vehicle.class_name)),
             speed_mps: speed(instruments),
-            hydrogen_pct: instruments.and_then(|instruments| fuel(Some(instruments.hydrogen_fuel))),
-            quantum_pct: instruments.and_then(|instruments| fuel(instruments.quantum_fuel)),
+            hydrogen_pct: tank(vehicle, instruments.map(|flight| flight.hydrogen_fuel)),
+            quantum_pct: tank(vehicle, instruments.and_then(|flight| flight.quantum_fuel)),
             health_pct: vitals.and_then(|vitals| gauge(vitals.health.as_ref())),
             oxygen_pct: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
         };
@@ -864,6 +864,13 @@ fn fuel(fraction: Option<f32>) -> Option<f32> {
     fraction
         .filter(|value| (0. ..=1.).contains(value))
         .map(|value| (value * 100.).round())
+}
+
+/// A fuel tank in percent. With the ship powered down the gauges read 0 whatever is in the tanks: that is no reading.
+fn tank(vehicle: Option<&wire::VehicleState>, fraction: Option<f32>) -> Option<f32> {
+    let power = vehicle.and_then(|vehicle| vehicle.power.as_ref());
+    let off = power.is_some_and(|power| !power.powerplants || !power.engines);
+    fuel(fraction).filter(|percent| *percent > 0. || !off)
 }
 
 fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
@@ -1183,7 +1190,11 @@ pub(crate) mod tests {
                             },
                             Countermeasure {
                                 kind: 2,
-                                remaining: 5,
+                                remaining: 2,
+                            },
+                            Countermeasure {
+                                kind: 2,
+                                remaining: 3,
                             },
                         ],
                     }),
@@ -1391,5 +1402,20 @@ pub(crate) mod tests {
         assert!(saved.vehicle.is_none() && saved.weapons.is_none());
         assert!(state.hud(now + STALE * 2).is_none());
         server.abort();
+    }
+
+    #[test]
+    fn a_ship_powered_down_has_no_fuel_reading() {
+        let ship = |on| wire::VehicleState {
+            power: Some(wire::Power {
+                powerplants: on,
+                engines: on,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(super::tank(Some(&ship(false)), Some(0.)), None);
+        assert_eq!(super::tank(Some(&ship(true)), Some(0.)), Some(0.));
+        assert_eq!(super::tank(Some(&ship(false)), Some(0.4)), Some(40.));
     }
 }

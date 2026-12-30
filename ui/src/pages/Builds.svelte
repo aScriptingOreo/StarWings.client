@@ -1,6 +1,7 @@
 <script>
   import Section from '../hud/Section.svelte';
   import Tag from '../hud/Tag.svelte';
+  import Grip from '../hud/Grip.svelte';
   import { orgBuilds, remember, remembered } from '../lib/store.svelte.js';
   import { decode, encode, usable } from '../lib/builds.js';
 
@@ -16,6 +17,11 @@
   // Each panel folds away, so the ports below get the room.
   let folded = $state({ share: false, mine: false, org: false, ...remembered('buildsFolded', {}) });
   $effect(() => remember('buildsFolded', folded));
+
+  // How tall the lists are.
+  const TALL = 110;
+  let tall = $state(remembered('buildsTall', TALL));
+  $effect(() => remember('buildsTall', tall));
 
   let name = $state('');
   let pasted = $state('');
@@ -81,7 +87,7 @@
   });
 </script>
 
-<div class="builds">
+<div class="builds" style:--tall="{tall}px">
   <Section title="SAVE & SHARE" open={!folded.share} ontoggle={() => (folded.share = !folded.share)}>
     {#if current}
       <div class="line">
@@ -136,6 +142,9 @@
     </Section>
   {/if}
 </div>
+{#if !folded.mine || (org && !folded.org)}
+  <Grip flat label="Resize the lists" size={() => tall} onsize={(px) => (tall = Math.max(50, Math.min(600, Math.round(px))))} onreset={() => (tall = TALL)} />
+{/if}
 
 <style>
   .builds {
@@ -143,11 +152,13 @@
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     gap: 6px;
     align-items: start;
-    margin-bottom: 8px;
   }
   .list {
-    max-height: 150px;
+    height: var(--tall);
     overflow-y: auto;
+  }
+  .list:not(:has(.row)) {
+    height: auto;
   }
   .line {
     display: flex;

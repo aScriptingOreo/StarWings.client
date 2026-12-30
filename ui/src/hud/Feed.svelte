@@ -5,8 +5,8 @@
   import { logIn, fresh } from '../lib/fx.js';
   import Rich from './Rich.svelte';
 
-  /** Wing events, newest first: [{ name, event }]. */
-  let { entries, background, bare = false } = $props();
+  /** Wing events, newest first: [{ name, event }]. `short`: one line each, cut with "…". */
+  let { entries, background, bare = false, short = false } = $props();
 
   let severe = $derived(entries.some(({ event }) => eventStyle(event.kind)[1] === RED));
 </script>
@@ -15,7 +15,7 @@
   {#each entries as { name, event } (event.key)}
     {@const [label, color] = eventStyle(event.kind)}
     <!-- Local transition: only lines that arrive while the feed is on screen print in. -->
-    <div class="entry" in:logIn={{ severe: color === RED && fresh(event) }}>
+    <div class="entry" class:short in:logIn={{ severe: color === RED && fresh(event) }}>
       {#if hhmm(event.at)}<span class="stamp">{hhmm(event.at)}</span>{/if}
       <Tag text={label} {color} />
       <span class="who">{name.toUpperCase()}</span>
@@ -42,5 +42,24 @@
   }
   .text {
     color: var(--amber);
+  }
+  .short {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .short > :global(*) {
+    flex: none;
+  }
+  .short > .who,
+  .short > .text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .short > .who {
+    max-width: 90px;
+  }
+  .short > .text {
+    flex: 0 1 auto;
+    min-width: 0;
   }
 </style>

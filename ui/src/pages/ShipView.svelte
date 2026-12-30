@@ -5,7 +5,7 @@
   import { scene } from '../lib/scene.js';
 
   /**
-   * One vehicle's model (server/data/vehicles.py) or crate's (crates.py), drawn like the survey's buildings (lib/scene.js):
+   * One vehicle's model (server/data/vehicles.py) or crate's (crates.py), drawn like the map's buildings (lib/scene.js):
    * flat orange solids with outlines. Left drag turns it, right drag moves it, the wheel zooms.
    * `mesh` comes unpacked (`unpack` in lib/site.js). Keyed by the vehicle, so it never changes here.
    */
@@ -44,13 +44,13 @@
   let bar = $derived(nice(90 / (view.scale || 1)));
 
   onMount(() => {
-    stage3d = scene(canvas, { drawn: [part], land: null, lines: [], grid: null, sea: null, shapes: [{ ...drawable(mesh), color: '#ff9900' }] });
+    stage3d = scene(canvas, { drawn: [part], shapes: [{ ...drawable(mesh), color: '#ff9900' }] });
     failed = !stage3d;
     return () => stage3d?.end();
   });
   $effect(() => {
     if (!stage3d || !width) return;
-    stage3d.draw({ view, width, tall, half, ground: 0, contour: 0, grow: () => 1, hidden: () => false, hovered: null, edge });
+    stage3d.draw({ view, width, tall, half, edge });
   });
 
   // Same handling as Interior.svelte: what's under the pointer stays under it.

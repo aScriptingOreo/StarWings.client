@@ -1,5 +1,5 @@
-// The map's places for the overlay: the systems, and what's on the body you're over. One copy for every strip of
-// the visor (overlay/Widget.svelte), loaded once something asks.
+// The map's places for the overlay: the systems, and what's on the body you're over. One copy per
+// window, loaded once something asks.
 import { index, merge } from './map.js';
 import { mapFile } from './store.svelte.js';
 

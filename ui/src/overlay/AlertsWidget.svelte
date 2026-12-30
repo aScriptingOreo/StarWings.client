@@ -7,7 +7,7 @@
   import { dropsOf, missionPack, missionsFor, percent } from '../lib/missions.svelte.js';
   import { plain } from '../lib/markup.js';
 
-  // One watcher per window: every visor strip shows the same plates (see lib/clock.svelte.js).
+  // One watcher per window, so hiding and showing the widget doesn't repeat old plates.
   const look = watcher();
   let plates = $state.raw([]);
   // Contracts are only looked up while something is wanted, so the overlay loads the pack no sooner.

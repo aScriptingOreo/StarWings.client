@@ -88,7 +88,7 @@ export async function orgFleet(share = null) {
   if (inTauri) return (await call('org_fleet', { share })) ?? null;
   if (!import.meta.env.DEV) return null;
   const others = [
-    { discordId: '2', name: 'Rook', vehicles: { 'aegs-gladius': 'pledge', 'drak-cutlass-black': 'auec', 'aegs-reclaimer': 'pledge' } },
+    { discordId: '2', name: 'Rook', vehicles: { 'aegs-gladius': 'pledge', 'drak-cutlass-black': 'auec', 'aegs-reclaimer': 'pledge', 'aegs-gladius--2': 'pledge' } },
     { discordId: '3', name: 'Vex', vehicles: { 'drak-cutlass-black': 'pledge', 'anvl-carrack': 'pledge' } },
   ];
   const mine = share ?? fakeShare;
@@ -96,6 +96,16 @@ export async function orgFleet(share = null) {
   return { you: '1', members: [...(Object.keys(mine).length ? [{ discordId: '1', name: 'You', vehicles: mine }] : []), ...others] };
 }
 let fakeShare = {};
+
+/** Saves your fleet as a file (`fleetYards` in lib/garage.js) and answers with where it went. */
+export async function saveFleet(text) {
+  if (inTauri) return invoke('save_fleet', { text });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  link.download = 'starwing-fleet.json';
+  link.click();
+  return link.download;
+}
 
 /** The same for blueprints: `{ you, members: [{ discordId, name, blueprints }] }`, id -> "owned" | "want". */
 export async function orgBlueprints(share = null) {

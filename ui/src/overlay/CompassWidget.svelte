@@ -1,7 +1,7 @@
 <script module>
   import { near } from '../lib/compass.js';
 
-  // Your heading, counted on past north so the tape never spins back; the same for every visor strip.
+  // Your heading, counted on past north so the tape never spins back.
   let turned = 0;
   const follow = (heading) => (turned = near(heading, turned));
 </script>
@@ -19,7 +19,7 @@
   let { background, mode } = $props();
   const WIDE = 460;
   const EDGE = 3; // names at each end
-  const SIDE = 150; // px for them, inside the widget: the visor's strips cut what sticks out
+  const SIDE = 150; // px for them, inside the widget
 
   $effect(followBoard);
   let view = $derived(app.view);

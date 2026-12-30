@@ -37,6 +37,13 @@
     <polyline points="-6.5,0 -5,0" /><rect x="-5" y="-2.6" width="3.4" height="5.2" fill={color} fill-opacity="0.3" />
     <polyline points="-1.6,-1.3 0,-1.3" /><polyline points="-1.6,1.3 0,1.3" />
     <polyline points="4.6,-2.6 2.6,-2.6 2.6,2.6 4.6,2.6" /><polyline points="4.6,0 6.5,0" />
+  {:else if kind === 'FLARE'}
+    <!-- A burning flare: a core with sparks all around. -->
+    <circle r="1.8" fill={color} />
+    <path d="M 0,-3.8 V -6 M 0,3.8 V 6 M -3.8,0 H -6 M 3.8,0 H 6 M -2.7,-2.7 L -4.3,-4.3 M 2.7,-2.7 L 4.3,-4.3 M -2.7,2.7 L -4.3,4.3 M 2.7,2.7 L 4.3,4.3" />
+  {:else if kind === 'NOISE'}
+    <!-- A jammed signal. -->
+    <polyline points="-6,0 -4.5,0 -3,-4 -1,5 1,-6 3,3.5 4.5,0 6,0" />
   {:else if kind === 'SHD'}
     <polygon points="-5,-5 5,-5 5,0 0,6 -5,0" />
   {/if}

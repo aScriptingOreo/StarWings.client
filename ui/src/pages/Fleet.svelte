@@ -1,0 +1,518 @@
+<script>
+  import Section from '../hud/Section.svelte';
+  import Search from '../hud/Search.svelte';
+  import ShipIcon from '../hud/ShipIcon.svelte';
+  import Tabs from '../hud/Tabs.svelte';
+  import Tag from '../hud/Tag.svelte';
+  import NoData from './NoData.svelte';
+  import { remembered, remember, saveFleet, told } from '../lib/store.svelte.js';
+  import { garage } from '../lib/garage.svelte.js';
+  import { JOBS, copies, counts, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies } from '../lib/garage.js';
+  import { shown as figure } from '../lib/loadout.js';
+  import { owners } from '../lib/marks.js';
+  import { matches } from '../lib/vehicles.js';
+  import { openVehicle } from '../lib/missions.svelte.js';
+  import { nav } from '../lib/nav.svelte.js';
+  import { endless } from '../lib/reveal.svelte.js';
+  import { show, shown as printed } from '../lib/move.js';
+
+  /**
+   * FLEET: your hangar, and what the org's members shared of theirs: how strong it is, what it can do and
+   * every ship in it. Yours counts ships as you built them in VEHICLES, the org's as they come.
+   */
+  const all = garage();
+  let { list, parts, loading, finder, shops, org, shared } = $derived(all);
+
+  const asked = new URLSearchParams(location.search);
+  let picked = $state(asked.get('of') ?? remembered('fleetOf', 'mine'));
+  $effect(() => remember('fleetOf', picked));
+  let whose = $derived(org ? picked : 'mine');
+  let sort = $state(remembered('fleetSort', 'power'));
+  $effect(() => remember('fleetSort', sort));
+  let job = $state(null); // only what does this job
+  let member = $state(null); // only this member's ships (org)
+  let query = $state('');
+  nav('fleet', () => ({ picked, job, member }), (was) => ({ picked, job, member } = was));
+
+  let byId = $derived(new Map((list ?? []).map((vehicle) => [vehicle.id, vehicle])));
+  let stock = $derived(list && parts ? strengths(list, parts) : null);
+  let built = $derived(list && parts ? strengths(list, parts, remembered('vehicleBuilds', {})) : null);
+  let strengthOf = $derived(whose === 'mine' ? built : stock);
+
+  let members = $derived(shared?.members ?? []);
+  // Every ship on show as one fleet; the org's as if one person owned them all.
+  const pooled = (people) => {
+    let out = {};
+    for (const [id, count] of people.reduce((sum, { vehicles }) => (counts(vehicles).forEach((n, id) => sum.set(id, (sum.get(id) ?? 0) + n)), sum), new Map())) out = Object.assign(out, withCopies({}, id, Array(count).fill('pledge')));
+    return out;
+  };
+  let fleet = $derived(whose === 'mine' ? all.fleet : pooled(member ? members.filter((one) => one.discordId === member) : members));
+  let sum = $derived(strengthOf ? summed(fleet, byId, strengthOf) : null);
+  let most = $derived(Math.max(1, ...Object.values(sum?.jobs ?? {})));
+  let held = $derived(owners(shared, 'vehicles'));
+  let table = $derived(
+    stock
+      ? members
+          .map((one) => {
+            const own = summed(one.vehicles, byId, stock);
+            const best = [...counts(one.vehicles).keys()].filter((id) => byId.has(id)).sort((a, b) => (stock(b)?.power ?? 0) - (stock(a)?.power ?? 0))[0];
+            return { ...one, own, best: byId.get(best)?.text.name ?? '' };
+          })
+          .sort((a, b) => b.own.power - a.own.power)
+      : [],
+  );
+  let strongest = $derived(Math.max(1, ...table.map(({ own }) => own.power)));
+
+  // The cheapest a shop sells it for, in aUEC.
+  const priceOf = (id) => Math.min(...(shops[id] ?? []).map((offer) => offer.buy).filter(Boolean));
+  let worth = $derived.by(() => {
+    let [total, unsold] = [0, 0];
+    for (const [id, count] of counts(fleet)) {
+      if (!byId.has(id)) continue;
+      const price = priceOf(id);
+      if (Number.isFinite(price)) total += price * count;
+      else unsold += count;
+    }
+    return { total, unsold };
+  });
+
+  const SORTS = {
+    power: ['Power', (a, b) => (strengthOf(b.id)?.power ?? -1) - (strengthOf(a.id)?.power ?? -1)],
+    cargo: ['Cargo', (a, b) => (strengthOf(b.id)?.cargo ?? -1) - (strengthOf(a.id)?.cargo ?? -1)],
+    count: ['How many', (a, b) => b.count - a.count],
+    name: ['Name', (a, b) => a.vehicle.text.name.localeCompare(b.vehicle.text.name)],
+  };
+  let ships = $derived(
+    strengthOf
+      ? [...counts(fleet)]
+          .map(([id, count]) => ({ id, count, vehicle: byId.get(id) }))
+          .filter(({ vehicle }) => vehicle && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query))
+          .sort((a, b) => (SORTS[sort] ?? SORTS.power)[1](a, b) || SORTS.name[1](a, b))
+      : [],
+  );
+  const PAGE = 24;
+  let limit = $state(PAGE);
+  $effect(() => {
+    [whose, job, member, query, sort];
+    limit = PAGE;
+  });
+  const switched = (id) => (show(), (picked = id), (member = null), (job = null));
+
+  // Owned ones up and down, by how they were bought.
+  const step = (id, how, by) => {
+    const mine = copies(all.fleet, id);
+    if (by > 0) mine.push(how);
+    else mine.splice(mine.lastIndexOf(how), 1);
+    all.set(withCopies(all.fleet, id, mine));
+  };
+  let choices = $derived((list ?? []).map((vehicle) => ({ id: vehicle.id, name: vehicle.text.name, kind: vehicle.role?.name, terms: [vehicle.role?.name, vehicle.career?.name].filter(Boolean) })));
+  let typed = $state('');
+
+  let note = $state('');
+  let bad = $state(false);
+  const say = (text, error = false) => ((note = text), (bad = error));
+  const ship = (count) => `${count} ship${count === 1 ? '' : 's'}`;
+  async function read(event) {
+    const [file] = event.currentTarget.files;
+    event.currentTarget.value = '';
+    if (!file) return;
+    const found = hangarShips(await file.text(), list);
+    if (found.owners.length > 1) return say(`That is a whole fleet's export (${found.owners.length} owners). Export your own hangar instead.`, true);
+    if (!found.ships.length) return say('No ship names found in that file. Pick a JSON or CSV export of your hangar.', true);
+    const next = merged(all.fleet, found.ships);
+    if (next.added) all.set(next.fleet);
+    const { unknown } = found;
+    say(`${ship(found.ships.length)} in the file, ${next.added} new here.${unknown.length ? ` Not a ship here: ${unknown.slice(0, 8).join(', ')}${unknown.length > 8 ? ` and ${unknown.length - 8} more` : ''}.` : ''}`);
+  }
+  const write = () => saveFleet(fleetYards(all.fleet, list)).then((where) => say(`Saved ${where}. FleetYards reads it under Hangar > Import.`)).catch((error) => say(told(error), true));
+
+  const FACING = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const LOOK = { yaw: -Math.PI * 0.8, pitch: 0.42 };
+  const times = (value) => (value >= 100 ? Math.round(value).toLocaleString('en-US') : value.toFixed(1));
+  const POWER = "Counted in stock Aegis Gladiuses: the root of all guns' damage per second times hull and shield. It says nothing about speed, range or pilots.";
+</script>
+
+{#if !list}
+  {#if loading}<p class="dim">Loading vehicles…</p>{:else}<NoData />{/if}
+{:else}
+  <div class="bar">
+    {#if org}<Tabs tabs={[['mine', 'MY HANGAR'], ['org', `${org.name.toUpperCase()} FLEET`]]} tab={whose} size={13} onselect={switched} />{/if}
+    <span class="spacer"></span>
+    {#if org}
+      <label class="check" title="Members of {org.name} see what you own. Untick to take it back.">
+        <input type="checkbox" checked={all.sharing} onchange={(event) => all.share(event.currentTarget.checked)} />
+        Share mine with {org.name}
+      </label>
+    {/if}
+    {#if whose === 'mine'}
+      <label class="file" title="FleetYards, Star Citizen Hangar XPLORer or the SC Hangar Extension: any JSON or CSV that names ships. Read on this PC only.">
+        <input type="file" accept=".json,.csv,.txt" onchange={read} />
+        <span>IMPORT</span>
+      </label>
+      <button disabled={!Object.keys(all.fleet).length} title="A file FleetYards imports, saved to your Downloads" onclick={write}>EXPORT</button>
+    {/if}
+  </div>
+  {#if note}<p class="note" class:bad>{note}</p>{/if}
+  {#if all.shareError}<p class="note bad">{all.shareError}</p>{/if}
+
+  {#if !sum}
+    <p class="dim">Loading modules…</p>
+  {:else}
+    {#if sum.ships}
+      <Section title="STRENGTH">
+        <div class="figures">
+          <div class="figure main" title={POWER}><b>{times(sum.power)}<i>×</i></b><span>STOCK GLADIUS POWER</span></div>
+          <div class="figure"><b>{sum.ships}</b><span>{sum.ships === 1 ? 'SHIP' : 'SHIPS'}</span></div>
+          <div class="figure" title="Every gun, turrets included"><b>{figure(sum.dps)}</b><span>DPS</span></div>
+          <div class="figure"><b>{figure(sum.hp)}</b><span>HULL + SHIELD</span></div>
+          <div class="figure"><b>{figure(sum.cargo)}</b><span>SCU CARGO</span></div>
+          <div class="figure" title="To man every seat at once"><b>{sum.crew}</b><span>CREW SEATS</span></div>
+          <div class="figure" title="At the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC IN SHOPS{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
+        </div>
+        {#if sum.unknown}<p class="dim">{ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.</p>{/if}
+      </Section>
+
+      <Section title="WHAT IT CAN DO">
+        <div class="jobs">
+          {#each JOBS as [name] (name)}
+            {@const count = sum.jobs[name] ?? 0}
+            <button class="job" class:none={!count} aria-pressed={job === name} disabled={!count && job !== name} title={count ? 'Show only these' : 'Nothing here does this'} onclick={() => (job = job === name ? null : name)}>
+              <span class="name">{name}</span><b>{count || '–'}</b>
+              <span class="track"><span style:width="{(count / most) * 100}%"></span></span>
+            </button>
+          {/each}
+        </div>
+      </Section>
+    {/if}
+
+    {#if whose === 'org'}
+      <Section title="MEMBERS">
+        {#snippet stats()}{members.length} SHARING{/snippet}
+        <div class="members">
+          {#each table as one (one.discordId)}
+            <button class="member" aria-pressed={member === one.discordId} title="Show only theirs" onclick={() => (member = member === one.discordId ? null : one.discordId)}>
+              <span class="who">{one.name}</span>
+              <span class="track"><span style:width="{(one.own.power / strongest) * 100}%"></span></span>
+              <b title={POWER}>{times(one.own.power)}×</b>
+              <span class="dim">{ship(one.own.ships)}</span>
+              <span class="best">{one.best}</span>
+            </button>
+          {:else}
+            <p class="dim">{shared ? 'Nobody shared their ships yet.' : 'Loading…'}</p>
+          {/each}
+        </div>
+      </Section>
+    {/if}
+
+    <div class="tools">
+      {#if whose === 'mine'}
+        <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, 'pledge', 1)} /></div>
+      {/if}
+      {#if sum.ships}
+        <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
+        <label class="sort">SORT <select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>
+        {#if job}<button class="chip" title="Show all" onclick={() => (job = null)}>{job} ×</button>{/if}
+        {#if member}<button class="chip" title="Show all" onclick={() => (member = null)}>{members.find((one) => one.discordId === member)?.name} ×</button>{/if}
+      {/if}
+    </div>
+
+    {#if whose === 'mine' && !sum.ships}
+      <p class="dim">Your hangar is empty here. Add your ships above, or IMPORT a hangar export: FleetYards, Star Citizen Hangar XPLORer and the SC Hangar Extension all work.</p>
+    {/if}
+    <div class="tile-grid">
+      {#each ships.slice(0, limit) as { id, count, vehicle } (id)}
+        {@const one = strengthOf(id)}
+        <article class="tile" in:printed|global>
+          <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} />{/if}</div>
+          <div class="text">
+            <h3><button class="open" title="Open in VEHICLES" onclick={() => openVehicle(id)}>{vehicle.text.name}</button></h3>
+            <div class="meta"><span>{vehicle.role?.name ?? ''}</span>{#if vehicle.unreleased}<Tag text="UNRELEASED" color="var(--amber)" size={9} />{/if}</div>
+            <div class="numbers">
+              {#if one}
+                <span title={POWER}><i>POWER</i> {times(one.power)}×</span>
+                <span><i>DPS</i> {figure(one.dps)}</span>
+                {#if one.cargo}<span><i>SCU</i> {figure(one.cargo)}</span>{/if}
+              {:else}<span class="dim">No numbers yet</span>{/if}
+            </div>
+            {#if whose === 'mine'}
+              {@const hows = copies(all.fleet, id)}
+              <div class="steps">
+                {#each [['pledge', 'PLEDGE'], ['auec', 'aUEC']] as [how, label] (how)}
+                  {@const owned = hows.filter((one) => one === how).length}
+                  <span class="step" class:some={owned}>
+                    <i>{label}</i>
+                    <button aria-label="One less" disabled={!owned} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button>
+                  </span>
+                {/each}
+              </div>
+            {:else}
+              <div class="owners"><b>×{count}</b> {(held[id] ?? []).filter((owner) => !member || owner.id === member).map((owner) => (owner.count > 1 ? `${owner.name} ×${owner.count}` : owner.name)).join(', ')}</div>
+            {/if}
+          </div>
+        </article>
+      {/each}
+    </div>
+    {#if ships.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
+    {#if sum.ships && !ships.length}<p class="dim">Nothing matches.</p>{/if}
+  {/if}
+{/if}
+
+<style>
+  .bar,
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin-bottom: 5px;
+  }
+  .tools {
+    margin: 8px 0 4px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .file {
+    position: relative;
+    color: var(--amber);
+    cursor: pointer;
+  }
+  .file input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+  .file span {
+    display: inline-block;
+    padding: 1px 10px;
+    border: 1px solid var(--orange);
+  }
+  .file:hover span,
+  .file:focus-within span {
+    border-color: var(--amber);
+    background: rgba(255, 153, 0, 0.15);
+  }
+  .note {
+    margin: 0 0 5px;
+    color: var(--green);
+    font-size: 13px;
+  }
+  .note.bad {
+    color: var(--red);
+  }
+  .dim {
+    color: var(--grey);
+    font-size: 13px;
+  }
+  p.dim {
+    margin: 4px 0;
+  }
+  .figures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 28px;
+  }
+  .figure {
+    display: flex;
+    flex-direction: column;
+  }
+  .figure b {
+    font-size: 26px;
+    line-height: 1.1;
+    font-weight: 600;
+    color: var(--white);
+  }
+  .figure.main b {
+    color: var(--green);
+  }
+  .figure.main i {
+    font-style: normal;
+    font-size: 18px;
+  }
+  .figure span,
+  .numbers i,
+  .step i,
+  .sort {
+    font-style: normal;
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .jobs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 4px;
+  }
+  .job,
+  .job:active:not(:disabled) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 8px;
+    padding: 3px 8px 5px;
+    border: 1px solid var(--line);
+    background: transparent;
+    text-align: left;
+    font-size: 13px;
+  }
+  .job .name {
+    color: var(--orange);
+  }
+  .job b {
+    color: var(--white);
+  }
+  .job.none,
+  .job.none * {
+    color: var(--grey);
+  }
+  .track {
+    grid-column: 1 / -1;
+    height: 4px;
+    background: color-mix(in srgb, var(--orange) 16%, transparent);
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    background: var(--orange);
+  }
+  .job[aria-pressed='true'],
+  .member[aria-pressed='true'] {
+    border-color: var(--amber);
+    background: rgba(255, 196, 0, 0.14);
+  }
+  .members {
+    max-height: 210px;
+    overflow-y: auto;
+  }
+  .member,
+  .member:active:not(:disabled) {
+    display: grid;
+    grid-template-columns: minmax(90px, 200px) minmax(60px, 1fr) 60px 70px minmax(0, 1fr);
+    align-items: center;
+    gap: 0 12px;
+    width: 100%;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    text-align: left;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .member .track {
+    grid-column: auto;
+    height: 7px;
+  }
+  .member .track span {
+    background: var(--green);
+  }
+  .member b {
+    color: var(--green);
+    text-align: right;
+  }
+  .who,
+  .best {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--white);
+  }
+  .best {
+    color: var(--amber);
+  }
+  .add {
+    width: 300px;
+  }
+  .filter {
+    width: 210px;
+  }
+  .chip {
+    padding: 1px 10px;
+    border-color: var(--amber);
+    color: var(--amber);
+    font-size: 13px;
+  }
+  .tile {
+    flex-direction: row;
+    gap: 10px;
+  }
+  .picture {
+    flex: none;
+    width: 104px;
+    height: 104px;
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .open,
+  .open:hover:not(:disabled),
+  .open:active:not(:disabled) {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    text-align: left;
+  }
+  .open:hover:not(:disabled) {
+    color: var(--amber);
+  }
+  .meta {
+    white-space: nowrap;
+  }
+  .numbers {
+    display: flex;
+    gap: 0 10px;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--white);
+  }
+  .steps {
+    display: flex;
+    gap: 14px;
+    margin-top: auto;
+    padding-bottom: 7px;
+  }
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .step b {
+    min-width: 10px;
+    text-align: center;
+    color: var(--grey);
+  }
+  .step.some b {
+    color: var(--green);
+  }
+  .step button {
+    width: 19px;
+    height: 19px;
+    padding: 0;
+    line-height: 1;
+  }
+  .owners {
+    margin-top: auto;
+    max-height: 34px;
+    margin-bottom: 6px;
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 17px;
+    color: var(--white);
+  }
+  .owners b {
+    color: var(--green);
+  }
+</style>

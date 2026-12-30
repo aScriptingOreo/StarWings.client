@@ -4,7 +4,7 @@ import { scene } from './scene.js';
 import { drawable, unpack } from './site.js';
 import { mapFile } from './store.svelte.js';
 
-export const SIZE = 60; // px
+export const SIZE = 48; // px
 let canvas;
 let stage;
 const parts = new Map(); // vehicle id → promise of the part to draw, or null
@@ -18,20 +18,20 @@ async function load(vehicle) {
   const file = vehicle.model && (await mapFile(...vehicle.model));
   if (!file?.mesh) return null;
   canvas ??= document.createElement('canvas');
-  stage ??= scene(canvas, { drawn: [], land: null, lines: [], grid: null, sea: null, shapes: [] });
+  stage ??= scene(canvas, { drawn: [], shapes: [] });
   if (!stage) return null;
   const { low, size } = file.mesh;
-  const shape = stage.add({ ...drawable(await unpack(file.mesh)), color: '#c8f4ff' });
+  const shape = stage.add({ ...drawable(await unpack(file.mesh)), color: '#e8fcff' });
   return { shape, base: 0, width: Math.max(...size), middle: low.map((value, axis) => value + size[axis] / 2) };
 }
 
-/** Draws `part` on `target`, turned by `axes` (`heading` in lib/pilots.js), as a camera with this `yaw` and `pitch` sees it. */
-export function paint(target, part, axes, { yaw, pitch }) {
+/** Draws `part` on `target`, turned by `axes` (`heading` in lib/pilots.js), as a camera with this `yaw` and `pitch` sees it, `size` px a side. */
+export function paint(target, part, axes, { yaw, pitch }, size = SIZE) {
   const [x, y, z] = [0, 1, 2].map((axis) => -part.middle.reduce((sum, value, own) => sum + value * axes[own][axis], 0));
   const placed = { ...part, x, y, z, axes: axes.flat() };
   stage.draw({
-    view: { yaw, pitch, target: [0, 0, 0], scale: (SIZE * 0.8) / part.width }, width: SIZE, tall: SIZE, half: part.width, ground: 0, contour: 0,
-    grow: () => 1, hidden: () => false, hovered: null, edge: part.width * 0.012, bands: [{ low: -1e6, high: 1e6, lift: 0, part: placed }],
+    view: { yaw, pitch, target: [0, 0, 0], scale: (size * 0.92) / part.width }, width: size, tall: size, half: part.width,
+    bands: [{ low: -1e6, high: 1e6, lift: 0, part: placed }],
   });
   [target.width, target.height] = [canvas.width, canvas.height];
   const flat = target.getContext('2d');

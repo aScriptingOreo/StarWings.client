@@ -15,6 +15,12 @@ assert.deepEqual(look(view({ oxygen: 24 }), T + 20_000), [], 'hovering at the li
 look(view({ oxygen: 60 }), T + 21_000);
 assert.equal(look(view({ oxygen: 10 }), T + 22_000).length, 1, 'recovered, then low again');
 
+const tank = watcher();
+const says = (hydrogen, ms) => texts(tank(view({ hydrogen }), T + ms));
+assert.deepEqual([says(60, 0), says(0, 1000), says(0, 2500), says(null, 2900), says(0, 3000), says(0, 4900)].flat(), [], 'powering down is not an empty tank');
+assert.deepEqual(says(0, 5000), ['HYDROGEN FUEL 0%'], 'two seconds at nothing is');
+assert.deepEqual(watcher()(view({ hydrogen: 12 }), T).length, 1, 'low warns at once');
+
 const at = (ms) => new Date(T + ms).toISOString();
 const feed = [
   { memberId: 'kilo', event: { key: 'down:1', kind: 'down', at: at(59_000) } },
@@ -23,6 +29,13 @@ const feed = [
 ];
 assert.deepEqual(texts(look(view({}, { feed }), T + 60_000, { nameOf: () => 'Kilo' })), ['KILO IS DOWN'], 'fresh, and not your own');
 assert.equal(look(view({}, { feed }), T + 61_000).length, 1, 'once');
+
+const spot = watcher();
+const word = (text, at, now) => texts(spot(view({}, { local: { spotSaid: { text, at } } }), now));
+assert.deepEqual(word('Paste it', T, T), ['PASTE IT']);
+assert.deepEqual(word('Position set', T + 5000, T + 5000), ['POSITION SET'], 'replaces the one before');
+assert.deepEqual(word('Position set', T + 5000, T + 5000 + SHOWN), [], 'once');
+assert.deepEqual(watcher()(view({}, { local: { spotSaid: { text: 'Paste it', at: T } } }), T + 60_000), [], 'old news at start');
 
 const wanted = (title) => (title === 'Ambush' ? ['SonicLite 20%'] : []);
 const missions = [{ id: 'm1', title: 'Haul' }, { id: 'm2', title: 'Ambush' }];

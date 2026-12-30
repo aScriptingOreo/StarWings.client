@@ -47,7 +47,8 @@
 <!-- Capture: runs before the focused button or input sees the key. -->
 <svelte:window onkeydowncapture={keydown} />
 
-{#if view}
+<!-- Nothing without a signed-in pilot (closed beta). -->
+{#if view?.session}
   <div class="stage" class:flow class:active class:layout={mode === 'layout' && !flow}>
     {#if active}
       <div class="bar">

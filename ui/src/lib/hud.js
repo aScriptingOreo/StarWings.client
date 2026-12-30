@@ -37,17 +37,33 @@ export function shieldFaces({ shieldFaces: faces, shields, shieldsOff }) {
 }
 
 const SYSTEMS = ['PWR', 'WPN', 'THR', 'SHLD', 'COOL', 'QDRV', 'RADR'];
-/** Ship systems the game warns about: `{ text: 'THR COOL', color }`, red once one is major. `null` when all is well. */
-export function faults(ship) {
-  const failing = ship.annunciators.filter(([name, state]) => SYSTEMS.includes(name) && state >= 3);
-  if (!failing.length) return null;
-  return { text: failing.map(([name]) => name).join(' '), color: failing.some(([, state]) => state >= 5) ? RED : AMBER };
+/**
+ * What is going wrong for a pilot, worst first, as `[label, color, reading]` (percent or ms, if it has one);
+ * nothing while all is well. Left out: what the overlay row always shows (being down, shields and hull in a ship, vitals on foot).
+ */
+export function failing(hud, ping = null) {
+  const out = [];
+  const low = (label, value, limit, color) => value != null && value <= limit && out.push([label, color, Math.round(value)]);
+  if (hud.type === 'Ship') {
+    low('HP', hud.crewHealth, 50, RED);
+    const off = hud.powerOff.includes('PLANT');
+    if (off) out.push(['PWR OFF', AMBER]);
+    else if (hud.shieldsOff) out.push(['SHLD OFF', AMBER]);
+    // Powered down, every system warns: that says nothing more.
+    const systems = off ? [] : hud.annunciators.filter(([name, state]) => SYSTEMS.includes(name) && state >= 3);
+    out.push(...systems.sort((a, b) => b[1] - a[1]).map(([name, state]) => [name, state >= 5 ? RED : AMBER]));
+    low('H2', hud.hydrogen, 20, AMBER);
+    low('QT', hud.quantum, 20, AMBER);
+  }
+  if (ping != null && pingColor(ping) === RED) out.push(['MS', RED, ping]);
+  return out;
 }
 
 export const WING_COLORS = ['#FF9900', '#FFC400', '#39FF14', '#00E6FF', '#2878FF', '#B45CFF', '#FF3030', '#E8E8E8'];
 
 export const ROLE_COLORS = { admin: RED, ops: GREEN, commander: AMBER, member: GREY };
 export const ROLE_LABELS = { admin: 'ADMIN', ops: 'OPS', commander: 'WING COMMANDER', member: 'MEMBER' };
+export const ROLE_SHORT = { admin: 'ADM', ops: 'OPS', commander: 'CMD' };
 export const seesOrg = (role) => role === 'admin' || role === 'ops';
 
 /** on-foot | eva | ship | offline */
@@ -68,6 +84,17 @@ export function state(hud, status) {
 
 /** The person's own health: the strip under their badge. */
 export const health = (hud) => (hud?.type === 'Ship' ? hud.crewHealth : hud?.health) ?? null;
+
+/** Why this pilot needs a hand, in a word, or null: what makes one line out of a hundred stand out. */
+export function trouble(hud) {
+  if (!hud) return null;
+  if (hud.life) return 'DOWN'; // which way it says itself, in `state`
+  const low = (value, limit) => value != null && value <= limit;
+  if (hud.type === 'Ship' && low(hud.hull, 30)) return 'HULL';
+  if (low(health(hud), 30)) return 'HURT';
+  if (hud.type !== 'Ship') return low(hud.oxygen, 20) ? 'O2' : null;
+  return hud.annunciators.find(([name, state]) => SYSTEMS.includes(name) && state >= 5)?.[0] ?? null;
+}
 
 /** `pub_use1b_13165946_110` → `USE1B-110`, enough to tell shards apart. */
 export function shortShard(shard) {

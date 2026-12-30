@@ -15,6 +15,8 @@ export const limitsOf = (settings) => ({ ...DEFAULTS, ...settings?.alerts });
 export const SHOWN = 8000;
 /** A gauge has to climb this far over its limit before it can warn again, so one hovering there doesn't nag. */
 const REARM = 5;
+/** An empty tank warns once it has read 0 this long: a ship powering up or down shows 0 for a moment. */
+const EMPTY = 2000;
 /** Older wing events (a reconnect replays them) are history, not alerts. */
 const FRESH = 30_000;
 
@@ -24,6 +26,7 @@ const FRESH = 30_000;
  */
 export function watcher() {
   const low = new Set();
+  const empty = new Map(); // tank -> since when it reads 0
   const seen = new Set();
   let shown = [];
   let contracts = null;
@@ -34,6 +37,9 @@ export function watcher() {
     const hud = view.local.hud ?? {};
     for (const [key, [label, color, read]] of Object.entries(GAUGES)) {
       const value = read(hud);
+      if (value !== 0 || !['hydrogen', 'quantum'].includes(key)) empty.delete(key);
+      else if (!empty.has(key)) empty.set(key, now);
+      if (now - empty.get(key) < EMPTY) continue;
       if (value == null || !limits[key] || value >= limits[key] + REARM) low.delete(key);
       else if (value < limits[key] && !low.has(key)) {
         low.add(key);
@@ -48,6 +54,12 @@ export function watcher() {
       const who = (nameOf(memberId) ?? 'A wingmate').toUpperCase();
       if (event.kind === 'down' && limits.down) raise(now, id, `${who} IS DOWN`, 'var(--red)');
       if (event.kind === 'ship_lost' && event.who && limits.hostile) raise(now, id, `${who} LOST A SHIP TO ${event.who.toUpperCase()}`, 'var(--red)');
+    }
+    // The position hotkey: each word replaces the one before.
+    const said = view.local.spotSaid;
+    if (said && !seen.has(`spot${said.at}`)) {
+      seen.add(`spot${said.at}`);
+      if (now - said.at < FRESH) raise(now, 'spot', said.text.toUpperCase(), 'var(--cyan)');
     }
     for (const { id, name, ends } of timers) {
       if (now < ends || now - ends > FRESH || seen.has(id)) continue;

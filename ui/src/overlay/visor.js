@@ -2,25 +2,20 @@
 // game's visor HUD. Bending grows with distance from the screen's centre, so a widget in the middle
 // barely bends (both of its sides a little) and one at the edge bends hard.
 //
-// A widget is cut into thin vertical strips; each one gets the projective transform (matrix3d) that
-// maps its flat rectangle onto its slice of the cylinder. Neighbouring strips share their edges, so
-// the result reads as one smooth surface.
+// Each widget is one flat pane standing on that cylinder: a projective transform (matrix3d) puts its corners where
+// the cylinder has them. Cutting it into strips follows the bend inside a widget too (a few px, at most 5 at the default curve),
+// but their seams showed as faint lines.
 
 // Eye distance for a 90° horizontal FOV. ponytail: fixed; add a setting if the game's FOV slider
 // turns out to change how its visor bends.
 const FOV = Math.PI / 2;
-const MAX_STRIPS = 24;
-// Angle one strip may span before its kink shows.
-const STEP = 0.008;
 
 /**
- * Strips for a widget of `w`×`h` px whose layout puts it at fraction `ax`/`ay` of a `W`×`H` screen
- * (the same 0–1 that picks its anchor). `curve` is the visorCurve setting (0–0.4).
- * Returns `[{ x0, x1, matrix }]` in widget px: strip `x0..x1` is drawn with CSS `matrix`.
- * `single` keeps one strip (one copy of the content), for widgets that take input.
+ * The CSS matrix for a widget of `w`×`h` px whose layout puts it at fraction `ax`/`ay` of a `W`×`H` screen
+ * (the same 0–1 that picks its anchor); `null` when flat. `curve` is the visorCurve setting (0–0.4).
  */
-export function strips({ W, H, w, h, ax, ay, curve, single = false }) {
-  if (!curve || !w || !h || !W || !H) return [{ x0: 0, x1: w, matrix: null }];
+export function bend({ W, H, w, h, ax, ay, curve }) {
+  if (!curve || !w || !h || !W || !H) return null;
   const P = W / 2 / Math.tan(FOV / 2);
   const R = P / (2 * curve);
   const cx = W / 2;
@@ -40,22 +35,14 @@ export function strips({ W, H, w, h, ax, ay, curve, single = false }) {
     return [ax * w + (sx - axS) / am, ay * h + (sy - ayS) / am];
   };
 
-  const n = single ? 1 : Math.min(MAX_STRIPS, Math.max(1, Math.ceil(w / R / STEP)));
-  const edges = Array.from({ length: n + 1 }, (_, i) => (w * i) / n);
-  const tops = edges.map((x) => map(x, 0));
-  const bottoms = edges.map((x) => map(x, h));
+  const corners = [map(0, 0), map(w, 0), map(w, h), map(0, h)];
   // Keep the bent widget on screen, as the flat one is.
-  const all = [...tops, ...bottoms];
   const shift = (lo, hi, min, max) => (lo < min ? min - lo : hi > max ? max - hi : 0);
-  const dx = shift(Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0])), -left, W - left);
-  const dy = shift(Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1])), -top, H - top);
+  const dx = shift(Math.min(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[0])), -left, W - left);
+  const dy = shift(Math.min(...corners.map((p) => p[1])), Math.max(...corners.map((p) => p[1])), -top, H - top);
   const at = (p) => [p[0] + dx, p[1] + dy];
 
-  return edges.slice(0, n).map((x0, i) => ({
-    x0,
-    x1: edges[i + 1],
-    matrix: homography(x0, edges[i + 1], h, at(tops[i]), at(tops[i + 1]), at(bottoms[i + 1]), at(bottoms[i])),
-  }));
+  return homography(0, w, h, ...corners.map(at));
 }
 
 /** CSS matrix3d taking rectangle x0..x1 × 0..h to quad p0 p1 p2 p3 (clockwise from top left). */

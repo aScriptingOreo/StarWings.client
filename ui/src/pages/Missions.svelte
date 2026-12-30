@@ -14,6 +14,7 @@
   import { missionPack, dropsOf, percent, jump } from '../lib/missions.svelte.js';
   import { enemies, chance, groupsOf } from '../lib/fleet.js';
   import { ladder, merged, open, spanText } from '../lib/contracts.js';
+  import { nav } from '../lib/nav.svelte.js';
 
   // Contracts (missions.json, from the server), reloaded after each sync.
   let data = $derived(missionPack());
@@ -52,12 +53,16 @@
   let rank = $state('');
   let myRank = $derived(ranks.find((one) => one.id === rank));
 
-  // The game's own briefing under a card, from a file of its own, fetched when the first one opens.
+  // The game's own briefings, from a file of their own. A contract without drops shows its briefing
+  // unasked, or its card would be empty.
   let briefings = $state.raw(null);
   let briefed = $state({});
-  async function brief(mission) {
-    briefed[mission.id] = !briefed[mission.id];
-    briefings ??= await mapFile('briefings').catch(() => null);
+  const loadBriefings = async () => (briefings ??= await mapFile('briefings').catch(() => null));
+  loadBriefings();
+  const reading = (mission, drops) => briefed[mission.id] ?? Boolean(briefings && mission.about !== undefined && !drops.length);
+  function brief(mission, drops) {
+    briefed[mission.id] = !reading(mission, drops);
+    loadBriefings();
   }
   // Cards drawn so far: more print in as the list scrolls (waterfall).
   const PAGE = 24;
@@ -66,6 +71,7 @@
   // Typing only suggests; Enter (or a chip added or removed) commits the query: a short MATCHING
   // plate, then the cards reveal one by one under status plates, like pilot cards (lib/move.js).
   let query = $state(untrack(() => text));
+  nav('missions', () => ({ query, chips, onlyBlueprints, order }), (was) => (({ query, chips, onlyBlueprints, order } = was), (text = query), (limit = PAGE)));
   const reveal = revealer();
   const search = () => reveal.run(() => ((query = text), (limit = PAGE)));
   // The pack arriving after the page opened gets the same reveal.
@@ -194,12 +200,12 @@
     <Scanning />
   {:else}
   {#key reveal.round}
-  <div class="grid">
+  <div class="tile-grid">
     {#each matches.slice(0, limit) as mission, index (mission.id)}
       {@const list = drops(mission)}
       <!-- Status plate while it reveals (lib/fx.js PLATES): BLUEPRINT when it drops the searched one.
         Each card starts after the one before it, reading order (lib/move.js). -->
-      <article class="card" data-plate-kind={blueprint && list.some((drop) => drop.id === blueprint) ? 'blueprint' : 'contract'}
+      <article class="tile" data-plate-kind={blueprint && list.some((drop) => drop.id === blueprint) ? 'blueprint' : 'contract'}
         in:shown|global>
         <header>
           <h3><Rich text={mission.text.name} /></h3>
@@ -213,7 +219,11 @@
             {#if mission.times > 1}<span class="dim" title="Contracts in the game files that differ in nothing listed here">× {mission.times} alike</span>{/if}
           </div>
         </header>
-        <div class="drops">
+        <!-- The briefing takes the drops' place, so the card keeps its size. -->
+        {#if reading(mission, list)}
+          <p class="briefing fill">{#if briefings}<Rich text={briefings.texts[mission.about]?.name ?? ''} />{:else}Loading…{/if}</p>
+        {:else}
+        <div class="drops fill">
           {#each list as drop, index (index)}
             <div class="drop" class:wanted={drop.id && drop.id === blueprint}>
               {#if drop.bp}
@@ -231,6 +241,7 @@
             <div class="none">No drops</div>
           {/each}
         </div>
+        {/if}
         {#if mission.waves}
           {@const foes = enemies(mission)}
           <div class="ships">
@@ -243,10 +254,7 @@
           </div>
         {/if}
         {#if mission.about !== undefined}
-          <button class="brief" aria-expanded={Boolean(briefed[mission.id])} onclick={() => brief(mission)}>{briefed[mission.id] ? '▾' : '▸'} BRIEFING</button>
-          {#if briefed[mission.id]}
-            <p class="briefing">{#if briefings}<Rich text={briefings.texts[mission.about]?.name ?? ''} />{:else}Loading…{/if}</p>
-          {/if}
+          <button class="brief" aria-expanded={reading(mission, list)} onclick={() => brief(mission, list)}>{reading(mission, list) ? '▾' : '▸'} BRIEFING{#if !list.length}<span class="dim">{' · NO DROPS'}</span>{/if}</button>
         {/if}
         <footer>
           <div>
@@ -307,41 +315,6 @@
     color: var(--grey);
     font-size: 13px;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-    gap: 6px;
-    margin-top: 3px;
-  }
-  /* NERV card: thin frame, clipped top-right corner, 3 px accent on the left. */
-  .card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    background: var(--panel);
-    border: 1px solid rgba(255, 153, 0, 0.45);
-    border-left: 3px solid var(--orange);
-    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-    padding: 6px 10px 0;
-  }
-  .card::after {
-    content: '';
-    position: absolute;
-    top: 6px;
-    right: -4px;
-    width: 20px;
-    height: 1px;
-    background: rgba(255, 153, 0, 0.7);
-    transform: rotate(45deg);
-  }
-  h3 {
-    margin: 0 14px 2px 0;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--white);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-  }
   .variant {
     margin: -2px 14px 2px 0;
     font-size: 13px;
@@ -358,27 +331,17 @@
     letter-spacing: 0.06em;
   }
   .briefing {
-    max-height: 200px;
-    margin: 0 0 6px;
-    overflow-y: auto;
+    margin: 6px 0;
     white-space: pre-line;
     font-size: 13px;
     line-height: 1.35;
     user-select: text;
   }
-  .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 10px;
-    font-size: 12px;
-    color: var(--orange);
+  .tile-grid {
+    --tall: 2;
   }
-  /* Every drop, scrolling past about eight rows. */
   .drops {
-    flex: 1;
     margin: 6px 0;
-    max-height: 164px;
-    overflow-y: auto;
   }
   .drop {
     display: flex;
@@ -417,7 +380,11 @@
     justify-content: space-between;
     gap: 10px;
     border-top: 1px solid var(--line);
-    margin: auto -10px 0;
+    /* Two lines, so every card's rule sits at the same height. */
+    flex: none;
+    height: 42px;
+    overflow-y: auto;
+    margin: 0 -10px;
     padding: 4px 10px 5px;
     font-size: 13px;
   }
@@ -454,6 +421,9 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 6px;
+    flex: none;
+    max-height: 34px;
+    overflow-y: auto;
     margin: 0 0 6px;
     font-size: 12px;
   }

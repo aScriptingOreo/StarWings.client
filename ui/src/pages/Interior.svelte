@@ -9,7 +9,7 @@
 
   /**
    * The inside of a building (server/data/interiors.py), cut open like a doll's house: all of it, one wing,
-   * or one floor of a wing; a wing's floors can be pulled apart. Same camera and drawing as Survey.svelte.
+   * or one floor of a wing; a wing's floors can be pulled apart. Same camera and drawing as the map.
    * `shapes` come unpacked (`mesh`).
    */
   let { name, shapes, wings, onback } = $props();
@@ -81,13 +81,13 @@
   let view = $derived({ ...camera, scale: camera.scale * fit });
 
   onMount(() => {
-    stage3d = scene(canvas, { drawn, land: null, lines: [], grid: null, sea: null, shapes: shapes.map((shape) => shape && { ...drawable(shape.mesh), color: '#ff9900' }) });
+    stage3d = scene(canvas, { drawn, shapes: shapes.map((shape) => shape && { ...drawable(shape.mesh), color: '#ff9900' }) });
     failed = !stage3d;
     return () => stage3d?.end();
   });
   $effect(() => {
     if (!stage3d || !width) return;
-    stage3d.draw({ view, width, tall, half, ground: 0, contour: 0, grow: () => 1, hidden: () => false, hovered: null, bands });
+    stage3d.draw({ view, width, tall, half, bands });
   });
 
   /** A spot of a wing where it's drawn now, or null. */
@@ -138,7 +138,7 @@
     pick(wing, level ?? null, preset.has('apart'));
   });
 
-  // As in Survey: left drag turns around the spot under the pointer, right drag moves it along, the wheel zooms in on it.
+  // Left drag turns around the spot under the pointer, right drag moves it along, the wheel zooms in on it.
   let drag = $state.raw(null);
   const pointer = (event, node) => {
     const box = node.getBoundingClientRect();

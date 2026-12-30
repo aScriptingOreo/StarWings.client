@@ -23,12 +23,18 @@ pub async fn mic_devices() -> Vec<Microphone> {
         .unwrap_or_default()
 }
 
-/// Opens `device` (empty, or gone: the system's default) and answers its sample rate once it runs. `sound`
+/// Opens `device` (empty, or gone: the system's default) and answers the sample rate of what it sends once
+/// it runs: with `denoise`, 48 kHz with the noise taken out (`Clean`). `sound`
 /// then gets mono f32 samples about every 20 ms, and an empty message if the microphone is lost.
 /// Whatever was open before is closed. `turn` numbers the openings for `mic_close`.
 #[tauri::command]
-pub async fn mic_open(turn: u32, device: String, sound: Channel<Response>) -> Result<u32, String> {
-    native::open(turn, device, move |samples| {
+pub async fn mic_open(
+    turn: u32,
+    device: String,
+    denoise: bool,
+    sound: Channel<Response>,
+) -> Result<u32, String> {
+    native::open(turn, device, denoise, move |samples| {
         let bytes = samples.iter().flat_map(|sample| sample.to_le_bytes());
         let _ = sound.send(Response::new(bytes.collect::<Vec<u8>>()));
     })
@@ -43,7 +49,7 @@ pub fn mic_close(turn: u32) {
 
 #[cfg(windows)]
 mod native {
-    use super::Microphone;
+    use super::{Microphone, clean::Clean};
     use cpal::{
         ErrorKind, SampleFormat,
         traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -77,13 +83,14 @@ mod native {
     pub async fn open(
         turn: u32,
         device: String,
+        denoise: bool,
         hear: impl Fn(&[f32]) + Send + Sync + 'static,
     ) -> Result<u32, String> {
         let (stop, stopped) = mpsc::channel::<()>();
         *OPEN.lock().expect("microphone") = Some((turn, stop));
         let (ready, started) = oneshot::channel();
         // Streams stay on the thread that opened them.
-        std::thread::spawn(move || match start(&device, Arc::new(hear)) {
+        std::thread::spawn(move || match start(&device, denoise, Arc::new(hear)) {
             Ok((stream, rate)) => {
                 let _ = ready.send(Ok(rate));
                 let _ = stopped.recv(); // until `close`, or the next `open`
@@ -104,6 +111,7 @@ mod native {
 
     fn start(
         id: &str,
+        denoise: bool,
         hear: Arc<impl Fn(&[f32]) + Send + Sync + 'static>,
     ) -> Result<(cpal::Stream, u32), cpal::Error> {
         let host = cpal::default_host();
@@ -117,6 +125,7 @@ mod native {
         let (rate, channels) = (config.sample_rate(), usize::from(config.channels()).max(1));
         let lost = hear.clone();
         let mut mono = Vec::new();
+        let mut clean = denoise.then(|| Clean::new(rate));
         let stream = device.build_input_stream_raw(
             config.config(),
             config.sample_format(),
@@ -138,7 +147,16 @@ mod native {
                     _ => {} // Windows mixes in f32; the others are for odd drivers
                 }
                 if mono.len() >= rate as usize / 50 {
-                    hear(&mono);
+                    match &mut clean {
+                        // An empty message means the microphone is gone: never send one here.
+                        Some(clean) => {
+                            let out = clean.run(&mono);
+                            if !out.is_empty() {
+                                hear(&out);
+                            }
+                        }
+                        None => hear(&mono),
+                    }
                     mono.clear();
                 }
             },
@@ -152,7 +170,7 @@ mod native {
             None,
         )?;
         stream.play()?;
-        Ok((stream, rate))
+        Ok((stream, if denoise { super::clean::RATE } else { rate }))
     }
 
     /// Interleaved samples to mono, averaged.
@@ -170,6 +188,84 @@ mod native {
     }
 }
 
+/// Noise suppression for what's said (RNNoise: fans, keyboards, hiss). It works on 480 samples at 48 kHz, so
+/// other microphones are resampled to that first.
+#[cfg(windows)]
+mod clean {
+    use nnnoiseless::DenoiseState;
+    pub const RATE: u32 = 48_000;
+    const FRAME: usize = DenoiseState::FRAME_SIZE;
+    const HALF: usize = 16; // samples either side that make a resampled one
+
+    pub struct Clean {
+        state: Box<DenoiseState<'static>>,
+        /// Input samples per output sample.
+        step: f64,
+        raw: Vec<f32>,
+        /// Where in `raw` the next sample lies.
+        at: f64,
+        held: Vec<f32>,
+        first: bool,
+    }
+
+    impl Clean {
+        pub fn new(rate: u32) -> Self {
+            Clean {
+                state: DenoiseState::new(),
+                step: f64::from(rate) / f64::from(RATE),
+                raw: vec![0.; HALF - 1],
+                at: (HALF - 1) as f64,
+                held: Vec::new(),
+                first: true,
+            }
+        }
+
+        /// What is ready of `samples` and those before them.
+        pub fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+            self.raw.extend_from_slice(samples);
+            // Each sample from those around its spot, weighed by a windowed sinc; going down, the sinc also
+            // takes out what the new rate can't hold.
+            let cut = self.step.recip().min(1.);
+            while (self.at as usize) + HALF < self.raw.len() {
+                let (i, t) = (self.at as usize, self.at.fract());
+                let (mut sum, mut all) = (0., 0.);
+                for (near, &one) in self.raw[i + 1 - HALF..=i + HALF].iter().enumerate() {
+                    let far = near as f64 + 1. - HALF as f64 - t;
+                    let turn = std::f64::consts::PI * far * cut;
+                    let sinc = if turn == 0. { 1. } else { turn.sin() / turn };
+                    let weight =
+                        sinc * (0.5 + 0.5 * (std::f64::consts::PI * far / HALF as f64).cos());
+                    sum += weight * f64::from(one);
+                    all += weight;
+                }
+                self.held.push((sum / all) as f32);
+                self.at += self.step;
+            }
+            let used = (self.at as usize + 1 - HALF).min(self.raw.len());
+            self.raw.drain(..used);
+            self.at -= used as f64;
+
+            let mut out = Vec::new();
+            let (mut frame, mut heard) = ([0.; FRAME], [0.; FRAME]);
+            let mut whole = self.held.chunks_exact(FRAME);
+            for chunk in &mut whole {
+                // It counts in 16-bit steps.
+                for (to, from) in frame.iter_mut().zip(chunk) {
+                    *to = from * 32_768.;
+                }
+                self.state.process_frame(&mut heard, &frame);
+                // The first one fades in with a click.
+                if !std::mem::take(&mut self.first) {
+                    out.extend(heard.iter().map(|one| (one / 32_768.).clamp(-1., 1.)));
+                }
+            }
+            let rest = whole.remainder().len();
+            self.held.drain(..self.held.len() - rest);
+            out
+        }
+    }
+}
+
 // ponytail: Windows only, like the game. Linux listens; talking there needs ALSA in the build.
 #[cfg(not(windows))]
 mod native {
@@ -180,6 +276,7 @@ mod native {
     pub async fn open(
         _: u32,
         _: String,
+        _: bool,
         _: impl Fn(&[f32]) + Send + Sync + 'static,
     ) -> Result<u32, String> {
         Err("Talking works on Windows only for now. You can listen.".into())
@@ -193,6 +290,31 @@ mod tests {
         sync::{Arc, Mutex},
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn noise_goes_and_every_rate_comes_out_at_48k() {
+        for rate in [16_000, 44_100, 48_000, 96_000] {
+            let mut clean = super::clean::Clean::new(rate);
+            // Two seconds of a fan's rumble, a fiftieth of a second at a time.
+            let (mut seed, mut low) = (1_u32, 0.);
+            let (mut out, mut loud) = (Vec::new(), 0.);
+            for _ in 0..100 {
+                let hiss: Vec<f32> = (0..rate / 50)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        low += ((seed >> 16) as f32 / 65_536. - 0.5 - low) * 1500. / rate as f32;
+                        low
+                    })
+                    .collect();
+                loud += hiss.iter().map(|one| one * one).sum::<f32>() / hiss.len() as f32 / 100.;
+                out.extend(clean.run(&hiss));
+            }
+            assert!(out.len().abs_diff(96_000) < 1500, "{rate}: {}", out.len());
+            let late = &out[48_000..];
+            let left = late.iter().map(|one| one * one).sum::<f32>() / late.len() as f32;
+            assert!(left < loud / 10., "{rate}: {left} of {loud}");
+        }
+    }
 
     #[test]
     fn channels_mix_to_mono() {
@@ -219,7 +341,7 @@ mod tests {
             let heard = Arc::new(Mutex::new((0, None)));
             let count = heard.clone();
             let asked = Instant::now();
-            let rate = native::open(turn, String::new(), move |samples| {
+            let rate = native::open(turn, String::new(), true, move |samples| {
                 let mut heard = count.lock().unwrap();
                 heard.0 += samples.len();
                 heard.1.get_or_insert(Instant::now());

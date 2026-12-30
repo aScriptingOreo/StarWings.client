@@ -1,6 +1,9 @@
 <script>
   import Status from '../hud/Status.svelte';
   import Tag from '../hud/Tag.svelte';
+  import Grip from '../hud/Grip.svelte';
+  import Rail from '../hud/Rail.svelte';
+  import Split from '../hud/Split.svelte';
   import Feed from '../hud/Feed.svelte';
   import Chat from '../hud/Chat.svelte';
   import { app, nameOf, setSettings, remembered, remember } from '../lib/store.svelte.js';
@@ -19,31 +22,23 @@
   );
   let hostiles = $derived(killers(feed));
 
-  let width = $state(remembered('intelWidth', 320));
+  const [WIDTH, HEIGHT] = [320, 220];
+  let width = $state(remembered('intelWidth', WIDTH));
   $effect(() => remember('intelWidth', width));
-  let height = $state(remembered('intelHeight', 220));
+  let height = $state(remembered('intelHeight', HEIGHT));
   $effect(() => remember('intelHeight', height));
-  // The grip sits on the edge facing the page: dragging it toward the page grows the drawer.
-  function resize(event) {
-    const start = bottom ? event.clientY : event.clientX;
-    const from = bottom ? height : width;
-    const move = (moved) => {
-      const grown = from + start - (bottom ? moved.clientY : moved.clientX);
-      if (bottom) height = Math.min(600, Math.max(140, grown));
-      else width = Math.min(640, Math.max(220, grown));
-    };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  }
+  // Never more than most of the window, also when it was saved in a bigger one.
+  let room = $state({ x: innerWidth, y: innerHeight });
+  const fit = (px) => Math.round(Math.max(bottom ? 140 : 240, Math.min(px, bottom ? room.y - 260 : room.x - 420)));
+  let size = $derived(fit(bottom ? height : width));
+  const resize = (px) => (bottom ? (height = fit(px)) : (width = fit(px)));
 </script>
 
+<svelte:window onresize={() => (room = { x: innerWidth, y: innerHeight })} />
+
 {#if open}
-  <aside class="open" class:bottom style:width={bottom ? null : `${width}px`} style:height={bottom ? `${height}px` : null}>
-    <div class="grip" onpointerdown={resize} role="separator" aria-orientation={bottom ? 'horizontal' : 'vertical'}></div>
+  <Grip back flat={bottom} label="Resize intel" size={() => size} onsize={resize} onreset={() => resize(bottom ? HEIGHT : WIDTH)} />
+  <aside style:width={bottom ? null : `${size}px`} style:height={bottom ? `${size}px` : null}>
     <div class="panel">
       <div class="title">
         <Tag text="INTEL" color="var(--red)" size={13} />
@@ -52,7 +47,11 @@
           <svg viewBox="-6 -7 12 14" class:down={bottom}><polyline points="-3,-6 3,0 -3,6" /></svg>
         </button>
       </div>
+      <!-- Feed and chat: over each other, or side by side when docked under the wings. -->
       <div class="body">
+      {#key bottom}
+      <Split id={bottom ? 'intel-wide' : 'intel'} flat={!bottom} start={bottom ? 480 : 190} min={bottom ? 300 : 110} rest={bottom ? 260 : 80} end>
+      {#snippet first()}
       <div class="scroll">
         {#if entries.length}
           <Feed {entries} bare />
@@ -68,16 +67,15 @@
           <Status label="EVENTS" value="NONE YET" color="var(--grey)" />
         {/if}
       </div>
-      <div class="chat"><Chat wing={commsSource(view)} input max={50} /></div>
+      {/snippet}
+      {#snippet second()}<div class="chat"><Chat wing={commsSource(view)} input max={50} /></div>{/snippet}
+      </Split>
+      {/key}
       </div>
     </div>
   </aside>
 {:else}
-  <button class="rail" class:bottom title="Show intel" onclick={() => setSettings({ intelOpen: true })}>
-    <svg viewBox="-6 -7 12 14" class:up={bottom}><polyline points="3,-6 -3,0 3,6" /></svg>
-    <span class:vertical={!bottom} class="name">INTEL</span>
-    {#if feed.length}<span class="count">{feed.length}</span>{/if}
-  </button>
+  <Rail title="INTEL" color="var(--red)" count={feed.length || null} back={!bottom} flat={bottom} onclick={() => setSettings({ intelOpen: true })} />
 {/if}
 
 <style>
@@ -86,27 +84,6 @@
     flex: none;
     display: flex;
     min-height: 0;
-    padding-left: 4px;
-  }
-  .grip {
-    position: absolute;
-    left: -2px;
-    top: 0;
-    bottom: 0;
-    width: 6px;
-    cursor: ew-resize;
-  }
-  aside.bottom {
-    padding: 4px 0 0;
-  }
-  .bottom .grip {
-    left: 0;
-    right: 0;
-    top: -2px;
-    bottom: auto;
-    width: auto;
-    height: 6px;
-    cursor: ns-resize;
   }
   .panel {
     flex: 1;
@@ -133,28 +110,21 @@
     flex: 1;
     min-height: 0;
     display: flex;
-    flex-direction: column;
   }
-  /* Docked under the wings: feed left, chat right. */
-  .bottom .body {
-    flex-direction: row;
-    gap: 10px;
-  }
-  .bottom .chat {
-    flex: 0 1 45%;
-    max-height: none;
-    margin-top: 0;
+  .body > :global(.split) {
+    flex: 1;
   }
   .scroll {
-    flex: 1;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 3px;
   }
-  .chat {
-    margin-top: 6px;
-    max-height: 45%;
+  /* Never taller than the window: its handle sits in the middle. */
+  .body :global(.grip svg) {
+    top: auto;
+    bottom: auto;
+  }
+  .body :global(.pane) {
     overflow-y: auto;
   }
   .chat :global(.chat) {
@@ -174,6 +144,9 @@
     stroke: var(--orange);
     stroke-width: 1.5;
   }
+  svg.down {
+    rotate: 90deg;
+  }
   .chevron,
   .chevron:active {
     padding: 2px 5px;
@@ -182,48 +155,5 @@
   }
   .chevron:hover {
     background: rgba(255, 153, 0, 0.25);
-  }
-  .rail,
-  .rail:active {
-    flex: none;
-    width: 28px;
-    margin-left: 4px;
-    padding: 10px 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    background: var(--background);
-    border: none;
-    border-left: 3px solid var(--red);
-  }
-  .rail.bottom,
-  .rail.bottom:active {
-    width: auto;
-    height: 26px;
-    margin: 4px 0 0;
-    padding: 0 10px;
-    flex-direction: row;
-  }
-  svg.down {
-    rotate: 90deg;
-  }
-  svg.up {
-    rotate: 90deg;
-  }
-  .rail:hover {
-    background: var(--panel);
-  }
-  .name {
-    color: var(--red);
-    font-size: 13px;
-    letter-spacing: 2px;
-  }
-  .vertical {
-    writing-mode: vertical-rl;
-  }
-  .count {
-    color: var(--white);
-    font-size: 12px;
   }
 </style>

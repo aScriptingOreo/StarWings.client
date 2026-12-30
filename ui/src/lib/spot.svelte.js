@@ -17,7 +17,11 @@ export function followSpot() {
   if (!map) return;
   const named = resolve(map, presence.placeCode, { jurisdiction: presence.jurisdiction });
   const system = named?.system ?? systemOf(presence.placeCode);
-  const finish = (text) => ((done = spot.at), (said = text));
+  const finish = (text) => {
+    done = spot.at;
+    said = text;
+    call('say_spot', { text: text || 'Position set' });
+  };
   if (!system) return finish("The game hasn't named your star system yet");
   const body = over(map, system, spot.point);
   const starts = remembered('days', {});

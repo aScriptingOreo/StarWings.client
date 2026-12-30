@@ -1,5 +1,5 @@
-// The survey view's data (pages/Survey.svelte): a place's parts and their meshes from its map file, the
-// ground under them, its contour lines. Metres: x east, y north, z up from the place. Checked by
+// What stands at a place on the MAP: its parts and their meshes from its map file, and the ground under them.
+// Metres: x east, y north, z up from the place. Checked by
 // `node ui/src/lib/site.check.js`.
 import { project, unproject } from './map.js';
 
@@ -85,39 +85,8 @@ export function tiles(rows) {
   return out;
 }
 
-/** A body's relief (server/data/surfaces.py): `size` across and down, `metres` above its radius, north to south from longitude 0. */
-export async function relief({ size, low, step, data }) {
-  const bytes = await inflate(data);
-  const count = size[0] * size[1];
-  const metres = new Float32Array(count);
-  let at = 0;
-  for (let index = 0; index < count; index++) {
-    at = (at + bytes[index] + 256 * bytes[count + index]) & 0xffff;
-    metres[index] = at * step + low;
-  }
-  return { size, metres };
-}
-
-/** Metres above the radius toward `unit`, from a body's relief; 0 without one. */
-export function heightAt(skin, [x, y, z]) {
-  if (!skin) return 0;
-  const [across, down] = skin.size;
-  const u = ((Math.atan2(y, x) / (2 * Math.PI) + 1) % 1) * across;
-  const v = (0.5 - Math.asin(Math.max(-1, Math.min(1, z))) / Math.PI) * down;
-  const [left, top] = [Math.floor(u), Math.floor(v)];
-  const at = (column, row) => skin.metres[Math.min(down - 1, row) * across + (column % across)];
-  const mix = (a, b, part) => a + (b - a) * part;
-  return mix(mix(at(left, top), at(left + 1, top), u - left), mix(at(left, top + 1), at(left + 1, top + 1), u - left), v - top);
-}
-
-/** The edge of a place's ground (`rows`) hung down `deep` metres, so it closes against the planet around it. */
-export function skirt(rows, deep) {
-  const lines = [rows[0], rows.at(-1), rows.map((row) => row[0]), rows.map((row) => row.at(-1))];
-  const low = ([x, y, z]) => [x, y, z - deep];
-  return lines.flatMap((line) => line.slice(1).flatMap((point, index) => [[line[index], point, low(point)], [line[index], low(point), low(line[index])]]));
-}
-
-async function inflate(data) {
+/** Deflated base64 → bytes. */
+export async function inflate(data) {
   const packed = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
   return new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
 }
@@ -145,7 +114,7 @@ export async function unpack({ low, step, count: [corners, triangles], data }) {
   return { points, faces };
 }
 
-/** What a shape can be: how the survey lists it, and its colour. */
+/** What a shape can be: what it's called, and its colour. */
 export const KINDS = {
   building: ['BUILDINGS', '#ff9900'],
   pad: ['LANDING', '#39ff14'],
@@ -280,19 +249,6 @@ export function boxOf(part, { low, size }) {
   return out;
 }
 
-const median = (values) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-};
-
-/** The parts most of a place stands among, without a wind turbine or a gun far outside it (`middle` and `width` set). */
-export function crowd(parts) {
-  const at = [0, 1].map((axis) => median(parts.map((part) => part.middle[axis])));
-  const away = (part) => Math.hypot(part.middle[0] - at[0], part.middle[1] - at[1]) - part.width / 2;
-  const most = parts.map(away).sort((a, b) => a - b)[Math.floor(parts.length * 0.75)];
-  return parts.filter((part) => away(part) <= Math.max(60, most * 2.5));
-}
-
 /**
  * Where a camera turned by `tilt` looks to have all of `seen` in the middle: `[part, band]`, a band (`low` to `high`,
  * drawn `lift` higher) cutting what's counted, or null. By what is really there, not the boxes around it, which are
@@ -327,120 +283,6 @@ export function extent(boxes) {
   const low = [0, 1, 2].map((axis) => boxes.reduce((least, box) => Math.min(least, box.low[axis]), Infinity));
   const high = [0, 1, 2].map((axis) => boxes.reduce((most, box) => Math.max(most, box.high[axis]), -Infinity));
   return { middle: low.map((value, axis) => (value + high[axis]) / 2), half: Math.max(30, Math.max(...low.map((value, axis) => high[axis] - value)) * 0.53) };
-}
-
-/** The circle through three points: `[x, y, radius²]`. */
-function circle(a, b, c) {
-  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-  const [sa, sb, sc] = [a, b, c].map(([x, y]) => x * x + y * y);
-  const x = (sa * (b[1] - c[1]) + sb * (c[1] - a[1]) + sc * (a[1] - b[1])) / d;
-  const y = (sa * (c[0] - b[0]) + sb * (a[0] - c[0]) + sc * (b[0] - a[0])) / d;
-  return [x, y, (a[0] - x) ** 2 + (a[1] - y) ** 2];
-}
-
-/** Height of a triangle's plane at a spot, or null outside it. */
-function heightIn([a, b, c], x, y) {
-  const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-  const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
-  const v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
-  if (!(u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9)) return null;
-  return u * a[2] + v * b[2] + (1 - u - v) * c[2];
-}
-
-/**
- * The ground over ±`half` as triangles, from where the placed things stand (the game's own terrain can't
- * be read: it's generated from tiles): a corner only where the height differs by more than `detail`
- * metres from what's there already. Null with too few things. Things well off their neighbours' level
- * (on a roof, in a pit) don't count.
- */
-export function ground(parts, half, detail = 0.7) {
-  // Only modules themselves: what's inside them can be floors up.
-  const inside = parts.filter((part) => part.floor === part.z && Math.max(Math.abs(part.x), Math.abs(part.y)) < half * 0.98);
-  if (inside.length < 6) return null;
-  const spots = inside
-    .filter((part) => {
-      const near = inside
-        .map((other) => [Math.hypot(other.x - part.x, other.y - part.y), other.z])
-        .sort((a, b) => a[0] - b[0])
-        .slice(0, 7);
-      return Math.abs(part.z - median(near.map(([, z]) => z))) < 12;
-    })
-    .map(({ x, y, z }) => ({ at: [x, y, z], triangle: null, off: 0 }));
-  if (spots.length < 6) return null;
-  const around = (x, y) => {
-    let sum = 0;
-    let weight = 0;
-    for (const { at } of spots) {
-      const w = 1 / ((at[0] - x) ** 2 + (at[1] - y) ** 2 + 1);
-      sum += w * at[2];
-      weight += w;
-    }
-    return sum / weight;
-  };
-  const corner = (x, y) => [x * half, y * half, around(x * half, y * half)];
-  const [a, b, c, d] = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
-  const make = (...points) => ({ points, circle: circle(...points) });
-  let triangles = [make(a, b, c), make(a, c, d)];
-  const settle = (spot, among) => {
-    spot.triangle = among.find(({ points }) => heightIn(points, spot.at[0], spot.at[1]) !== null) ?? null;
-    spot.off = spot.triangle ? Math.abs(heightIn(spot.triangle.points, spot.at[0], spot.at[1]) - spot.at[2]) : 0;
-  };
-  for (const spot of spots) settle(spot, triangles);
-  /** Adds a corner: the triangles whose circle holds it make room (Bowyer–Watson). */
-  const insert = (point) => {
-    const out = new Set(triangles.filter(({ circle: [x, y, r] }) => (point[0] - x) ** 2 + (point[1] - y) ** 2 < r * (1 - 1e-9)));
-    const sides = [];
-    for (const { points } of out) {
-      for (let side = 0; side < 3; side++) {
-        const [from, to] = [points[side], points[(side + 1) % 3]];
-        const back = sides.findIndex(([f, t]) => f === to && t === from);
-        if (back >= 0) sides.splice(back, 1);
-        else sides.push([from, to]);
-      }
-    }
-    // A side the corner lies on (the border's) makes no triangle.
-    const flat = ([f, t]) => Math.abs((t[0] - f[0]) * (point[1] - f[1]) - (point[0] - f[0]) * (t[1] - f[1])) < 1e-6 * half;
-    const made = sides.filter((side) => !flat(side)).map(([from, to]) => make(from, to, point));
-    triangles = [...triangles.filter((triangle) => !out.has(triangle)), ...made];
-    for (const spot of spots) if (!spot.triangle || out.has(spot.triangle)) settle(spot, made);
-  };
-  for (const [x, y] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) insert(corner(x, y));
-  // ponytail: one corner at a time over every spot, fine for the ~850 of the largest place
-  for (let count = 0; count < 160; count++) {
-    const worst = spots.reduce((most, spot) => (spot.off > most.off ? spot : most));
-    if (worst.off < detail) break;
-    insert(worst.at);
-    worst.off = 0;
-  }
-  return triangles.map(({ points }) => points);
-}
-
-/** Contour spacing that gives a readable handful of lines. */
-export function spacing(triangles) {
-  let [low, high] = [Infinity, -Infinity];
-  for (const points of triangles) for (const [, , z] of points) [low, high] = [Math.min(low, z), Math.max(high, z)];
-  const span = high - low;
-  return [1, 2, 5, 10, 20, 50, 100].find((metres) => span / metres <= 24) ?? 200;
-}
-
-/** Contour segments `[[x, y, z], [x, y, z]]` every `every` metres. */
-export function contours(triangles, every) {
-  const out = [];
-  for (const points of triangles) {
-    const levels = points.map((point) => point[2]);
-    for (let level = Math.ceil(Math.min(...levels) / every) * every; level <= Math.max(...levels); level += every) {
-      const cuts = [];
-      for (let side = 0; side < 3; side++) {
-        const a = points[side];
-        const b = points[(side + 1) % 3];
-        if (a[2] < level === b[2] < level) continue;
-        const part = (level - a[2]) / (b[2] - a[2]);
-        cuts.push([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, level]);
-      }
-      if (cuts.length === 2) out.push(cuts);
-    }
-  }
-  return out;
 }
 
 /** A round length for a scale bar about `metres` long. */

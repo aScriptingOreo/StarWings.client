@@ -1,12 +1,13 @@
 <script>
   import Tag from '../hud/Tag.svelte';
   import Row from '../hud/Row.svelte';
-  import Cards from '../hud/Cards.svelte';
   import Notice from '../hud/Notice.svelte';
+  import { appear, vanish } from '../lib/move.js';
   import { app } from '../lib/store.svelte.js';
 
-  /** You plus wingmates in game, one line each (or full cards when "Detailed overlay" is on). */
+  /** You plus wingmates in game, one row each. */
   let { background } = $props();
+  const born = performance.now(); // tells `appear` a wingmate joining from this widget mounting
 
   let view = $derived(app.view);
   let org = $derived(view.activeOrg);
@@ -19,13 +20,13 @@
   // The overlay is for flying: you, plus wingmates in game sending telemetry, in your own wing.
   let people = $derived.by(() => {
     const people = view.local.hud
-      ? [{ key: 'you', name: 'YOU', hud: view.local.hud, status: '', presence: view.local.presence }]
+      ? [{ key: 'you', name: 'YOU', hud: view.local.hud, presence: view.local.presence }]
       : [];
     if (wing?.connection === 'connected') {
       for (const member of wing.members) {
         if (member.memberId === view.ownId || !member.connected || !member.hud) continue;
         if (wing.orgView && member.wingId !== org?.wingId) continue;
-        people.push({ key: member.memberId, name: member.displayName, hud: member.hud, status: '', presence: member.presence, stale: member.stale });
+        people.push({ key: member.memberId, name: member.displayName, hud: member.hud, presence: member.presence, stale: member.stale });
       }
     }
     return people;
@@ -42,15 +43,14 @@
       <span class="linked" style:color={linked > 0 ? 'var(--green)' : 'var(--grey)'}>{linked} LINKED</span>
     {/if}
   </div>
-  {#if view.settings.overlayDetailed}
-    <Cards {people} {background} column appearing />
-  {:else}
-    {#each people as person (person.key)}
+  <!-- Out is local: the widget unmounting never lingers. -->
+  {#each people as person (person.key)}
+    <div class="pilot" data-key={person.key} data-plate-kind="ingame" in:appear|global={{ key: person.key, born }} out:vanish={{ key: person.key }}>
       <!-- Your own row never warns about your own shard. -->
-      <Row name={person.name} hud={person.hud} presence={person.presence} {background}
+      <Row id={person.key} name={person.name} hud={person.hud} presence={person.presence} {background} detailed={view.settings.overlayDetailed}
         myShard={person.key === 'you' ? null : view.local.presence.shard} stale={person.stale} />
-    {/each}
-  {/if}
+    </div>
+  {/each}
   {#if wing && wing.connection !== 'connected'}
     <Notice text="WING LINK UNAVAILABLE" color="var(--red)" {background} />
   {:else if wing && !wing.members.length}
@@ -61,8 +61,11 @@
 <style>
   .wing {
     width: max-content;
-    min-width: 280px;
     max-width: 1100px;
+  }
+  .pilot {
+    width: max-content;
+    position: relative; /* for the plates */
   }
   .header {
     display: flex;

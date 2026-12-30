@@ -1,0 +1,72 @@
+import { app, liveFile, mapFile, orgFleet, setSettings, told } from './store.svelte.js';
+import { index } from './finder.js';
+import { fleetOf, shopsFor } from './vehicles.js';
+import { sharing } from './marks.js';
+
+/**
+ * What VEHICLES and FLEET both work on. Call it while a component starts: every ship and ground vehicle
+ * (`list`, vehicles.json), every ship module (`parts`, right after), where each sells in game (`shops`, from
+ * FINDER's data), your owned marks (`fleet`, in settings) and what the org's members shared (`shared`).
+ */
+export function garage() {
+  let list = $state.raw(null);
+  let parts = $state.raw(null);
+  let loading = $state(true);
+  let version = $derived(app.view.dataVersion);
+  $effect(() => {
+    const now = version;
+    loading = true;
+    mapFile('vehicles')
+      .then((file) => {
+        if (now !== version) return;
+        list = file?.vehicles ?? null;
+        // Packs from before loadouts name no parts file: nothing to wait for.
+        if (file?.parts) mapFile(...file.parts).then((pack) => now === version && (parts = pack?.parts ?? null));
+        else if (file) parts = {};
+      })
+      .catch((error) => console.error('vehicles', error))
+      .finally(() => now === version && (loading = false));
+  });
+
+  let finder = $state.raw(null);
+  $effect(() => {
+    liveFile('finder')
+      .then((data) => data?.shops && (finder = index(data)))
+      .catch((error) => console.error('finder', error));
+  });
+  let shops = $derived(shopsFor(finder, list));
+
+  let fleet = $derived(fleetOf(app.view?.settings));
+  // Read when the page opens and after each share; members of this org only.
+  let org = $derived(app.view?.session && app.view?.activeOrg ? app.view.activeOrg : null);
+  let shared = $state.raw(null);
+  let shareError = $state('');
+  const share = (next) =>
+    orgFleet(next)
+      .then((answer) => ((shared = answer), (shareError = '')))
+      .catch((error) => (shareError = told(error)));
+  $effect(() => {
+    shared = null;
+    if (org?.orgId) share(null);
+  });
+  let sharingNow = $derived(sharing(shared));
+
+  return {
+    get list() { return list; },
+    get parts() { return parts; },
+    get loading() { return loading; },
+    get finder() { return finder; },
+    get shops() { return shops; },
+    get fleet() { return fleet; },
+    get org() { return org; },
+    get shared() { return shared; },
+    get shareError() { return shareError; },
+    get sharing() { return sharingNow; },
+    /** Your owned marks, replaced; the org sees it at once if you share. */
+    set(next) {
+      setSettings({ fleet: next });
+      if (sharingNow) share(next);
+    },
+    share: (on) => share(on ? fleet : {}),
+  };
+}

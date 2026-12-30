@@ -1,11 +1,17 @@
 // Marks members share with their org: vehicles they own, blueprints they own or want.
+import { base } from './garage.js';
 import { plain } from './markup.js';
 
-/** Who in the org marked each id: id -> `[{ id, name, how, you }]`, from `orgFleet` / `orgBlueprints` (lib/store.svelte.js). */
+/** Who in the org marked each id: id -> `[{ id, name, how, count, you }]` (`count`: how many of it, lib/garage.js), from `orgFleet` / `orgBlueprints` (lib/store.svelte.js). */
 export function owners(shared, field) {
   const out = {};
   for (const member of shared?.members ?? []) {
-    for (const [id, how] of Object.entries(member[field])) (out[id] ??= []).push({ id: member.discordId, name: member.name, how, you: member.discordId === shared.you });
+    for (const [key, how] of Object.entries(member[field])) {
+      const list = (out[base(key)] ??= []);
+      const known = list.find((one) => one.id === member.discordId);
+      if (known) known.count += 1;
+      else list.push({ id: member.discordId, name: member.name, how, count: 1, you: member.discordId === shared.you });
+    }
   }
   return out;
 }

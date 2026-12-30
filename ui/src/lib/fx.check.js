@@ -18,4 +18,14 @@ await wait(60);
 assert.equal(change('a', pilot(95, { mode: 'eva' })), 'mode', 'status plates win');
 await wait(60);
 assert.equal(change('a', pilot(null, { inGame: false })), null, 'leaving the game is not damage');
+
+assert.equal(change('b', pilot(60, { life: null })), null);
+await wait(60);
+assert.equal(change('b', pilot(0, { life: 'Downed', mode: 'eva' })), 'down', 'going down beats damage and mode');
+await wait(60);
+assert.equal(change('b', pilot(0, { life: 'Dead', mode: 'eva' })), 'down', 'downed, then dead');
+await wait(60);
+assert.equal(change('b', pilot(100, { life: null, mode: 'eva' })), 'up');
+await wait(60);
+assert.equal(change('b', pilot(90, { life: null, mode: 'eva' })), 'hurt');
 console.log('health cues ok');

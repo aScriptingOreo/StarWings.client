@@ -73,9 +73,10 @@ export function resolve(map, code, { jurisdiction, system } = {}) {
 export const systemOf = (code) => /^(stanton|pyro|nyx) system$/i.exec(code ?? '')?.[1].toLowerCase() ?? null;
 
 /**
- * Orthographic view of `point` for a camera `{ target, yaw, pitch, scale }` (px per metre):
+ * View of `point` for a camera `{ target, yaw, pitch, scale }` (px per metre at the target's depth):
  * `x` right, `y` down, from the middle of the view; `depth` toward the viewer, all in px.
- * Pitch π/2 looks straight down on the system's plane, 0 looks along it.
+ * Pitch π/2 looks straight down on the system's plane, 0 looks along it. With `focal` (px) the view is in
+ * perspective, the eye that far before the target; what's behind the eye lands far off the view.
  */
 export function project(camera, point) {
   const dx = point[0] - camera.target[0];
@@ -87,12 +88,26 @@ export function project(camera, point) {
   const y = dx * sin + dy * cos;
   const up = Math.sin(camera.pitch);
   const along = Math.cos(camera.pitch);
-  return { x: x * camera.scale, y: -(y * up + dz * along) * camera.scale, depth: (dz * up - y * along) * camera.scale };
+  const over = y * up + dz * along;
+  const [c, s] = [Math.cos(camera.roll ?? 0), Math.sin(camera.roll ?? 0)];
+  const depth = (dz * up - y * along) * camera.scale;
+  const near = nearer(camera, depth);
+  if (near === null) return { x: GONE, y: GONE, depth };
+  return { x: (x * c - over * s) * camera.scale * near, y: -(over * c + x * s) * camera.scale * near, depth };
+}
+const GONE = 1e7;
+/** How much bigger `depth` (px toward the viewer) makes things; null at or behind the eye. */
+function nearer({ focal }, depth) {
+  if (!focal) return 1;
+  return depth < focal * 0.98 ? focal / (focal - depth) : null;
 }
 
 /** The point `project` shows at `spot`. */
 export function unproject(camera, spot) {
-  const [right, over, near] = [spot.x, -spot.y, spot.depth].map((value) => value / camera.scale);
+  const bigger = nearer(camera, spot.depth) ?? 1;
+  const [wide, tall, near] = [spot.x / bigger, -spot.y / bigger, spot.depth].map((value) => value / camera.scale);
+  const [c, s] = [Math.cos(camera.roll ?? 0), Math.sin(camera.roll ?? 0)];
+  const [right, over] = [wide * c + tall * s, tall * c - wide * s];
   const up = Math.sin(camera.pitch);
   const along = Math.cos(camera.pitch);
   const ahead = over * up - near * along;
@@ -108,12 +123,87 @@ export function anchored(camera, point, spot) {
 }
 
 const RADIAN = Math.PI / 180;
+
+/** Gas giants: their clouds are nothing to get hold of (Orison floats 79 km over Crusader's). Nothing in the files says which. */
+export const GAS = new Set(['stanton2', 'pyro5']);
+/** 0 with a body (its radius `px` on screen) no bigger than the view's `half`, 1 from twice that: how much being near it holds the camera. */
+export const closeness = (px, half) => Math.min(1, Math.max(0, Math.log2(px / half)));
+/** A camera's directions in the system: to the viewer, and the screen's right and up without its `roll`. */
+function facings({ yaw, pitch }) {
+  const [cos, sin, up, along] = [Math.cos(yaw), Math.sin(yaw), Math.sin(pitch), Math.cos(pitch)];
+  return { toward: [-sin * along, -cos * along, up], right: [cos, -sin, 0], over: [sin * up, cos * up, along] };
+}
+/**
+ * `camera` turned by `turn` (like its yaw) and tipped by `tilt` as someone standing on the ground there would have it,
+ * whose way up is `up`: it goes round that line, stays above the ground and has it upright on the screen (`roll`). `close`
+ * 0 to 1 is how much the ground holds it: none far off, where the camera turns about the system's own axis.
+ */
+export function footed(camera, up, close, turn = 0, tilt = 0) {
+  if (!close) return { ...camera, yaw: camera.yaw + turn, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, camera.pitch + tilt)), roll: 0 };
+  const { toward, right, over } = facings(camera);
+  const [c, s] = [Math.cos(camera.roll ?? 0), Math.sin(camera.roll ?? 0)];
+  const screen = over.map((value, axis) => value * c + right[axis] * s);
+  const high = Math.max(-1, Math.min(1, dot(toward, up)));
+  // Ahead along the ground: away from the viewer, or the top of the screen when looking straight down.
+  let ahead = toward.map((value, axis) => screen[axis] * Math.max(0, high) - value);
+  ahead = ahead.map((value, axis) => value - dot(ahead, up) * up[axis]);
+  ahead = Math.hypot(...ahead) < 1e-6 ? level(up).north : unit(ahead);
+  const aside = [up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2], up[0] * ahead[1] - up[1] * ahead[0]];
+  ahead = ahead.map((value, axis) => value * Math.cos(turn) - aside[axis] * Math.sin(turn));
+  const min = -Math.PI / 2 + close * (Math.PI / 2 + 0.2);
+  const rise = Math.max(min, Math.min(Math.PI / 2, Math.asin(high) + tilt));
+  const [x, y, z] = ahead.map((value, axis) => up[axis] * Math.sin(rise) - value * Math.cos(rise));
+  const turned = { ...camera, yaw: Math.atan2(-x, -y), pitch: Math.asin(Math.max(-1, Math.min(1, z))) };
+  const upright = up.map((value, axis) => value * Math.cos(rise) + ahead[axis] * Math.sin(rise));
+  const now = facings(turned);
+  return { ...turned, roll: Math.atan2(dot(upright, now.right), dot(upright, now.over)) * close };
+}
 /** The spot of a body's surface (`place` with a `radius`) under `spot` on the screen, from its middle. Null beside it. */
 export function touch(camera, place, spot) {
-  const middle = project(camera, place.at);
-  const near = (place.radius * camera.scale) ** 2 - (spot.x - middle.x) ** 2 - (spot.y - middle.y) ** 2;
-  if (near < 0) return null;
-  return unproject(camera, { ...spot, depth: middle.depth + Math.sqrt(near) }).map((value, axis) => value - place.at[axis]);
+  const middle = project({ ...camera, focal: 0 }, place.at);
+  const radius = place.radius * camera.scale;
+  const from = (depth) => unproject(camera, { ...spot, depth }).map((value, axis) => value - place.at[axis]);
+  if (!camera.focal) {
+    const near = radius ** 2 - (spot.x - middle.x) ** 2 - (spot.y - middle.y) ** 2;
+    return near < 0 ? null : from(middle.depth + Math.sqrt(near));
+  }
+  // The line from the eye through the spot: `t` of the way from the eye to the target's depth.
+  const way = [spot.x, spot.y, -camera.focal];
+  const eye = [-middle.x, -middle.y, camera.focal - middle.depth];
+  const [a, b, c] = [dot(way, way), dot(way, eye), dot(eye, eye) - radius ** 2];
+  const under = b * b - a * c;
+  const t = (-b - Math.sqrt(under)) / a;
+  return under < 0 || t <= 0 ? null : from(camera.focal * (1 - t));
+}
+
+/** `camera` with its target as deep as `point`, seeing the very same picture: what's turned about or zoomed on. */
+export function focused(camera, point) {
+  if (!camera.focal) return camera;
+  const { depth } = project(camera, point);
+  const near = nearer(camera, depth);
+  if (near === null) return camera;
+  const { toward } = facings(camera);
+  return { ...camera, target: camera.target.map((value, axis) => value + (toward[axis] * depth) / camera.scale), scale: camera.scale * near };
+}
+
+/**
+ * What the pointer at `spot` has hold of, with `point` drawn there (or null): never something far behind a structure in view, or
+ * the planet behind a station's edge would throw the camera past the station. Then it's the spot under the pointer as deep as the
+ * structure. `structures`: `at` and `size` (m around it that are its own); `view`: half the view's width and height, px.
+ */
+export function within(camera, spot, point, structures, view) {
+  const eye = unproject({ ...camera, focal: 0 }, { x: 0, y: 0, depth: camera.focal });
+  for (const { at, size } of [...structures].sort((a, b) => distance(a.at, eye) - distance(b.at, eye))) {
+    const inside = distance(at, eye) < size;
+    const { x, y, depth } = project(camera, at);
+    const near = nearer(camera, depth);
+    const edge = near === null ? 0 : size * camera.scale * near;
+    if (!inside && (near === null || Math.abs(x) > view.x + edge || Math.abs(y) > view.y + edge)) continue;
+    const deep = inside ? 0 : depth;
+    if (point && (distance(point, at) < size || project(camera, point).depth > deep)) return point;
+    return unproject(camera, { ...spot, depth: deep });
+  }
+  return point;
 }
 
 /** A spot on a body as text, for org marks: `stanton1@12.3456,-67.8901` (latitude, longitude; about 10 m on a planet). */
@@ -191,12 +281,17 @@ const RING = 64;
 /** Circle of `radius` metres around `center` in the system's plane, as an SVG path. */
 export function orbit(camera, center, radius) {
   let path = '';
-  for (let i = 0; i < RING; i++) {
+  let broken = true; // behind the eye there's no line
+  for (let i = 0; i <= RING; i++) {
     const turn = (i / RING) * TURN;
     const { x, y } = project(camera, add(center, [Math.cos(turn) * radius, Math.sin(turn) * radius, 0]));
-    path += `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    if (x === GONE) broken = true;
+    else {
+      path += `${broken ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+      broken = false;
+    }
   }
-  return `${path}Z`;
+  return path;
 }
 
 /** Wireframe sphere: `{ front, back }` SVG paths of its meridians and parallels. */
@@ -216,6 +311,10 @@ export function sphere(camera, center, radius) {
     let last = null;
     for (let i = 0; i <= RING; i++) {
       const spot = project(camera, add(center, line((i / RING) * TURN).map((part) => part * radius)));
+      if (spot.x === GONE) {
+        last = null;
+        continue;
+      }
       const here = `${spot.x.toFixed(1)} ${spot.y.toFixed(1)}`;
       if (last) {
         const side = spot.depth >= middle ? 'front' : 'back';

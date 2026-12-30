@@ -1,32 +1,8 @@
-// `node ui/src/lib/site.check.js`: ground, contours, meshes and boxes of the survey view.
+// `node ui/src/lib/site.check.js`: a place's ground, meshes and boxes.
 import assert from 'node:assert/strict';
-import { boxOf, bySize, contours, crowd, drawable, facings, familiesOf, framing, furnish, ground, inside, nice, extent, partsOf, spacing, terrain, tiles, unpack } from './site.js';
+import { boxOf, bySize, drawable, facings, familiesOf, framing, furnish, inside, nice, extent, partsOf, terrain, tiles, unpack } from './site.js';
 
 const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${a} != ${b}`);
-
-// A slope rising 0.1 m per metre east with a hill on it, and one part up on a roof that must not bend it.
-const rows = [];
-const hill = (x, y) => x * 0.1 + Math.max(0, 6 - Math.hypot(x - 20, y + 20) * 0.2);
-for (let x = -100; x <= 100; x += 10) for (let y = -100; y <= 100; y += 10) rows.push([-1, x, y, hill(x, y), 0, hill(x, y)]);
-const parts = partsOf([...rows, [-1, 5, 5, 60, 0, 60], [0, 5, 5, 90, 0, 0]]);
-const land = ground(parts, 120);
-const corners = new Set(land.flat());
-assert.ok(corners.size > 10 && corners.size < 170, `${corners.size} corners`);
-assert.ok(Math.max(...land.flat().map((point) => point[2])) < 14);
-// The triangles tile the square.
-const area = land.reduce((sum, [a, b, c]) => sum + Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2, 0);
-near(area, 240 * 240, 1);
-// A plain takes next to nothing: corners only where the height changes.
-assert.ok(ground(partsOf(rows.map(([, x, y]) => [-1, x, y, 3, 0, 3])), 120).length < 12);
-assert.equal(ground(parts.slice(0, 5), 120), null);
-
-const every = spacing(land);
-const lines = contours(land, every);
-assert.ok(lines.length > 20);
-for (const [a, b] of lines) {
-  near(a[2] % every, 0);
-  near(a[2], b[2]);
-}
 
 // A box 4 east, 2 wide, 3 tall, turned 90° left: its x axis points north. Then tipped on its side.
 const shape = { low: [0, 0, 0], size: [4, 2, 3] };
@@ -78,18 +54,11 @@ assert.equal(nice(25), 20);
   assert.deepEqual(rows[0], [[90, -10, -1], [100, -10, 0], [110, -10, 1]]);
   assert.deepEqual(rows[2][2], [110, 10, 1]);
   assert.equal(tiles(rows).length, 8);
-  assert.ok(contours(tiles(rows), 0.4).every((line) => line.every(([x, , z]) => Math.abs((x - 100) / 10 - z) < 1e-9)));
 }
 {
   // A wing turned a quarter left at (100, 0, -10): what's east in it is north in the building.
   const [part] = inside([{ at: [100, 0, -10, 90], parts: [[0, 5, 0, 1, 0]] }]);
   assert.deepEqual([part.x, part.y, part.z, part.wing].map((value) => Math.round(value * 1e6) / 1e6), [100, 5, -9, 0]);
   assert.deepEqual(part.turn[0].map((value) => Math.round(value)), [0, 1, 0]);
-}
-{
-  // A turbine 600 m out doesn't shrink the outpost; a hangar beside it stays.
-  const at = (x, width) => ({ middle: [x, 0, 0], width });
-  const outpost = [...Array.from({ length: 20 }, (_, index) => at(index * 3, 5)), at(150, 200)];
-  assert.deepEqual(crowd([...outpost, at(600, 10)]), outpost);
 }
 console.log('ok');

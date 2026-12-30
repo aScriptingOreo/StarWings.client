@@ -2,7 +2,7 @@
   import { shieldColor, shieldFaces, RED, WHITE, GREY } from '../lib/hud.js';
 
   /** Shield faces around the hull percentage, front on top. */
-  let { ship } = $props();
+  let { ship, size = 1 } = $props();
 
   // Grey without data, dark red when a face is down. A ship without side shields has no sides here.
   let faces = $derived(shieldFaces(ship));
@@ -32,7 +32,7 @@
   let ink = $derived(ship.hull == null ? GREY : ship.hull <= 20 ? RED : WHITE);
 </script>
 
-<svg width="62" height="62" viewBox="-31 -25 62 62" stroke-width="6">
+<svg width={62 * size} height={62 * size} viewBox="-31 -25 62 62" stroke-width="6">
   {#each SIDES as [a, b], index}
     {#if faces[index] !== undefined}<line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--off)" />{/if}
   {/each}

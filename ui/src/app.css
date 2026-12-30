@@ -152,6 +152,91 @@ a {
   top: 0;
 }
 
+/* Result cards (MISSIONS, FINDER, TOOLS). One size within a list, whatever is in them: the same
+   columns everywhere, and a height of 1, 2 or 3 units (`--tall`), gaps included, so sizes line up
+   across lists too. The part that varies takes the class `fill`: it gets what is left and scrolls. */
+.tile-grid {
+  --unit: 124px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  grid-auto-rows: calc(var(--tall, 1) * (var(--unit) + 6px) - 6px);
+  gap: 6px;
+  margin-top: 3px;
+}
+/* NERV card: thin frame, clipped top-right corner, 3 px accent on the left. */
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid rgba(255, 153, 0, 0.45);
+  border-left: 3px solid var(--orange);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  padding: 6px 10px 0;
+}
+.tile::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: -4px;
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 153, 0, 0.7);
+  transform: rotate(45deg);
+}
+.tile > .fill {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.tile h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  flex: none;
+  overflow: hidden;
+  margin: 0 14px 2px 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--white);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.tile .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-size: 12px;
+  color: var(--orange);
+}
+/* Label left, value right. */
+.tile dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  gap: 1px 10px;
+  margin: 5px 0 0;
+  font-size: 13px;
+}
+.tile dt {
+  align-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--orange);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.tile dd {
+  margin: 0;
+  color: var(--amber);
+  text-align: right;
+}
+
 /* When a feed, chat or contract line happened (local hh:mm). */
 .stamp {
   color: var(--grey);
@@ -245,10 +330,33 @@ article[data-plate-kind] > .plate {
   letter-spacing: 0.4em;
   padding-left: 0.4em;
 }
-.plate:not(.fold):is(.online, .ingame, .lost, .mode, .hurt, .healed) .sheet {
+.plate:not(.fold):is(.online, .ingame, .lost, .mode, .hurt, .healed, .down, .up) .sheet {
   animation:
     plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both,
     plate-wipe-out 350ms 1050ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+/* Someone down is worth a longer look. */
+.plate.down .sheet {
+  animation-delay: 0ms, 2900ms;
+}
+/* On one line of a list: beside the name, so it says who. Over a whole one (`.pilot`, the overlay) as it comes or goes. */
+:is(.plate.line, .pilot > .plate) {
+  inset: 0;
+}
+:is(.plate.line, .pilot > .plate) .box {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-width: 0 1px;
+  line-height: 1.2;
+}
+:is(.plate.line, .pilot > .plate) b {
+  font-size: 15px;
+}
+:is(.plate.line, .pilot > .plate) small {
+  color: inherit;
+  font-size: 11px;
 }
 .plate.drop .sheet {
   animation: plate-wipe-in 300ms cubic-bezier(0.33, 1, 0.68, 1) both;
