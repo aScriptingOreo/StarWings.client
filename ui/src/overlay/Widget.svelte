@@ -13,7 +13,7 @@
    * "Only on update" (widgets.js): in passive mode it wipes out `hold` ms after `update(view)` last
    * changed, and back in when it changes.
    */
-  let { id, label, layout, mode, flow = false, update = null, hold = 0, children } = $props();
+  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, children } = $props();
 
   let box = $state();
   let dragged = $state(null);
@@ -27,7 +27,7 @@
     stamp; // every change (and the first view) shows it for `hold`
     until = Date.now() + hold;
   });
-  let dormant = $derived(onUpdate && !flow && mode === 'passive' && clock.now >= until);
+  let dormant = $derived(onUpdate && !flow && mode === 'passive' && clock.now >= until && !busy?.(app.view, clock.now));
   // Bent onto the visor cylinder (visor.js).
   let w = $state(0);
   let h = $state(0);

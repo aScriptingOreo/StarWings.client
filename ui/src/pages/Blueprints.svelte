@@ -6,7 +6,8 @@
   import { plain } from '../lib/markup.js';
   import { KEEP } from '../lib/marks.js';
   import { marks, orgMarks, own, syncMarks } from '../lib/marks.svelte.js';
-  import { dropsOf, missionPack, openBlueprint, openDrop, openRequest, percent } from '../lib/missions.svelte.js';
+  import { dropsOf, missionPack, openBlueprint, openDrop, percent } from '../lib/missions.svelte.js';
+  import { askFor, blueprintMenu } from '../lib/dialogs.svelte.js';
   import { endless } from '../lib/reveal.svelte.js';
   import { app, gameData, logHistory, remember, remembered } from '../lib/store.svelte.js';
 
@@ -117,13 +118,14 @@
     {#each found.slice(0, limit) as blueprint (blueprint.id)}
       {@const held = shared.held[blueprint.id] ?? []}
       {@const source = sources[blueprint.id]}
-      <div class="row">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="row" oncontextmenu={(event) => blueprintMenu(event, blueprint)}>
         <Mark id={blueprint.id} />
         <button class="name" title="Open in CRAFTING" onclick={() => openBlueprint(blueprint.id)}><Rich text={blueprint.text.name} /></button>
         <span class="dim">{blueprint.category}</span>
         <span class="org">
           {#if names(held, 'owned')}<span class="owns">OWNED BY</span> {names(held, 'owned')}{/if}
-          {#if org && mine[blueprint.id] !== 'owned'}<button class="ask" title="Ask {names(held, 'owned') || 'the org'} to craft it for you" onclick={() => openRequest(blueprint.id)}>REQUEST</button>{/if}
+          {#if org && mine[blueprint.id] !== 'owned'}<button class="ask" title="Ask {names(held, 'owned') || 'the org'} to craft it for you" onclick={() => askFor(blueprint.id)}>REQUEST</button>{/if}
           {#if names(held, 'want')}<span class="wants">WANTED BY</span> {names(held, 'want')}{/if}
         </span>
         {#if source}

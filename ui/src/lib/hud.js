@@ -1,4 +1,5 @@
 // HUD rules shared by every component: colors, modes, grouping.
+import { normal } from './markup.js';
 
 export const ORANGE = '#ff9900';
 export const AMBER = '#ffc400';
@@ -39,13 +40,14 @@ export function shieldFaces({ shieldFaces: faces, shields, shieldsOff }) {
 const SYSTEMS = ['PWR', 'WPN', 'THR', 'SHLD', 'COOL', 'QDRV', 'RADR'];
 /**
  * What is going wrong for a pilot, worst first, as `[label, color, reading]` (percent or ms, if it has one);
- * nothing while all is well. Left out: what the overlay row always shows (being down, shields and hull in a ship, vitals on foot).
+ * nothing while all is well. Left out: what the overlay row always shows (being down, shields, hull, food and water in a ship, vitals on foot).
  */
 export function failing(hud, ping = null) {
   const out = [];
   const low = (label, value, limit, color) => value != null && value <= limit && out.push([label, color, Math.round(value)]);
   if (hud.type === 'Ship') {
     low('HP', hud.crewHealth, 50, RED);
+    low('O2', hud.oxygen, 20, RED);
     const off = hud.powerOff.includes('PLANT');
     if (off) out.push(['PWR OFF', AMBER]);
     else if (hud.shieldsOff) out.push(['SHLD OFF', AMBER]);
@@ -130,17 +132,24 @@ export function hostiles(feed) {
   return [...byName.values()].sort((a, b) => (a.last < b.last ? 1 : -1));
 }
 
-/** Contracts and who's on them, from [{ name, missions }]. */
+/**
+ * Contracts and who's on them, from [{ name, missions }]: a shared one is one entry. The game's id says so,
+ * else its title (someone with two of one title has two entries).
+ */
 export function groupContracts(people) {
   const grouped = [];
-  for (const { name, missions } of people) {
-    for (const mission of missions ?? []) {
-      const seen = grouped.find((entry) => entry.mission.id === mission.id);
+  for (const person of people) {
+    const missions = person.missions ?? [];
+    const byId = (mission) => grouped.find((entry) => entry.mission.id === mission.id);
+    for (const mission of [...missions.filter(byId), ...missions.filter((one) => !byId(one))]) {
+      const title = normal(mission.title);
+      const seen = byId(mission) ?? grouped.find((entry) => entry.title === title && entry.latest !== person);
       if (!seen) {
-        grouped.push({ mission, names: [name], acceptedAt: mission.acceptedAt });
+        grouped.push({ mission, title, names: [person.name], acceptedAt: mission.acceptedAt, latest: person });
         continue;
       }
-      seen.names.push(name);
+      seen.names.push(person.name);
+      seen.latest = person;
       // Shared contracts: whoever took it first (ISO strings sort by time).
       if (mission.acceptedAt && !(seen.acceptedAt <= mission.acceptedAt)) seen.acceptedAt = mission.acceptedAt;
     }
@@ -174,6 +183,14 @@ export function chronoMs(chrono, now) {
   if (!chrono) return 0;
   const elapsed = chrono.base + (chrono.running ? now - chrono.anchor : 0);
   return chrono.mode === 'countdown' ? Math.max(0, (chrono.target ?? 0) - elapsed) : elapsed;
+}
+
+/** Whether your chrono or the org's is counting right now; a countdown still does for a moment after it hit zero. */
+export function chronoRuns(source, now) {
+  const at = now + (source?.clockOffset ?? 0);
+  return [source?.local ? null : source?.chronos?.org, source?.chronos?.[source?.chronoKey]].some(
+    (one) => Boolean(one?.running) && (one.mode !== 'countdown' || one.base + at - one.anchor < (one.target ?? 0) + 15_000),
+  );
 }
 
 /** 04:05.37, or 1:04:05.37 past an hour. Hundredths, like a NERV activity clock. */

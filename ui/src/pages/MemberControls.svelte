@@ -1,6 +1,6 @@
 <script>
   import Tag from '../hud/Tag.svelte';
-  import { call } from '../lib/store.svelte.js';
+  import { orgAct } from '../lib/store.svelte.js';
   import { ROLE_COLORS, ROLE_LABELS } from '../lib/hud.js';
 
   /** Role badge plus the wing controls the viewer is allowed to use on `member`. */
@@ -8,7 +8,7 @@
 
   let you = $derived(details.you);
   const assign = (wingId) =>
-    call('org_action', { action: { type: 'assign', discordId: member.discordId, wingId } });
+    orgAct({ type: 'assign', discordId: member.discordId, wingId });
   let commander = $derived(
     you.role === 'commander' && member.role !== 'admin' && member.discordId !== you.discordId,
   );

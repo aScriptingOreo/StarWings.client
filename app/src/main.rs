@@ -9,7 +9,7 @@ mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
 use starwing_core::{
-    auth::{Api, BoardChange, OrgAction},
+    auth::{Api, BoardChange, OpsChange, OrgAction},
     datapack, gamelog,
     live::Command,
     strings,
@@ -187,6 +187,8 @@ fn main() {
             org_blueprints,
             org_builds,
             org_board,
+            org_ops,
+            notify,
             live_file,
             radio_tune,
             org_radio,
@@ -1082,6 +1084,27 @@ async fn org_board(
         .await
         .map(Some)
         .map_err(|error| error.to_string())
+}
+
+/// The active org's operations with everyone's answers, after `change` when given. `None` as above.
+#[tauri::command]
+async fn org_ops(
+    state: tauri::State<'_, Shared>,
+    change: Option<OpsChange>,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some((api, token, org)) = org_access(&state).await else {
+        return Ok(None);
+    };
+    api.operations(&token, &org, change)
+        .await
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// A notification of the operating system, for the windows (an operation about to start).
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) {
+    announce(&app, &title, &body);
 }
 
 /// The active org's build library, after publishing a build or taking one down (ops and up).

@@ -258,6 +258,9 @@ pub struct ShipHud {
     pub seat: Option<String>,
     pub life: Option<&'static str>,
     pub crew_health: Option<f32>,
+    pub oxygen: Option<f32>,
+    pub hunger: Option<f32>,
+    pub thirst: Option<f32>,
     pub mode: Option<&'static str>,
     pub spooled: bool,
     pub landed: bool,
@@ -381,6 +384,9 @@ impl HudTelemetry {
             Self::Ship(ship) => {
                 for value in [
                     &mut ship.crew_health,
+                    &mut ship.oxygen,
+                    &mut ship.hunger,
+                    &mut ship.thirst,
                     &mut ship.vertical_speed,
                     &mut ship.speed,
                     &mut ship.hydrogen,
@@ -421,6 +427,8 @@ impl HudTelemetry {
                 speed: reading.speed_mps,
                 hydrogen: reading.hydrogen_pct,
                 quantum: reading.quantum_pct,
+                crew_health: reading.health_pct,
+                oxygen: reading.oxygen_pct,
                 ..Default::default()
             })
         } else {
@@ -441,6 +449,7 @@ fn ship_hud(
 ) -> ShipHud {
     let flight = flight_instruments(vehicle);
     let weapons = weapons.filter(|_| vehicle.is_some());
+    let vitals = actor.and_then(|actor| actor.vitals.as_ref());
     let mut ship = ShipHud {
         model: vehicle
             .and_then(|vehicle| model(&vehicle.class_name).or_else(|| model(&vehicle.name))),
@@ -476,6 +485,9 @@ fn ship_hud(
             .and_then(|flight| flight.boost.as_ref())
             .is_some_and(|boost| boost.critical),
         crew_health: health(actor),
+        oxygen: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
+        hunger: vitals.and_then(|vitals| gauge(vitals.hunger.as_ref())),
+        thirst: vitals.and_then(|vitals| gauge(vitals.thirst.as_ref())),
         ..Default::default()
     };
     if let Some(vehicle) = vehicle {

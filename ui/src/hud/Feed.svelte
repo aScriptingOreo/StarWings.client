@@ -5,20 +5,20 @@
   import { logIn, fresh } from '../lib/fx.js';
   import Rich from './Rich.svelte';
 
-  /** Wing events, newest first: [{ name, event }]. `short`: one line each, cut with "…". */
+  /** Wing events, newest first: [{ names, event }], by `feedLine`. `short`: one line each, cut with "…". */
   let { entries, background, bare = false, short = false } = $props();
 
   let severe = $derived(entries.some(({ event }) => eventStyle(event.kind)[1] === RED));
 </script>
 
 {#snippet lines()}
-  {#each entries as { name, event } (event.key)}
+  {#each entries as { names, event } (event.key)}
     {@const [label, color] = eventStyle(event.kind)}
     <!-- Local transition: only lines that arrive while the feed is on screen print in. -->
     <div class="entry" class:short in:logIn={{ severe: color === RED && fresh(event) }}>
       {#if hhmm(event.at)}<span class="stamp">{hhmm(event.at)}</span>{/if}
       <Tag text={label} {color} />
-      <span class="who">{name.toUpperCase()}</span>
+      <span class="who" title={names.join(', ')}>{names[0].toUpperCase()}{names.length > 1 ? ` +${names.length - 1}` : ''}</span>
       <span class="text"><Rich text={event.text} /></span>
     </div>
   {/each}

@@ -22,3 +22,14 @@ export function parts(text) {
 
 /** The text without markup. */
 export const plain = (text) => parts(text).map((part) => part.text).join('');
+
+/**
+ * Titles compared without markup, StarStrings' `[100 Rep] [BP]*` notes, case or extra spaces,
+ * so a Game.log title matches with or without StarStrings in the game.
+ */
+export const normal = (text) =>
+  plain(text)
+    .replace(/\[[^\]]*\]\*?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();

@@ -105,9 +105,40 @@ pub enum BoardChange {
         id: String,
         action: String,
     },
+    /// Your own need or stock with another quantity, quality, place or note.
+    Edit {
+        id: String,
+        entry: serde_json::Value,
+    },
     Remove {
         id: String,
     },
+}
+
+/// What to do to the org's operations before reading them.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum OpsChange {
+    /// A new operation or another version of one; the client picks the id.
+    Save {
+        id: String,
+        op: serde_json::Value,
+    },
+    Answer {
+        id: String,
+        answer: serde_json::Value,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+/// Ids go into the address: hex and dashes only.
+fn plain_id(id: &str) -> Result<&str, ApiError> {
+    id.chars()
+        .all(|c| c.is_ascii_hexdigit() || c == '-')
+        .then_some(id)
+        .ok_or_else(|| ApiError::new("That entry doesn't exist."))
 }
 
 #[derive(Debug, Deserialize)]
@@ -418,11 +449,6 @@ impl Api {
         change: Option<BoardChange>,
     ) -> Result<serde_json::Value, ApiError> {
         let path = format!("/api/desktop/organizations/{org_id}/board");
-        if let Some(BoardChange::Move { id, .. } | BoardChange::Remove { id }) = &change
-            && !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-        {
-            return Err(ApiError::new("That board entry doesn't exist."));
-        }
         let sent = match change {
             None => None,
             Some(BoardChange::Post { entries }) => Some((
@@ -432,21 +458,60 @@ impl Api {
             )),
             Some(BoardChange::Move { id, action }) => Some((
                 Method::PUT,
-                format!("{path}/{id}"),
+                format!("{path}/{}", plain_id(&id)?),
                 Some(serde_json::json!({ "action": action })),
             )),
+            Some(BoardChange::Edit { id, entry }) => Some((
+                Method::PUT,
+                format!("{path}/{}", plain_id(&id)?),
+                Some(serde_json::json!({ "entry": entry })),
+            )),
             Some(BoardChange::Remove { id }) => {
-                Some((Method::DELETE, format!("{path}/{id}"), None))
+                Some((Method::DELETE, format!("{path}/{}", plain_id(&id)?), None))
             }
         };
+        self.change_then_read(token, &path, sent).await
+    }
+
+    /// The org's operations with everyone's answers, after `change` when given.
+    pub async fn operations(
+        &self,
+        token: &str,
+        org_id: &str,
+        change: Option<OpsChange>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let path = format!("/api/desktop/organizations/{org_id}/ops");
+        let sent = match change {
+            None => None,
+            Some(OpsChange::Save { id, op }) => {
+                Some((Method::PUT, format!("{path}/{}", plain_id(&id)?), Some(op)))
+            }
+            Some(OpsChange::Answer { id, answer }) => Some((
+                Method::PUT,
+                format!("{path}/{}/me", plain_id(&id)?),
+                Some(answer),
+            )),
+            Some(OpsChange::Remove { id }) => {
+                Some((Method::DELETE, format!("{path}/{}", plain_id(&id)?), None))
+            }
+        };
+        self.change_then_read(token, &path, sent).await
+    }
+
+    async fn change_then_read(
+        &self,
+        token: &str,
+        path: &str,
+        sent: Option<(Method, String, Option<serde_json::Value>)>,
+    ) -> Result<serde_json::Value, ApiError> {
         if let Some((method, path, body)) = sent {
             self.send(method, &path, Some(token), body).await?;
         }
-        self.request(Method::GET, &path, Some(token))
+        self.request(Method::GET, path, Some(token))
             .await?
             .json()
             .await
-            .map_err(|_| ApiError::new("The StarWing server sent an unreadable board."))
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable answer."))
     }
 
     /// Loads an org's management view, applying `action` first when given.

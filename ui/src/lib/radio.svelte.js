@@ -56,10 +56,12 @@ async function readWings(change = null) {
 }
 const again = lately(readWings, 500);
 /** In App.svelte's `$effect`: reads them again when your org or wing changes, or the server says something did. */
+let followed = null;
 export function followWings() {
-  app.view?.wing?.board;
-  app.view?.activeOrg?.wingId;
-  activeOrg();
+  // Effects run on every new view: only a change counts.
+  const now = `${activeOrg()} ${app.view?.activeOrg?.wingId} ${app.view?.wing?.board}`;
+  if (now === followed) return;
+  followed = now;
   again();
 }
 
@@ -334,11 +336,18 @@ function play(link, voice, sound) {
 }
 
 /** A short tone in your own ear: up when you're on air, down when you're off, low twice when nobody hears you. */
-function tone(from, to) {
-  if (!saved.tones) return;
+const tone = (from, to) => saved.tones && beep(from, to);
+
+/** Someone called you in chat (lib/mentions.svelte.js): two rising notes. */
+export function chime() {
+  beep(880, 880, 0.14);
+  beep(1320, 1320, 0.14, 0.13);
+}
+
+function beep(from, to, loud = 0.06, after = 0) {
   const audio = context();
-  const now = audio.currentTime;
-  const gain = new GainNode(audio, { gain: 0.06 });
+  const now = audio.currentTime + after;
+  const gain = new GainNode(audio, { gain: loud });
   const source = new OscillatorNode(audio, { frequency: from });
   source.frequency.setValueAtTime(to, now + 0.05);
   gain.gain.setTargetAtTime(0, now + 0.09, 0.01);

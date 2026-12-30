@@ -25,6 +25,16 @@ export function heading(way, up = [0, 0, 1]) {
   return [right, nose, cross(right, nose)];
 }
 
+/** Who is linked, by wing in the org's order: `{ id, name, color, people }`, no empty ones, people without a wing last. */
+export function online(pilots, wings) {
+  const linked = pilots.filter((pilot) => pilot.online);
+  const known = new Set(wings.map((wing) => wing.id));
+  return [
+    ...wings.map((wing) => ({ ...wing, people: linked.filter((pilot) => pilot.wingId === wing.id) })),
+    { id: null, name: 'Unassigned', color: null, people: linked.filter((pilot) => !known.has(pilot.wingId)) },
+  ].filter(({ people }) => people.length);
+}
+
 export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
 
 const overlap = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];

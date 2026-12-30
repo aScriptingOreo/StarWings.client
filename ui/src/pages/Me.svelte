@@ -17,7 +17,7 @@
   import Servers from './Servers.svelte';
   import Stash from './Stash.svelte';
   import Ready from '../hud/Ready.svelte';
-  import { app, call, nameOf } from '../lib/store.svelte.js';
+  import { app, call, feedLine } from '../lib/store.svelte.js';
   import { ROLE_LABELS, GREY, callsReady, chronoSet, commsSource, seesOrg, mode, state as cardState, health, level, fixed, pingColor, shortShard } from '../lib/hud.js';
   import { plain } from '../lib/markup.js';
 
@@ -27,7 +27,7 @@
   // The wing link's chat and chrono, or local ones while nothing relays them.
   let source = $derived(commsSource(view));
   let feed = $derived(
-    (wing?.feed ?? []).slice(-10).reverse().map((entry) => ({ name: nameOf(wing, entry.memberId), event: entry.event })),
+    (wing?.feed ?? []).slice(-10).reverse().map((entry) => feedLine(wing, entry)),
   );
   let linkAccent = $derived(
     wing?.connection === 'connected'

@@ -6,9 +6,10 @@
   import PilotRow from '../hud/PilotRow.svelte';
   import WingBody from './WingBody.svelte';
   import WingRoster from './WingRoster.svelte';
-  import { arrive, leave, fold } from '../lib/move.js';
+  import Tabs from '../hud/Tabs.svelte';
+  import { arrive, leave, fold, show } from '../lib/move.js';
   import MemberControls from './MemberControls.svelte';
-  import { app, call, remembered, remember } from '../lib/store.svelte.js';
+  import { app, call, orgAct, remembered, remember } from '../lib/store.svelte.js';
   import { seesOrg, groupContracts, trouble } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
   import { plain } from '../lib/markup.js';
@@ -24,10 +25,12 @@
   let collapsed = $state(remembered('collapsedWings', {}));
   $effect(() => remember('collapsedWings', collapsed));
 
-  // Admins and ops see everyone: a line per pilot (WingRoster), wings side by side, this pilot's card open.
+  // Admins and ops see everyone: a line per pilot (WingRoster), wings side by side, these pilots' cards open; or a card each (`cards`).
   let everyone = $derived(Boolean(details && seesOrg(details.you.role)));
-  let opened = $state(null);
-  const open = (key) => (opened = opened === key ? null : key);
+  let opened = $state([]);
+  const open = (key) => (opened = opened.includes(key) ? opened.filter((one) => one !== key) : [...opened, key]);
+  let cards = $state(remembered('orgCards', false));
+  $effect(() => remember('orgCards', cards));
   let filter = $state('');
   let onlyTrouble = $state(false);
   nav('org', () => ({ opened, onlyTrouble }), (was) => ({ opened, onlyTrouble } = was));
@@ -67,7 +70,7 @@
   });
   function create() {
     if (!newWing.trim()) return;
-    call('org_action', { action: { type: 'createWing', name: newWing.trim() } });
+    orgAct({ type: 'createWing', name: newWing.trim() });
     newWing = '';
     creating = false;
   }
@@ -97,6 +100,8 @@
     return lists.map(({ ids }) => shown.filter((group) => ids.includes(group.wing?.id)));
   });
   let unassigned = $derived(shown.find((group) => !group.wing));
+  // Whoever is in game has something on their card.
+  let openable = $derived(shown.flatMap(({ people }) => people.filter((one) => one.hud).map((one) => one.key)));
   const accent = ({ wing, people }) =>
     !wing ? 'var(--grey)' : (wing.color ?? (people.some((p) => p.status === 'LINKED') ? 'var(--green)' : 'var(--orange)'));
   let ownWing = $derived(
@@ -119,6 +124,11 @@
       {troubled} IN TROUBLE
     </button>
     <input bind:value={filter} placeholder="Pilot, ship, place or wing" aria-label="Filter pilots" />
+    <Tabs tabs={[['compact', 'COMPACT'], ['cards', 'CARDS']]} tab={cards ? 'cards' : 'compact'} size={13} onselect={(id) => (show(), (cards = id === 'cards'))} />
+    {#if !cards}
+      <button disabled={openable.every((key) => opened.includes(key))} onclick={() => ((opened = openable), (collapsed = {}))}>EXPAND ALL</button>
+      <button disabled={!opened.length} onclick={() => (opened = [])}>COLLAPSE ALL</button>
+    {/if}
     <span class="spacer"></span>
     {#if creating}
       <!-- svelte-ignore a11y_autofocus -->
@@ -164,7 +174,7 @@
           <Section title={group.title} accent={accent(group)} open={filtering || !collapsed[id]} ontoggle={() => (fold(), (collapsed[id] = !collapsed[id]))}>
             {#snippet stats()}{@render groupStats(group)}{/snippet}
             {#if everyone}
-              <WingRoster wing={group.wing} people={group.people} {details} {opened} onopen={open} all={filtering} />
+              <WingRoster wing={group.wing} people={group.people} {details} {opened} {cards} onopen={open} all={filtering} />
             {:else}
               <WingBody people={group.people} moving {id}>
                 {#snippet extra(person)}<MemberControls {details} member={person.member} />{/snippet}
@@ -183,10 +193,10 @@
       <div class="todo">
         {#each unassigned.people as person (person.key)}
           <div data-key={person.key} in:arrive|global={{ key: person.key, caret: true }} out:leave|global={{ key: person.key, caret: true }}>
-            <PilotRow {person} open={opened === person.key} onpick={() => open(person.key)}>
+            <PilotRow {person} open={opened.includes(person.key)} onpick={() => open(person.key)}>
               {#snippet extra()}<MemberControls {details} member={person.member} />{/snippet}
             </PilotRow>
-            {#if opened === person.key}<Card name={person.name} hud={person.hud} status={person.status} presence={person.presence} stale={person.stale} />{/if}
+            {#if opened.includes(person.key)}<Card name={person.name} hud={person.hud} status={person.status} presence={person.presence} stale={person.stale} />{/if}
           </div>
         {/each}
       </div>

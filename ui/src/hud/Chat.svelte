@@ -20,7 +20,8 @@
   import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
   import { clock } from '../lib/clock.svelte.js';
-  import { opened, pieces, suggest } from '../lib/links.js';
+  import { calling, opened, pieces, suggest } from '../lib/links.js';
+  import { callable, ownName } from '../lib/mentions.svelte.js';
   import { openLink } from '../lib/missions.svelte.js';
   import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
@@ -31,8 +32,9 @@
    * `fade` (the passive overlay) only shows lines from the last FADE_MS; `input` adds the box;
    * `focus` changes (the chat hotkey) put the cursor in it. `up`: the box sits at the bottom and
    * lines grow upward (widget low on screen); otherwise the box is on top and lines grow down.
+   * `fill`: as tall as its place, the box fixed at the bottom and the lines scrolling above it.
    */
-  let { wing, input = false, fade = false, background, focus = 0, max = 12, hint = null, up = true } = $props();
+  let { wing, input = false, fade = false, background, focus = 0, max = 12, hint = null, up = true, fill = false } = $props();
 
   const FADE_MS = 15_000;
 
@@ -70,10 +72,16 @@
   $effect(() => {
     if (link || lines.some((line) => line.text.includes('['))) loadLinks();
   });
+  // "@" calls someone: their app plays a sound.
+  let names = $derived(callable(app.view));
+  let me = $derived(ownName(app.view));
+  let someone = $derived(link || wing?.local ? null : calling(draft, names.filter((name) => name !== me)));
   // `[label, help, completed draft]`
   let suggestions = $derived(
     link
       ? suggest(linked.links ?? new Map(), link.query).map((found) => [found.name, found.kind, `${draft.slice(0, link.at)}[${found.name}] `])
+      : someone
+        ? someone.names.map((name) => [`@${name}`, 'plays a sound for them', `${draft.slice(0, someone.at)}@${name} `])
       : draft.startsWith('/')
         ? commands.filter(([command]) => command.startsWith(draft.toLowerCase()) && command !== draft).map(([command, help]) => [command, help, command.startsWith('/c 90') ? '/c ' : command])
         : [],
@@ -135,8 +143,8 @@
   }
 
   function keydown(event) {
-    // Enter on an open "[..." takes the highlighted link instead of sending half of it.
-    if (event.key === 'Enter' && link && suggestions.length) return complete();
+    // Enter on an open "[..." or "@..." takes the highlighted one instead of sending half of it.
+    if (event.key === 'Enter' && (link || someone) && suggestions.length) return complete();
     if (event.key === 'Enter') return send();
     if (!suggestions.length) return;
     if (event.key === 'Tab') {
@@ -164,7 +172,7 @@
             onclick={() => (channel = channel === 'wing' ? 'org' : 'wing')}>{channel === 'wing' ? 'WING' : 'ORG'}</button>
         {/if}
         <input bind:this={box} bind:value={draft} maxlength="200" onkeydown={keydown}
-          placeholder={wing?.local ? 'Only you see this (no wing link) · /c timer · [ link' : 'Message (not stored) · /c timer · [ link'} />
+          placeholder={wing?.local ? 'Only you see this (no wing link) · /c timer · [ link' : 'Message (not stored) · @ call · /c timer · [ link'} />
       </div>
       {#if suggestions.length}
         <div class="suggestions">
@@ -189,7 +197,7 @@
 {/snippet}
 
 {#if lines.length || input}
-  <div class="chat">
+  <div class="chat" class:fill>
     <Panel accent={wing?.local ? 'var(--grey)' : 'var(--cyan)'} {background}>
       <div class="title">
         <Tag text="通信 COMMS" color="var(--cyan)" size={13} />
@@ -197,6 +205,7 @@
         {#if wing?.local}<Tag text="LOCAL ONLY" color="var(--grey)" size={11} />{/if}
       </div>
       {#if !up}{@render field()}{/if}
+      <div class="lines"><div>
       {#each lines as line (line.at + line.memberId + line.text)}
         {@const [tag, color] = CHANNELS[line.channel] ?? CHANNELS.wing}
         <div class="entry" class:fading={fade} in:logIn>
@@ -204,9 +213,10 @@
           <span class="stamp">{hhmm(line.at - (wing?.clockOffset ?? 0))}</span>
           <Tag text={tag} {color} size={10} />
           <span class="who">{(line.name ?? nameOf(wing, line.memberId)).toUpperCase()}</span>
-          <span class="text">{#each pieces(line.text, linked.links) as piece, at (at)}{#if !piece.link}{piece.text}{:else if clickable}<button class="link" title="{piece.link.kind}: open in {piece.link.vehicle ? 'VEHICLES' : 'FINDER'}" onclick={() => openLink(piece.link)}>[{piece.text}]</button>{:else}<span class="link">[{piece.text}]</span>{/if}{/each}</span>
+          <span class="text">{#each pieces(line.text, linked.links, names) as piece, at (at)}{#if piece.name}<span class="called" class:me={piece.name === me}>{piece.text}</span>{:else if !piece.link}{piece.text}{:else if clickable}<button class="link" title="{piece.link.kind}: open in {piece.link.vehicle ? 'VEHICLES' : 'FINDER'}" onclick={() => openLink(piece.link)}>[{piece.text}]</button>{:else}<span class="link">[{piece.text}]</span>{/if}{/each}</span>
         </div>
       {/each}
+      </div></div>
       {#if up}{@render field()}{/if}
     </Panel>
   </div>
@@ -216,6 +226,25 @@
   .chat {
     min-width: 300px;
     max-width: 520px;
+  }
+  .fill {
+    max-width: none;
+    height: 100%;
+  }
+  .fill > :global(.panel) {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    margin: 0;
+  }
+  /* Reversed, a list scrolls from its end: the newest line stays in view, also while it grows, unless you scrolled up. */
+  .fill .lines {
+    display: flex;
+    flex-direction: column-reverse;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
   }
   .title {
     display: flex;
@@ -253,6 +282,14 @@
   .text {
     color: var(--amber);
     overflow-wrap: anywhere;
+  }
+  .called {
+    color: var(--white);
+  }
+  .called.me {
+    padding: 0 4px;
+    background: var(--amber);
+    color: #000;
   }
   .link {
     display: inline;

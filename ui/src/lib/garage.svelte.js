@@ -39,6 +39,8 @@ export function garage() {
   let fleet = $derived(fleetOf(app.view?.settings));
   // Read when the page opens and after each share; members of this org only.
   let org = $derived(app.view?.session && app.view?.activeOrg ? app.view.activeOrg : null);
+  // Its id alone: `org` is a new object with every view, several a second.
+  let orgId = $derived(org?.orgId);
   let shared = $state.raw(null);
   let shareError = $state('');
   const share = (next) =>
@@ -47,7 +49,7 @@ export function garage() {
       .catch((error) => (shareError = told(error)));
   $effect(() => {
     shared = null;
-    if (org?.orgId) share(null);
+    if (orgId) share(null);
   });
   let sharingNow = $derived(sharing(shared));
 

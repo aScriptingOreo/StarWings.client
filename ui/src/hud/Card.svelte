@@ -108,7 +108,12 @@
         <div class="slots">
           {#each slots as [kind, value, caution] (kind)}<Readout label={kind} value={value ?? '--'} {caution} color={value == null ? 'var(--grey)' : undefined} />{/each}
         </div>
-        <div class="qt"><Readout label="QT" value={presence?.qt ? plain(presence.qt).toUpperCase() : '--'} color={presence?.qt ? 'var(--cyan)' : 'var(--grey)'} /></div>
+        <div class="qt">
+          {#if ship}
+            {#each [['O2', ship.oxygen], ['FOOD', ship.hunger], ['WATER', ship.thirst]] as [kind, value] (kind)}<Readout label={kind} value={fixed(value)} color={value == null ? GREY : level(value)} />{/each}
+          {/if}
+          <Readout label="QT" value={presence?.qt ? plain(presence.qt).toUpperCase() : '--'} color={presence?.qt ? 'var(--cyan)' : 'var(--grey)'} />
+        </div>
       {/if}
       {#if children}<div class="extra">{@render children()}</div>{/if}
     </div>
@@ -193,6 +198,10 @@
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0 8px;
+  }
+  .qt {
+    display: flex;
+    gap: 12px;
   }
   .slots,
   .qt {

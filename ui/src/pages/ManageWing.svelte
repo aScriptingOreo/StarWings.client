@@ -1,6 +1,6 @@
 <script>
   import { untrack } from 'svelte';
-  import { call } from '../lib/store.svelte.js';
+  import { orgAct } from '../lib/store.svelte.js';
   import { WING_COLORS } from '../lib/hud.js';
 
   /** Rename, recolor and delete, for admins and ops. Delete takes a second click. */
@@ -9,7 +9,7 @@
   // The draft starts from the saved name; Org.svelte re-creates this when the name changes.
   let name = $state(untrack(() => wing.name));
   let deleting = $state(false);
-  const edit = (change) => call('org_action', { action: { type: 'editWing', wingId: wing.id, ...change } });
+  const edit = (change) => orgAct({ type: 'editWing', wingId: wing.id, ...change });
   let trimmed = $derived(name.trim());
 </script>
 
@@ -35,7 +35,7 @@
   <div class="row">
     {#if deleting}
       <span class="warn">Its pilots become unassigned.</span>
-      <button onclick={() => call('org_action', { action: { type: 'deleteWing', wingId: wing.id } })}>
+      <button onclick={() => orgAct({ type: 'deleteWing', wingId: wing.id })}>
         Confirm delete
       </button>
       <button onclick={() => (deleting = false)}>Cancel</button>

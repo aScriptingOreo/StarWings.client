@@ -6,7 +6,7 @@
   import Split from '../hud/Split.svelte';
   import Feed from '../hud/Feed.svelte';
   import Chat from '../hud/Chat.svelte';
-  import { app, nameOf, setSettings, remembered, remember } from '../lib/store.svelte.js';
+  import { app, feedLine, setSettings, remembered, remember } from '../lib/store.svelte.js';
   import { commsSource, hostiles as killers } from '../lib/hud.js';
 
   /**
@@ -18,7 +18,7 @@
   let bottom = $derived(view.settings.intelBottom);
   let feed = $derived(view.wing?.feed ?? []);
   let entries = $derived(
-    feed.slice(-15).reverse().map((entry) => ({ name: nameOf(view.wing, entry.memberId), event: entry.event })),
+    feed.slice(-15).reverse().map((entry) => feedLine(view.wing, entry)),
   );
   let hostiles = $derived(killers(feed));
 
@@ -68,7 +68,7 @@
         {/if}
       </div>
       {/snippet}
-      {#snippet second()}<div class="chat"><Chat wing={commsSource(view)} input max={50} /></div>{/snippet}
+      {#snippet second()}<div class="chat"><Chat wing={commsSource(view)} input max={50} fill /></div>{/snippet}
       </Split>
       {/key}
       </div>
@@ -127,8 +127,8 @@
   .body :global(.pane) {
     overflow-y: auto;
   }
-  .chat :global(.chat) {
-    max-width: none;
+  .chat {
+    height: 100%;
   }
   .hostiles {
     display: flex;

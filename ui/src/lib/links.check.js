@@ -1,6 +1,6 @@
 // node ui/src/lib/links.check.js
 import assert from 'node:assert/strict';
-import { linkables, opened, pieces, suggest } from './links.js';
+import { calling, linkables, mentions, opened, pieces, suggest } from './links.js';
 
 const finder = { items: [
   { text: { name: 'Aegis Gladius' }, kind: 'Ship' },
@@ -26,4 +26,17 @@ assert.deepEqual(pieces('bring [aegis gladius] and [nothing]', links), [
   { text: 'bring ' }, { text: 'Aegis Gladius', link: links.get('aegis gladius') }, { text: ' and [nothing]' },
 ]);
 assert.deepEqual(pieces('plain', null), [{ text: 'plain' }]);
+
+const names = ['Kilo', 'Kilo Bobby', 'Kilo_2', 'Žan', '[RVN] Mako'];
+const called = (text) => mentions(text, names).map(({ name }) => name);
+assert.deepEqual(called('@kilo bobby and @Kilo, go'), ['Kilo Bobby', 'Kilo']);
+assert.deepEqual(called('@Kilo_2 @kilos me@kilo @žan! @[rvn] mako'), ['Kilo_2', 'Žan', '[RVN] Mako']);
+assert.deepEqual(calling('hey @ki', names), { at: 4, names: ['Kilo', 'Kilo Bobby', 'Kilo_2'] });
+assert.deepEqual(calling('@bob', names).names, ['Kilo Bobby']);
+assert.equal(calling('@Kilo ', names), null); // complete: Enter sends
+assert.equal(calling('@Kilo go now', names), null);
+assert.equal(calling('no', names), null);
+assert.deepEqual(pieces('@KILO take [aegis gladius]', links, names), [
+  { text: '@Kilo', name: 'Kilo' }, { text: ' take ' }, { text: 'Aegis Gladius', link: links.get('aegis gladius') },
+]);
 console.log('links ok');

@@ -1,6 +1,6 @@
 // missions.json (from the server), shared by MISSIONS and the contract lines in intel.
 import { app, gameData, keep, remember, remembered } from './store.svelte.js';
-import { plain } from './markup.js';
+import { normal } from './markup.js';
 
 let pack = $state(null);
 let loaded = null;
@@ -16,17 +16,6 @@ export function missionPack() {
   }
   return pack;
 }
-
-/**
- * Titles compared without markup, StarStrings' `[100 Rep] [BP]*` notes, case or extra spaces,
- * so a Game.log title matches with or without StarStrings in the game.
- */
-const normal = (text) =>
-  plain(text)
-    .replace(/\[[^\]]*\]\*?/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
 
 function index(data) {
   const exact = new Map();
@@ -75,7 +64,7 @@ export const percent = (share) => `${share < 0.1 ? +(share * 100).toFixed(1) : M
  * A jump to another tab: App.svelte takes `tab`, Database `page`, Missions `mission` (from a contract
  * line) or `chip` (from FINDER), StarMap `place`.
  */
-export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null, request: null });
+export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null, logistics: null, qualities: null });
 function openMissions() {
   jump.page = 'missions';
   jump.tab = 'database';
@@ -94,13 +83,14 @@ export function openPlace(id) {
   jump.place = id;
   jump.tab = 'map';
 }
-/** Ask the org for a craft: OPS with this blueprint filled in. */
-export function openRequest(blueprint) {
-  jump.request = blueprint;
-  jump.tab = 'ops';
+/** A sub-tab of LOGISTICS. */
+export function openLogistics(page) {
+  jump.logistics = page;
+  jump.tab = 'logistics';
 }
-/** A recipe in TOOLS > CRAFTING, which open on what they remember. */
-export function openBlueprint(id) {
+/** A recipe in TOOLS > CRAFTING, which open on what they remember; `parts` sets its qualities (recipe path -> 0..1000). */
+export function openBlueprint(id, parts = null) {
+  jump.qualities = parts && { id, parts };
   remember('toolsTab', 'craft');
   remember('craftBlueprint', id);
   jump.tab = 'tools';

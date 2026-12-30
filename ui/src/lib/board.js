@@ -5,9 +5,11 @@ import { plain } from './markup.js';
 const key = (item) => item.trim().toLowerCase();
 
 /**
- * Needs against stock, one row per material, biggest shortfall first:
- * `[{ item, need, have, short, quality, needs, stock }]`. `quality` is the highest any need asks for; stock known to
- * be below it doesn't count as had. `extra` are needs nobody typed (`[{ item, qty, quality, author }]`, what open requests take).
+ * The org's master list: needs against stock, one row per material, biggest shortfall first:
+ * `[{ item, need, have, short, quality, best, holders, needs, stock }]`. `have` counts all of it; `short` is what the
+ * needs still lack when each takes lots of its quality or better, the worst that will do first (a lot of unknown quality
+ * counts as good enough). `quality` is the highest any need asks for, `best` the best lot. `extra` are needs nobody
+ * typed (`[{ item, qty, quality, author }]`, what open requests take).
  */
 export function supply(entries, extra = []) {
   const rows = new Map();
@@ -20,13 +22,45 @@ export function supply(entries, extra = []) {
   return [...rows.values()]
     .map(({ item, needs, stock }) => {
       const quality = Math.max(0, ...needs.map((one) => one.quality ?? 0));
-      const fits = (one) => one.quality == null || one.quality >= quality;
-      const [need, have] = [sum(needs), sum(stock.filter(fits))];
-      // Who can cover it first: most of what fits.
-      stock = stock.map((one) => ({ ...one, fits: fits(one) })).sort((a, b) => b.fits - a.fits || b.qty - a.qty);
-      return { item, need, have, short: Math.max(0, need - have), quality, needs, stock };
+      const left = [...stock].sort((a, b) => (a.quality ?? 1001) - (b.quality ?? 1001)).map((one) => ({ quality: one.quality ?? 1001, qty: one.qty }));
+      let short = 0;
+      for (const need of [...needs].sort((a, b) => (b.quality ?? 0) - (a.quality ?? 0))) {
+        let missing = need.qty;
+        for (const lot of left) {
+          if (lot.quality < (need.quality ?? 0)) continue;
+          const taken = Math.min(lot.qty, missing);
+          lot.qty -= taken;
+          missing -= taken;
+        }
+        short += missing;
+      }
+      // Who can cover it first: best quality, then most of it.
+      stock = stock.map((one) => ({ ...one, fits: one.quality == null || one.quality >= quality })).sort((a, b) => (b.quality ?? -1) - (a.quality ?? -1) || b.qty - a.qty);
+      const best = stock[0]?.quality ?? null;
+      return { item, need: sum(needs), have: sum(stock), short: +short.toFixed(6), quality, best, holders: new Set(stock.map((one) => one.authorId ?? one.author)).size, needs, stock };
     })
     .sort((a, b) => b.short - a.short || b.need - a.need || a.item.localeCompare(b.item));
+}
+
+/** The board as it will be once the server took `change` (`BoardChange` in core/src/auth.rs), for lib/synced.svelte.js. `me`: your name. */
+export function applied(data, change, me) {
+  const { you, entries } = data;
+  const next = (list) => ({ ...data, entries: list });
+  const altered = (id, to) => next(entries.map((one) => (one.id === id ? { ...one, ...to(one) } : one)));
+  if (change.type === 'remove') return next(entries.filter((one) => one.id !== change.id));
+  if (change.type === 'edit') return altered(change.id, () => ({ quality: null, place: null, note: null, ...change.entry }));
+  if (change.type === 'move') {
+    return altered(change.id, (one) => ({
+      take: { state: 'taken', takerId: you, taker: me },
+      drop: { state: one.targetId === you ? 'declined' : 'open', takerId: null, taker: null },
+      done: { state: 'done' },
+    })[change.action]);
+  }
+  const blank = { qty: 1, quality: null, place: null, note: null, ends: null, parts: null, targetId: null, target: null, takerId: null, taker: null, state: 'open', authorId: you, author: me, at: Date.now() };
+  const lines = change.entries.map((entry) => ({ ...blank, ...entry, target: change.names?.[entry.targetId] ?? null }));
+  // A need of the same material replaces the one before; lots of stock stand side by side.
+  const replaced = (one) => one.kind === 'need' && one.authorId === you && lines.some((line) => line.kind === 'need' && key(line.item) === key(one.item));
+  return next([...entries.filter((one) => !replaced(one)), ...lines.filter((line) => line.qty > 0)]);
 }
 
 /** Refinery jobs summed by ore or by member: `[[name, SCU]]`, most first. */

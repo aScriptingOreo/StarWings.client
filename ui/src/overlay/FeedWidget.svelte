@@ -8,7 +8,7 @@
   import Feed from '../hud/Feed.svelte';
   import Notice from '../hud/Notice.svelte';
   import { updatesOnly } from './widgets.js';
-  import { app, nameOf } from '../lib/store.svelte.js';
+  import { app, feedLine } from '../lib/store.svelte.js';
   import { clock } from '../lib/clock.svelte.js';
 
   /** The last few wing events; "only on update" shows each for a minute after this window first saw it. */
@@ -26,7 +26,7 @@
       })
       .slice(-3)
       .reverse()
-      .map((entry) => ({ name: nameOf(wing, entry.memberId), event: entry.event })),
+      .map((entry) => feedLine(wing, entry)),
   );
 </script>
 

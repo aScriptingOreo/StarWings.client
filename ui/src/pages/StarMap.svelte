@@ -21,9 +21,10 @@
   import { plain } from '../lib/markup.js';
   import Jump, { load as loadVehicles } from '../hud/Jump.svelte';
   import Menu from '../hud/Menu.svelte';
+  import Badge from '../hud/Badge.svelte';
   import ShipIcon from '../hud/ShipIcon.svelte';
   import { SIZE } from '../lib/shipicons.js';
-  import { arrows, along, clock as countdown, heading, running, seat } from '../lib/pilots.js';
+  import { arrows, along, clock as countdown, heading, online, running, seat } from '../lib/pilots.js';
   import { flown } from '../lib/quantum.js';
   import { clock as time } from '../lib/clock.svelte.js';
   import HangarClock from '../hud/HangarClock.svelte';
@@ -39,7 +40,7 @@
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
   import { MARKS, mark } from '../lib/board.js';
   import { board } from '../lib/board.svelte.js';
-  import { hhmm, level as gauge } from '../lib/hud.js';
+  import { hhmm, level as gauge, mode } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
 
   // One map from the whole system down to a single building: MapScene draws the planets and what stands on them, the markers
@@ -547,13 +548,14 @@
   let pilots = $derived.by(() => {
     if (!map) return [];
     const members = (app.view.wing?.members ?? []).filter((member) => member.memberId !== app.view.ownId);
-    return [{ memberId: 'you', displayName: 'YOU', hud, presence, own: true }, ...members].map((one) => {
+    return [{ memberId: 'you', displayName: 'YOU', hud, presence, own: true, connected: true, wingId: app.view.activeOrg?.wingId }, ...members].map((one) => {
       const id = one.memberId;
       const place = one.own ? found : stand(map, one.hud, one.presence);
       const ship = one.hud?.type === 'Ship' ? one.hud : null;
-      const pilot = { id, name: one.displayName, own: Boolean(one.own), hud: one.hud, ship, place, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
+      const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: plain(one.presence?.place ?? ''), hud: one.hud, ship, place, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
       const jump = ship?.jump;
-      const before = locate(map, origins.get(id)) ?? (place?.kind === 'star' ? null : place);
+      // Their own app names where the jump began; up to v0.1.14 it says the system, then what this window saw counts.
+      const before = place && place.kind !== 'star' ? place : locate(map, origins.get(id));
       const to = jump && resolve(map, jump.to ?? one.presence?.qtCode, { system: before?.system });
       if (!to) {
         if (!jump && place && place.kind !== 'star') origins.set(id, place.id);
@@ -565,6 +567,10 @@
       return { ...pilot, to, from: before && before.system === to.system && before.id !== to.id ? before : null, ...heard.get(id) };
     });
   });
+  // Everyone linked, by wing, in the list on the left; also those the map has no spot for.
+  let roster = $derived(app.view.wing ? online(pilots, app.view.wing.wings?.length ? app.view.wing.wings : (app.view.org?.wings ?? [])) : []);
+  let listed = $state(remembered('mapOnline', true));
+  $effect(() => remember('mapOnline', listed));
   let flyers = $derived(
     pilots
       .filter(({ to }) => to?.system === system)
@@ -621,14 +627,14 @@
   const CARD = 156;
   const MOST = 4; // people on one card
   const LEAD = 16;
-  let youPanel = $state();
+  let leftPanel = $state();
   let sidePanel = $state();
   /** The info panels over the map, as boxes from its middle: cards don't go under them. Read on each layout of the cards. */
   function panels() {
     const middle = sidePanel?.parentElement.getBoundingClientRect();
     if (!middle) return [];
     const [cx, cy] = [middle.left + middle.width / 2, middle.top + middle.height / 2];
-    return [youPanel, ...(sidePanel?.children ?? [])].filter(Boolean).map((node) => {
+    return [...(leftPanel?.children ?? []), ...sidePanel.children].map((node) => {
       const box = node.getBoundingClientRect();
       return [box.left - cx - 6, box.top - cy - 6, box.width + 12, box.height + 12];
     });
@@ -947,7 +953,8 @@
         </div>
       {/if}
       {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
-      <div class="info you-info" bind:this={youPanel}>
+      <div class="left" bind:this={leftPanel}>
+      <div class="info you-info">
         <Tag text={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} />
         {#if you}
           <b>{plain(you.text.name)}</b>
@@ -964,6 +971,32 @@
         <button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
           title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>
         {#if app.view.settings.exactSpot}<span class="dim hint-spot">{spotSays() || app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${app.view.settings.hotkeys.locate} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot'}</span>{/if}
+      </div>
+      {#if roster.length}
+        <div class="info roster">
+          <button class="fold" aria-expanded={listed} title={listed ? 'Fold the list' : 'Show who is online'} onclick={() => (listed = !listed)}>
+            <Tag text="ONLINE" color="var(--cyan)" /> {roster.reduce((sum, { people }) => sum + people.length, 0)}
+            <svg class="arrow" class:open={listed} viewBox="-6 -7 12 14" aria-hidden="true"><polyline points="-3,-6 3,0 -3,6" /></svg>
+          </button>
+          {#if listed}
+            <div class="wings">
+              {#each roster as wing (wing.id)}
+                <h4 style:color={wing.color ?? 'var(--orange)'}>{wing.name.toUpperCase()} <small>{wing.people.length}</small></h4>
+                {#each wing.people as pilot (pilot.id)}
+                  {@const spot = pilot.to ?? pilot.place}
+                  {@const where = !pilot.hud ? 'NOT IN GAME' : pilot.to ? `→ ${plain(pilot.to.text.name)}` : pilot.says}
+                  <button class="pilot" class:away={pilot.away} disabled={!spot} onclick={() => visit(spot)}
+                    title={[pilot.name, where, pilot.away && 'on another server', spot ? 'click to go there' : 'no known place'].filter(Boolean).join(' · ')}>
+                    <Badge mode={mode(pilot.hud)} size={0.45} />
+                    <b class:own={pilot.own}>{pilot.name}</b>
+                    <span class:to={pilot.to}>{where}</span>
+                  </button>
+                {/each}
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       </div>
       <div class="side" bind:this={sidePanel}>
       {#if chosen && chosen.system === system}
@@ -1313,8 +1346,112 @@
     border-left: 3px solid var(--orange);
     font-size: 14px;
   }
-  .you-info {
+  /* You, then who is online; what doesn't fit scrolls. */
+  .left {
+    position: absolute;
+    top: 4px;
     left: 0;
+    bottom: 22px; /* the hint */
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    pointer-events: none;
+  }
+  .left > .info {
+    position: static;
+    flex: none;
+  }
+  .left > .roster {
+    flex: 0 1 auto;
+    min-height: 0;
+    box-sizing: border-box;
+    width: 240px;
+    align-items: stretch;
+    background: var(--background);
+    border-left-color: var(--cyan);
+    pointer-events: auto;
+  }
+  .fold,
+  .pilot,
+  .fold:is(:hover, :active):not(:disabled),
+  .pilot:is(:hover, :active):not(:disabled) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--white);
+    text-align: left;
+  }
+  .fold {
+    flex: none;
+  }
+  .arrow {
+    width: 12px;
+    height: 14px;
+    margin-left: auto;
+    fill: none;
+    stroke: var(--cyan);
+    stroke-width: 1.5;
+    cursor: inherit;
+  }
+  .arrow.open {
+    rotate: 90deg;
+  }
+  .wings {
+    min-height: 0;
+    padding-right: 5px; /* the scroll bar */
+    overflow-y: auto;
+  }
+  h4 {
+    margin: 4px 0 1px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  h4 small {
+    color: var(--grey);
+  }
+  .pilot {
+    width: 100%;
+    height: 21px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .pilot:hover:not(:disabled) {
+    background: rgba(0, 230, 255, 0.14);
+  }
+  .pilot:disabled {
+    opacity: 1;
+  }
+  .pilot.away {
+    opacity: 0.55;
+  }
+  .pilot b,
+  .pilot span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pilot b {
+    flex: none;
+    max-width: 110px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .pilot b.own {
+    color: var(--green);
+  }
+  .pilot span {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    color: var(--grey);
+  }
+  .pilot span.to {
+    color: var(--cyan);
+  }
+  .you-info {
     border-left-color: var(--green);
     pointer-events: none;
   }

@@ -22,6 +22,8 @@ const ARRIVING: f32 = 5.;
 #[derive(Default)]
 struct Tracker {
     location: Option<String>,
+    /// The last place more exact than a star system: where a jump starts.
+    near: Option<String>,
     jurisdiction: Option<String>,
     armistice: Option<bool>,
     events: VecDeque<LogEvent>,
@@ -98,9 +100,16 @@ impl Tracker {
     }
 
     fn update(&mut self, game: &Situation, downed: bool, now: Instant) {
+        let jumping = game
+            .quantum
+            .as_ref()
+            .is_some_and(|quantum| quantum.state == TRAVELING);
         if let Some(location) = &game.location {
             if let Some(place) = location.hierarchy.last() {
                 self.location = Some(clip(&place.id, 120));
+                if location.hierarchy.len() > 1 && !jumping {
+                    self.near.clone_from(&self.location);
+                }
             }
             self.jurisdiction = location
                 .jurisdiction
@@ -123,17 +132,26 @@ impl Tracker {
         self.downed = downed;
 
         if let Some(quantum) = &game.quantum {
-            if quantum.state == TRAVELING {
+            if jumping {
+                // Under way the game only names the system: the map draws the jump from where it began.
+                if self.near.is_some() {
+                    self.location.clone_from(&self.near);
+                }
                 let known = self.travel.take().and_then(|(destination, _)| destination);
                 let destination = quantum.destination.as_ref().map(|to| clip(&to.id, 120));
                 let arriving = quantum.eta_seconds.is_some_and(|eta| eta <= ARRIVING);
                 self.travel = Some((destination.or(known), arriving));
-            } else if let Some((destination, true)) = self.travel.take() {
-                let place = destination.or_else(|| self.location.clone());
+            } else if let Some((destination, arrived)) = self.travel.take() {
+                // Dropped out on the way: nowhere near the start any more.
+                self.near = None;
+                let place = destination
+                    .or_else(|| self.location.clone())
+                    .filter(|_| arrived);
                 if let Some(place) = place {
                     let name = crate::gamelog::place_name(&place);
                     self.event("qt_arrived", format!("Arrived at {name}"));
                     self.location = Some(place);
+                    self.near.clone_from(&self.location);
                 }
             }
         }
@@ -357,5 +375,42 @@ mod tests {
             intel.presence.location.as_deref(),
             Some("RR_JP_StantonMagnus")
         );
+    }
+
+    #[test]
+    fn a_jump_keeps_the_place_it_began_at() {
+        let at = |names: &[&str]| {
+            Some(ActorLocation {
+                hierarchy: names
+                    .iter()
+                    .map(|name| LocationName {
+                        id: (*name).into(),
+                        display_name: (*name).into(),
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let mut tracker = Tracker::default();
+        let mut tick = |names: &[&str], state: i32, eta: Option<f32>| {
+            let game = Situation {
+                location: at(names),
+                quantum: Some(QuantumTravel {
+                    state,
+                    eta_seconds: eta,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            tracker.update(&game, false, Instant::now());
+            tracker.location.clone().unwrap()
+        };
+        assert_eq!(tick(&["Stanton", "Stanton2", "Yela"], 2, None), "Yela");
+        assert_eq!(tick(&["Stanton"], 3, None), "Stanton", "deep space");
+        assert_eq!(tick(&["Stanton"], TRAVELING, Some(90.)), "Yela");
+        assert_eq!(tick(&["Stanton", "Stanton3"], TRAVELING, Some(40.)), "Yela");
+        // Ended early: the next jump starts somewhere unknown.
+        assert_eq!(tick(&["Stanton"], 5, None), "Stanton");
+        assert_eq!(tick(&["Stanton"], TRAVELING, Some(60.)), "Stanton");
     }
 }

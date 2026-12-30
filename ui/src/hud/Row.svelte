@@ -9,23 +9,23 @@
   import { plain } from '../lib/markup.js';
 
   /**
-   * One pilot on the overlay, in hexagons: a big one with their shield faces, then name, hull, decoys and noise (on foot: health, then oxygen,
+   * One pilot on the overlay, in hexagons: a big one with their shield faces, then name over place (or quantum destination), hull, food, water, decoys and noise (on foot: health, then oxygen,
    * food and water), then what is failing: a small one where there is a number, else a block. As wide as what it has to say.
    * A ship's bottom border is its fuel in slanted quarters: hydrogen amber, quantum cyan, what is gone dim.
-   * `detailed` adds a small line with their ship and their place, or their quantum destination while they have one.
+   * `detailed` puts their ship before the place.
    */
-  let { id, name, hud, presence, myShard, background, detailed = false, stale = false } = $props();
+  let { id, name, hud, presence, background, detailed = false, stale = false } = $props();
 
   const MOST = 4;
   const GLYPHS = ['O2', 'FOOD', 'WATER', 'H2', 'QT'];
   let [, accent] = $derived(state(hud, ''));
   let ship = $derived(hud.type === 'Ship');
   let own = $derived(health(hud));
-  let gauges = $derived(ship ? [['H', hud.hull]] : [['O2', hud.oxygen], ['FOOD', hud.hunger], ['WATER', hud.thirst]]);
+  let gauges = $derived([ship ? ['H', hud.hull] : ['O2', hud.oxygen], ['FOOD', hud.hunger], ['WATER', hud.thirst]]);
   let pods = $derived(ship ? [['FLARE', hud.decoys], ['NOISE', hud.noise]].filter(([, left]) => left != null) : []);
-  let elsewhere = $derived(presence?.shard && myShard && presence.shard !== myShard);
-  let bad = $derived([...failing(hud, presence?.ping), ...(elsewhere ? [['SHARD', 'var(--red)']] : [])]);
+  let bad = $derived(failing(hud, presence?.ping));
   const loud = (text) => plain(text ?? '').toUpperCase();
+  let place = $derived(presence?.qt ? `QT ${loud(presence.qt)}` : loud(presence?.place));
   const shade = (value) => (value == null ? GREY : level(value));
 </script>
 
@@ -48,9 +48,9 @@
         <span class="name">{name}</span>
         {#if stale}<span title="Connection problem: showing their last known state"><Glyph kind="UNPLUGGED" size={14} /></span>{/if}
       </div>
-      {#if detailed}<div class="about">
-          {#if hud.model}<span>{loud(hud.model)}</span>{/if}
-          <span class="place" class:qt={presence?.qt}>{presence?.qt ? `QT ${loud(presence.qt)}` : loud(presence?.place)}</span>
+      {#if place || detailed}<div class="about">
+          {#if detailed && hud.model}<span>{loud(hud.model)}</span>{/if}
+          <span class="place" class:qt={presence?.qt}>{place}</span>
         </div>{/if}
     </div>
     <div class="state">
@@ -93,7 +93,7 @@
   }
   /* Fixed, so the hexagons of all rows line up. */
   .who {
-    min-width: 60px;
+    min-width: 100px;
   }
   .top {
     display: flex;

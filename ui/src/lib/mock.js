@@ -8,6 +8,9 @@ const ship = (extra) => ({
   seat: null,
   life: null,
   crewHealth: 100,
+  oxygen: 98,
+  hunger: 71,
+  thirst: 35,
   mode: 'SCM',
   spooled: true,
   landed: false,
@@ -140,7 +143,7 @@ export function mock() {
         event('ship_kill', 'Destroyed Cutlass Black', 9),
         event('ship_lost', 'Drake Corsair destroyed by Raider', 4, 'Raider'),
         event('down', 'Incapacitated', 1),
-      ].map((event, index) => ({ memberId: ['me', 'kilo', 'kilo', 'walker'][index], event })),
+      ].map((event, index) => ({ memberId: ['me', 'kilo', 'kilo', 'walker'][index], also: index ? [] : ['gunner', 'walker'], event })),
       comms: true,
       clockOffset: 0,
       chronos: {
@@ -150,7 +153,7 @@ export function mock() {
       },
       chat: [
         { channel: 'wing', memberId: 'kilo', name: 'Kilo', wingId: 'w1', text: 'Corsair is toast, need a pickup at Orison', at: Date.now() - 4000 },
-        { channel: 'org', memberId: 'walker', name: 'MichaelVital', wingId: 'w2', text: 'Night Owls holding at Port Olisar', at: Date.now() - 2000 },
+        { channel: 'org', memberId: 'walker', name: 'MichaelVital', wingId: 'w2', text: '@zeOreo Night Owls holding at Port Olisar, @Kilo too', at: Date.now() - 2000 },
         { channel: 'wing', memberId: 'me', name: 'zeOreo', wingId: 'w1', text: 'on my way in the [Aegis Gladius], bring a [P4-AR Rifle]', at: Date.now() - 500 },
       ],
       ready: {
@@ -198,6 +201,7 @@ export function mock() {
       passphrase: '',
       visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
       overlayDetailed: new URLSearchParams(location.search).has('detailed'),
+      overlayHideOthers: new URLSearchParams(location.search).has('hide'),
       exactSpot: false,
       gameLog: '',
       uiZoom: 1,

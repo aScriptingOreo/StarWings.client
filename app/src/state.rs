@@ -53,6 +53,8 @@ pub struct Settings {
     pub visor_curve: f64,
     /// Full cards in the overlay instead of one line per pilot.
     pub overlay_detailed: bool,
+    /// Wingmates on another game server are left off the overlay instead of greyed out.
+    pub overlay_hide_others: bool,
     /// Take the position the game copies for `/showlocation` (`spot.rs`). Off until the player asks for it.
     pub exact_spot: bool,
     /// Shards the player wants to hear about when they land on one again (`reached`).
@@ -195,6 +197,7 @@ impl Default for Settings {
             passphrase: String::new(),
             visor_curve: 0.12,
             overlay_detailed: false,
+            overlay_hide_others: false,
             exact_spot: false,
             flagged_servers: BTreeSet::new(),
             game_log: String::new(),
@@ -1271,6 +1274,8 @@ struct MemberView {
 #[serde(rename_all = "camelCase")]
 struct FeedView {
     member_id: String,
+    /// Who else reported the same news.
+    also: Vec<String>,
     event: LogEvent,
 }
 
@@ -1305,6 +1310,11 @@ impl From<&WingView> for WingState {
                 .iter()
                 .map(|entry| FeedView {
                     member_id: entry.member_id.clone(),
+                    also: entry
+                        .also
+                        .iter()
+                        .map(|(member, _)| member.clone())
+                        .collect(),
                     event: entry.event.clone(),
                 })
                 .collect(),

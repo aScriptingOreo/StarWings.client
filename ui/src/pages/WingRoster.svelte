@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import PilotRow from '../hud/PilotRow.svelte';
   import Card from '../hud/Card.svelte';
+  import Cards from '../hud/Cards.svelte';
   import Contracts from '../hud/Contracts.svelte';
   import MemberControls from './MemberControls.svelte';
   import ManageWing from './ManageWing.svelte';
@@ -11,10 +12,10 @@
 
   /**
    * A wing in the whole-org view: a line per pilot in game, by shard, and everything else (who isn't in
-   * game, contracts, managing) behind one line of switches. `opened`: the pilot whose card shows.
-   * `all`: a filter is on, so whoever matches shows, in game or not.
+   * game, the wing's contracts, managing) behind one line of switches. `opened`: whose cards show;
+   * `cards`: everyone's do, instead of lines. `all`: a filter is on, so whoever matches shows, in game or not.
    */
-  let { wing, people, details, opened, onopen, all = false } = $props();
+  let { wing, people, details, opened, onopen, cards = false, all = false } = $props();
 
   let active = $derived(people.filter((person) => person.hud));
   let idle = $derived(people.filter((person) => !person.hud).sort((a, b) => (a.status === 'OFFLINE') - (b.status === 'OFFLINE')));
@@ -29,13 +30,13 @@
   let drawers = $derived([idle.length && !all && ['idle', `NOT IN GAME ${idle.length}`], contracts && ['contracts', `CONTRACTS ${contracts}`], ['manage', 'MANAGE']].filter(Boolean));
 </script>
 
+{#snippet controls(person)}<MemberControls {details} member={person.member} />{/snippet}
 {#snippet row(person)}
   <div data-key={person.key} in:arrive|global={{ key: person.key, caret: true }} out:leave|global={{ key: person.key, caret: true }}>
-    <PilotRow {person} open={opened === person.key} onpick={() => onopen(person.key)} />
-    {#if opened === person.key}
+    <PilotRow {person} open={opened.includes(person.key)} onpick={() => onopen(person.key)} />
+    {#if opened.includes(person.key)}
       <Card name={person.name} hud={person.hud} status={person.status} presence={person.presence} stale={person.stale}>
-        <Contracts people={[person]} />
-        <MemberControls {details} member={person.member} />
+        {@render controls(person)}
       </Card>
     {/if}
   </div>
@@ -47,7 +48,11 @@
     <div class="shard" class:split={shards.length > 1}>
       {shard ? shortShard(shard) : 'UNKNOWN SERVER'}{fps(list) ? ` · ${fps(list)} FPS` : ''}{shards.length > 1 ? ` · ${list.length} HERE` : ''}
     </div>
-    {#each list as person (person.key)}{@render row(person)}{/each}
+    {#if cards}
+      <Cards people={list} extra={controls} moving />
+    {:else}
+      {#each list as person (person.key)}{@render row(person)}{/each}
+    {/if}
   </div>
 {/each}
 {#if all}{#each idle as person (person.key)}{@render row(person)}{/each}{/if}

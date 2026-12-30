@@ -11,6 +11,11 @@
   import Org from './pages/Org.svelte';
   import Intel from './pages/Intel.svelte';
   import Ops from './pages/Ops.svelte';
+  import Logistics from './pages/Logistics.svelte';
+  import RequestForm from './pages/RequestForm.svelte';
+  import Menu from './hud/Menu.svelte';
+  import { dialogs } from './lib/dialogs.svelte.js';
+  import { followOps } from './lib/ops.svelte.js';
   import Fleet from './pages/Fleet.svelte';
   import Settings from './pages/Settings.svelte';
   import Tools from './pages/Tools.svelte';
@@ -26,6 +31,7 @@
   import { board, followBoard } from './lib/board.svelte.js';
   import { followSpot } from './lib/spot.svelte.js';
   import { followRadio, followWings } from './lib/radio.svelte.js';
+  import { followMentions } from './lib/mentions.svelte.js';
   import Radio from './pages/Radio.svelte';
   import { nav, go } from './lib/nav.svelte.js';
 
@@ -33,6 +39,7 @@
     ['me', 'ME'],
     ['org', 'ORG VIEW'],
     ['ops', 'OPS'],
+    ['logistics', 'LOGISTICS'],
     ['fleet', 'FLEET'],
     ['radio', 'RADIO'],
     ['tools', 'TOOLS'],
@@ -89,8 +96,10 @@
   $effect(followSpot);
   $effect(followWings);
   $effect(followRadio);
+  $effect(followMentions);
+  $effect(followOps);
   // Requests waiting for you show on the tab.
-  let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'ops' ? `${name} (${board.waiting})` : name]) : TABS);
+  let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'logistics' ? `${name} (${board.waiting})` : name]) : TABS);
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
@@ -154,6 +163,8 @@
           <Org />
         {:else if tab === 'ops'}
           <Ops />
+        {:else if tab === 'logistics'}
+          <Logistics />
         {:else}
           <Settings />
         {/if}
@@ -161,6 +172,9 @@
       {#if inOrg && tab === 'org'}<Intel />{/if}
     </div>
   </div>
+  <!-- Windows and right-click menus any page can open (lib/dialogs.svelte.js). -->
+  {#if dialogs.request && inOrg}<RequestForm {...dialogs.request} onclose={() => (dialogs.request = null)} />{/if}
+  {#if dialogs.menu}<div class="menus"><Menu {...dialogs.menu} width={innerWidth} height={innerHeight} onclose={() => (dialogs.menu = null)} /></div>{/if}
   <!-- Second step of a first start, after Discord. -->
   {#if view.session && view.telemetrySetup}<TelemetrySetup />{/if}
 {:else if booted}
@@ -170,6 +184,15 @@
 <Boot ondone={() => (booted = true)} />
 
 <style>
+  .menus {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    pointer-events: none;
+  }
+  .menus > :global(*) {
+    pointer-events: auto;
+  }
   .restoring {
     height: 100vh;
     padding-top: calc(50vh - 60px);

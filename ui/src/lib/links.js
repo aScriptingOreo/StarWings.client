@@ -39,8 +39,50 @@ export function suggest(links, query, most = 8) {
   return found.sort((a, b) => rank(a) - rank(b) || a.key.length - b.key.length || a.key.localeCompare(b.key)).slice(0, most);
 }
 
-/** A chat line cut into text and links: `[{ text }, { text, link }]`; brackets naming nothing stay text. */
-export function pieces(text, links) {
+const low = (text) => text.toLowerCase();
+/** The people a line calls, "@Name" (names may hold spaces; the longest that fits counts): `[{ name, at, end }]`. */
+export function mentions(text, names) {
+  const longest = [...names].sort((a, b) => b.length - a.length);
+  const out = [];
+  for (const { index } of text.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
+    const rest = low(text.slice(index + 1));
+    const name = longest.find((one) => rest.startsWith(low(one)) && !/^[\p{L}\p{N}_-]/u.test(rest.slice(one.length)));
+    if (name) out.push({ name, at: index, end: index + 1 + name.length });
+  }
+  return out;
+}
+
+/** The unfinished "@..." at the end of a draft and who it may mean, `{ at, names }`; null once a name is complete. */
+export function calling(draft, names, most = 8) {
+  const at = draft.search(/(?<![\p{L}\p{N}_])@[^@]*$/u);
+  if (at < 0) return null;
+  const typed = low(draft.slice(at + 1));
+  if (names.some((name) => low(name) === typed.trim())) return null;
+  const found = names.filter((name) => low(name).includes(typed));
+  const rank = (name) => !low(name).startsWith(typed);
+  return found.length ? { at, names: found.sort((a, b) => rank(a) - rank(b)).slice(0, most) } : null;
+}
+
+/**
+ * A chat line cut into text, links and calls: `[{ text }, { text, link }, { text, name }]`; brackets naming
+ * nothing stay text, and so does an "@" for nobody in `names`.
+ */
+export function pieces(text, links, names = []) {
+  return linksIn(text, links).flatMap((piece) => {
+    if (piece.link) return [piece];
+    const out = [];
+    let last = 0;
+    for (const { name, at, end } of mentions(piece.text, names)) {
+      if (at > last) out.push({ text: piece.text.slice(last, at) });
+      out.push({ text: `@${name}`, name });
+      last = end;
+    }
+    if (last < piece.text.length) out.push({ text: piece.text.slice(last) });
+    return out;
+  });
+}
+
+function linksIn(text, links) {
   const out = [];
   let last = 0;
   for (const found of text.matchAll(/\[([^[\]]{1,100})\]/g)) {

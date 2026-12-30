@@ -1,6 +1,6 @@
 // node ui/src/lib/pilots.check.js
 import assert from 'node:assert/strict';
-import { arrows, along, clock, heading, running, seat } from './pilots.js';
+import { arrows, along, clock, heading, online, running, seat } from './pilots.js';
 
 assert.deepEqual(running({ eta: 100, left: 1000 }, 25_000), { eta: 75, left: 750 });
 assert.deepEqual(running({ eta: 5, left: 10 }, 60_000), { eta: 0, left: 0 });
@@ -32,4 +32,7 @@ assert.match(arrows({ x: 0, y: 0 }, { x: 100, y: 0 }, 400, 300), /^M28\.0 4\.0L3
 assert.equal(arrows({ x: 0, y: 0 }, { x: 1e7, y: 0 }, 400, 300).split('M').length - 1, 5);
 assert.equal(arrows({ x: 0, y: 500 }, { x: 100, y: 500 }, 400, 300), '');
 assert.equal(arrows({ x: 5, y: 5 }, { x: 5, y: 5 }, 400, 300), '');
+// Who is online, by wing: only linked ones, the org's order, a wing we don't know counts as none.
+const crew = [['a', 'w2', true], ['b', 'w1', false], ['c', null, true], ['d', 'gone', true]].map(([id, wingId, online]) => ({ id, wingId, online }));
+assert.deepEqual(online(crew, [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }]).map(({ name, people }) => [name, people.map(({ id }) => id).join()]), [['Two', 'a'], ['Unassigned', 'c,d']]);
 console.log('pilots ok');

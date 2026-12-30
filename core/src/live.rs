@@ -39,6 +39,8 @@ const SEND_EVERY: Duration = Duration::from_secs(1);
 const MAX_EVENTS_PER_READING: usize = 5;
 /// Wing events kept for display, newest last.
 const MAX_FEED: usize = 50;
+/// The same news from another pilot within this long is one line with both names.
+const SAME_NEWS: Duration = Duration::from_secs(600);
 /// Chat lines kept in memory (never stored anywhere), newest last.
 const MAX_CHAT: usize = 50;
 /// Matches the server's limit; longer lines are cut, not rejected.
@@ -116,6 +118,38 @@ pub struct FeedEntry {
     pub event: LogEvent,
     #[serde(skip, default = "Instant::now")]
     pub received: Instant,
+    /// Who else reported the same news, and their event's key (each log stamps its own time).
+    #[serde(skip)]
+    pub also: Vec<(String, String)>,
+}
+
+/// A party shares its contracts and its jumps. Going down or losing a ship is each pilot's own news.
+fn shared_news(kind: &str) -> bool {
+    matches!(kind, "contract" | "qt_arrived")
+}
+
+/// Text to compare: players' game texts differ in markup (`<EM3>`) and notes (`[BP]*`).
+fn bare(text: &str) -> String {
+    let mut depth = 0u32;
+    let kept: String = text
+        .chars()
+        .filter(|character| match character {
+            '<' | '[' => {
+                depth += 1;
+                false
+            }
+            '>' | ']' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            '*' => false,
+            _ => depth == 0,
+        })
+        .collect();
+    kept.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// A wing's shared chronometer, in server milliseconds: shown time is
@@ -301,12 +335,31 @@ pub struct WingView {
 impl WingView {
     fn record(&mut self, entry: FeedEntry) {
         // Crew aboard one ship all log its destruction.
-        if self
-            .feed
-            .iter()
-            .any(|seen| seen.event.key == entry.event.key)
-        {
+        let key = &entry.event.key;
+        if self.feed.iter().any(|seen| {
+            seen.event.key == *key || seen.also.iter().any(|(_, repeated)| repeated == key)
+        }) {
             return;
+        }
+        // A client sends its last events again after a reconnect: what the feed has dropped is no news.
+        if self.feed.len() == MAX_FEED && entry.event.at < self.feed[0].event.at {
+            return;
+        }
+        if shared_news(&entry.event.kind) {
+            let text = bare(&entry.event.text);
+            if let Some(seen) = self.feed.iter_mut().rev().find(|seen| {
+                seen.event.kind == entry.event.kind
+                    && seen.received.elapsed() < SAME_NEWS
+                    && seen.member_id != entry.member_id
+                    && seen
+                        .also
+                        .iter()
+                        .all(|(member, _)| *member != entry.member_id)
+                    && bare(&seen.event.text) == text
+            }) {
+                seen.also.push((entry.member_id, entry.event.key));
+                return;
+            }
         }
         if self.feed.len() == MAX_FEED {
             self.feed.pop_front();
@@ -348,8 +401,16 @@ impl WingView {
             .iter()
             .map(|member| member.member_id.clone())
             .collect();
-        view.feed.retain(|entry| {
-            kept.contains(&entry.member_id) || Some(entry.member_id.as_str()) == own_id
+        let shown = |member: &String| kept.contains(member) || Some(member.as_str()) == own_id;
+        view.feed.retain_mut(|entry| {
+            entry.also.retain(|(member, _)| shown(member));
+            if !shown(&entry.member_id) {
+                if entry.also.is_empty() {
+                    return false;
+                }
+                entry.member_id = entry.also.remove(0).0;
+            }
+            true
         });
         view
     }
@@ -828,9 +889,11 @@ fn shared_missions(missions: &[Mission], times: bool) -> Vec<Mission> {
 
 /// Whether to send a full snapshot, and the sections to send.
 fn changes(report: &Report, update: &Update) -> (bool, Sections) {
-    // A section that disappeared can't be expressed as a delta, so send everything.
+    // A section that disappeared can't be expressed as a delta, so send everything. After nothing at all (just
+    // connected, back from a menu or loading screen) wingmates have nothing to apply a delta to.
     let full = !report.intel
         || report.retry
+        || report.last.snapshot.is_empty()
         || report
             .last
             .snapshot
@@ -936,8 +999,7 @@ fn receive(
                     }
                     // Only the summary changed.
                     (None, Some(false), previous) => previous.clone(),
-                    // A delta with nothing to merge into waits for the next full snapshot.
-                    (Some(_), Some(false), None) => None,
+                    // With nothing to merge into, a delta's own sections beat the bare summary.
                     (received, _, _) => received.map(Arc::new),
                 };
                 member.hud = member
@@ -1093,6 +1155,10 @@ mod tests {
         report.retry = true;
         assert!(changes(&report, &moved).0);
         report.retry = false;
+        // Back from a menu or a loading screen: wingmates have nothing left to apply a delta to.
+        let known = std::mem::take(&mut report.last.snapshot);
+        assert!(changes(&report, &moved).0);
+        report.last.snapshot = known;
         report.intel = false;
         assert!(
             changes(&report, &moved).0,
@@ -1226,7 +1292,7 @@ mod tests {
             &mut report,
         )
         .unwrap();
-        assert_eq!(hp(&view), None, "a delta needs a full snapshot first");
+        assert_eq!(hp(&view), Some(40.), "a delta alone shows what it has");
         receive(
             frame(true, health(80.).encode_to_vec()),
             &mut view,
@@ -1258,6 +1324,60 @@ mod tests {
         .unwrap();
         receive(text(json!({ "v": 1, "type": "events", "events": [{ "memberId": "gunner", "event": event }] })), &mut view, &mut report).unwrap();
         assert_eq!(view.feed.len(), 1, "crewmates logging one wreck count once");
+
+        let mut news = |member: &str, at: &str, kind: &str, words: &str| {
+            let event = json!({ "at": at, "key": format!("{kind}:{at}"), "kind": kind, "text": words, "who": null });
+            receive(
+                text(json!({ "v": 1, "type": "event", "memberId": member, "event": event })),
+                &mut view,
+                &mut report,
+            )
+            .unwrap();
+            view.feed
+                .iter()
+                .map(|entry| entry.also.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            news("pilot", "u1", "contract", "Accepted <EM3>Haul</EM3> [BP]*"),
+            [0, 0]
+        );
+        assert_eq!(
+            news("gunner", "u2", "contract", "Accepted Haul"),
+            [0, 1],
+            "one line, two names"
+        );
+        assert_eq!(
+            news("gunner", "u2", "contract", "Accepted Haul"),
+            [0, 1],
+            "sent again"
+        );
+        assert_eq!(
+            news("pilot", "u3", "contract", "Accepted Haul"),
+            [0, 1, 0],
+            "the next one"
+        );
+        assert_eq!(news("pilot", "u4", "down", "Incapacitated"), [0, 1, 0, 0]);
+        assert_eq!(
+            news("gunner", "u5", "down", "Incapacitated"),
+            [0, 1, 0, 0, 0],
+            "each pilot's own"
+        );
+        for index in 0..MAX_FEED {
+            news(
+                "pilot",
+                &format!("v{index:02}"),
+                "crime",
+                "CrimeStat increased",
+            );
+        }
+        let newest = news("pilot", "u1", "contract", "Accepted Haul");
+        assert_eq!(newest.len(), MAX_FEED);
+        assert_eq!(
+            view.feed.back().unwrap().event.kind,
+            "crime",
+            "old news stays gone"
+        );
 
         receive(
             text(json!({ "v": 1, "type": "audience", "watchers": 0 })),

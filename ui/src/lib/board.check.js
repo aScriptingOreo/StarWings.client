@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { haul, hauls, mark, mines, supply, totals } from './board.js';
+import { applied, haul, hauls, mark, mines, supply, totals } from './board.js';
 
 const rows = supply(
   [
@@ -12,7 +12,7 @@ const rows = supply(
   ],
   [{ item: 'Beryl', qty: 2, quality: 0, author: 'request' }],
 );
-assert.deepEqual(rows.map(({ item, need, have, short, quality }) => [item, need, have, short, quality]), [['Beryl', 12, 4, 8, 600], ['Gold', 0, 3, 0, 0]]);
+assert.deepEqual(rows.map(({ item, need, have, short, quality, best, holders }) => [item, need, have, short, quality, best, holders]), [['Beryl', 12, 54, 6, 600, 700, 2], ['Gold', 0, 3, 0, 0, null, 1]]);
 assert.deepEqual(rows[0].stock.map((one) => [one.author, one.fits]), [['Kilo', true], ['Rook', false]]);
 
 assert.deepEqual(totals([{ item: 'A', qty: 1 }, { item: 'B', qty: 5 }, { item: 'A', qty: 2 }], 'item'), [['B', 5], ['A', 3]]);
@@ -31,4 +31,20 @@ assert.deepEqual(all.map(({ to, carriers }) => [to, carriers]), [['Y', 2], ['X',
 assert.deepEqual(mark({ note: 'HOSTILE 2 Cutlasses' }), { kind: 'HOSTILE', text: '2 Cutlasses', color: 'var(--red)' });
 assert.equal(mark({ note: null }).kind, 'MARK');
 assert.equal(mark({ note: 'toString x' }).kind, 'MARK');
+
+// What the server will make of a change, before it answers.
+const lot = (id, authorId, extra) => ({ id, authorId, kind: 'stock', item: 'Gold', qty: 5, quality: 300, ...extra });
+let data = { you: '1', manage: false, entries: [lot('a', '1'), lot('b', '2'), { id: 'n', authorId: '1', kind: 'need', item: 'Gold', qty: 9 }, { id: 'r', authorId: '2', kind: 'request', item: 'x', state: 'open', targetId: '1' }] };
+const ids = () => data.entries.map((one) => one.id).join('');
+data = applied(data, { type: 'post', entries: [{ id: 'c', kind: 'stock', item: 'gold', qty: 1, quality: 900 }, { id: 'm', kind: 'need', item: 'GOLD', qty: 2 }] }, 'Me');
+assert.equal(ids(), 'abrcm'); // another lot next to the first, the need instead of the old one
+assert.deepEqual([data.entries[3].author, data.entries[3].state], ['Me', 'open']);
+data = applied(data, { type: 'edit', id: 'a', entry: { kind: 'stock', item: 'Gold', qty: 2 } }, 'Me');
+assert.deepEqual([data.entries[0].qty, data.entries[0].quality], [2, null]);
+data = applied(data, { type: 'move', id: 'r', action: 'take' }, 'Me');
+assert.deepEqual([data.entries[2].state, data.entries[2].taker], ['taken', 'Me']);
+data = applied(data, { type: 'move', id: 'r', action: 'drop' }, 'Me');
+assert.deepEqual([data.entries[2].state, data.entries[2].taker], ['declined', null]);
+data = applied(data, { type: 'remove', id: 'a' }, 'Me');
+assert.equal(ids(), 'brcm');
 console.log('board ok');

@@ -1,6 +1,10 @@
 // The Rust side owns all state and pushes a snapshot (`View` in app/src/state.rs)
 // whenever it changes. Opened in a plain browser (`npm run vite`), it shows mock data.
 import { rebound } from './radio.js';
+import { orgAfter, updater } from './view.js';
+import { applied as boardAfter } from './board.js';
+import { applied as opsAfter } from './ops.js';
+import { lately } from './marks.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -8,14 +12,21 @@ export const inTauri = '__TAURI_INTERNALS__' in window;
 
 export const app = $state({ view: null });
 
+const update = updater();
+let orgSent = false;
 if (inTauri) {
-  listen('state', (event) => {
-    app.view = event.payload;
-  });
+  const receive = (view) => {
+    app.view ??= {};
+    // An org change of ours came through or was refused: from here on the org is what the Rust side says.
+    const settled = orgSent && !view.orgLoading;
+    if (settled) orgSent = false;
+    update(app.view, view, settled ? ['org'] : []);
+  };
+  listen('state', (event) => receive(event.payload));
   // The windows can be up before the Rust side has its state: ask until it does.
   const first = () =>
     invoke('get_state')
-      .then((view) => (app.view ??= view))
+      .then((view) => app.view ?? receive(view))
       .catch(() => setTimeout(first, 50));
   first();
 } else if (import.meta.env.DEV) {
@@ -41,10 +52,18 @@ export const setExactSpot = (on) => setSettings({ exactSpot: on });
 /** This build's version, e.g. `0.1.3` (`0.1.3 dev` for local builds); `preview` in the browser. */
 export const appVersion = () => (inTauri ? invoke('app_version') : Promise.resolve('preview'));
 
+/** Shows at once; the Rust side has the last word a moment later. */
 export function setSettings(patch) {
   const settings = { ...app.view.settings, ...patch };
-  if (!inTauri) app.view.settings = settings;
-  return call('set_settings', { settings });
+  app.view.settings = settings;
+  return call('set_settings', { settings }).then(settle);
+}
+const settle = lately(() => inTauri && invoke('get_state').then((view) => update(app.view, view, ['settings'])), 400);
+
+/** A change to the org's wings and who flies in them (`OrgAction` in core/src/auth.rs), shown at once. */
+export function orgAct(action) {
+  app.view.org = orgAfter(app.view.org, action);
+  return call('org_action', { action }).then(() => (orgSent = true));
 }
 
 /** Binds a hotkey (`Hotkeys` in app/src/state.rs), or with `id` one radio frequency's talk key. */
@@ -137,19 +156,22 @@ let fakeBuilds = [];
 
 /**
  * The active org's board, `{ you, manage, entries }` (server/src/board.ts), after one `change`:
- * `{ type: 'post', entries }`, `{ type: 'move', id, action }` or `{ type: 'remove', id }`. Null without an org.
+ * `{ type: 'post', entries }`, `{ type: 'edit', id, entry }`, `{ type: 'move', id, action }` or `{ type: 'remove', id }`. Null without an org.
  */
 export async function orgBoard(change = null) {
   if (inTauri) return (await invoke('org_board', { change })) ?? null;
   if (!import.meta.env.DEV) return null;
-  const blank = { qty: 1, quality: null, place: null, note: null, ends: null, targetId: null, target: null, takerId: null, taker: null, state: 'open' };
+  const blank = { qty: 1, quality: null, place: null, note: null, ends: null, parts: null, targetId: null, target: null, takerId: null, taker: null, state: 'open' };
   if (!fakeBoard) {
     const from = (author, entry, at = 0) => ({ ...blank, id: crypto.randomUUID(), authorId: author === 'Kilo' ? '2' : '3', author, at: Date.now() - at * 60_000, ...entry });
     fakeBoard = [
-      from('Kilo', { kind: 'request', item: 'bp_craft_gmni_rifle_ballistic_01', targetId: '1', target: 'zeOreo', note: 'quality 800 if you can' }, 40),
+      from('Kilo', { kind: 'request', item: 'bp_craft_gmni_rifle_ballistic_01', targetId: '1', target: 'zeOreo', quality: 600, note: 'need it for Friday' }, 40),
       from('Remlco', { kind: 'request', item: 'bp_craft_kbar_ballisticcannon_s2', qty: 2, state: 'taken', takerId: '2', taker: 'Kilo' }, 200),
       from('Kilo', { kind: 'need', item: 'Aslarite', qty: 24, quality: 600 }),
-      from('Remlco', { kind: 'stock', item: 'Aslarite', qty: 9, quality: 720 }),
+      from('Remlco', { kind: 'stock', item: 'Aslarite', qty: 9, quality: 720, place: 'Area18' }),
+      { ...from('Kilo', { kind: 'stock', item: 'Aslarite', qty: 6, quality: 852, place: 'Everus Harbor' }), authorId: '1', author: 'zeOreo' },
+      { ...from('Kilo', { kind: 'stock', item: 'Iron', qty: 30, quality: 346 }), authorId: '1', author: 'zeOreo' },
+      from('Kilo', { kind: 'stock', item: 'Iron', qty: 12, quality: 971, place: 'CRU-L1' }),
       from('Kilo', { kind: 'stock', item: 'Aslarite', qty: 40, quality: 310 }),
       from('Remlco', { kind: 'stock', item: 'Tungsten', qty: 12 }),
       from('Remlco', { kind: 'job', item: 'Quantanium', qty: 32, place: 'ARC-L1', ends: Date.now() + 5_000_000 }),
@@ -157,19 +179,36 @@ export async function orgBoard(change = null) {
       from('Kilo', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
     ];
   }
-  if (change?.type === 'post') {
-    const lines = change.entries.map((entry) => ({ ...blank, ...entry, id: crypto.randomUUID(), authorId: '1', author: 'zeOreo', at: Date.now() }));
-    const same = (one) => ['need', 'stock'].includes(one.kind) && one.authorId === '1' && lines.some((line) => line.kind === one.kind && line.item.toLowerCase() === one.item.toLowerCase());
-    fakeBoard = [...fakeBoard.filter((one) => !same(one)), ...lines.filter((line) => line.qty > 0)];
-  }
-  if (change?.type === 'remove') fakeBoard = fakeBoard.filter((one) => one.id !== change.id);
-  if (change?.type === 'move') {
-    const next = { take: { state: 'taken', takerId: '1', taker: 'zeOreo' }, drop: { state: 'open', takerId: null, taker: null }, done: { state: 'done' } }[change.action];
-    fakeBoard = fakeBoard.map((one) => (one.id === change.id ? { ...one, ...next } : one));
-  }
+  if (change) fakeBoard = boardAfter({ you: '1', manage: true, entries: fakeBoard }, change, 'zeOreo').entries;
   return { you: '1', manage: true, entries: fakeBoard };
 }
 let fakeBoard = null;
+
+/**
+ * The active org's operations, `{ you, plans, manage, wings, ops }` (server/src/operations.ts), after one `change`:
+ * `{ type: 'save', id, op }`, `{ type: 'answer', id, answer }` or `{ type: 'remove', id }`. Null without an org.
+ */
+export async function orgOps(change = null) {
+  if (inTauri) return (await invoke('org_ops', { change })) ?? null;
+  if (!import.meta.env.DEV) return null;
+  const hour = 3_600_000;
+  const said = (id, name, answer, role = null, note = null) => ({ id, name, answer, role, note });
+  fakeOps ??= {
+    you: '1', plans: true, manage: true, wings: [{ id: 'w1', name: 'Helldivers', color: '#B45CFF' }, { id: 'w2', name: 'Night Owls', color: null }],
+    ops: [
+      { id: 'op1', authorId: '1', author: 'zeOreo', title: 'Onyx facility run', kind: 'COMBAT', starts: Date.now() + 2.2 * hour, minutes: 120, place: 'Everus Harbor', state: 'planned',
+        brief: 'Meet at the hangars, load two Cutlasses.\nBring medpens and a P4. Nobody goes in alone.',
+        roles: [{ name: 'Assault', slots: 4 }, { name: 'Medic', slots: 1 }, { name: 'Pilot', slots: 2 }],
+        steps: [{ text: 'Form up at Everus Harbor', wingId: null, done: true }, { text: 'Clear the landing pads', wingId: 'w2', done: false }, { text: 'Hold the lab until the data is out', wingId: 'w1', done: false }],
+        answers: [said('2', 'Kilo', 'going', 'Pilot'), said('3', 'Remlco', 'going', 'Medic', '10 minutes late'), said('4', 'MichaelVital', 'maybe')] },
+      { id: 'op2', authorId: '2', author: 'Kilo', title: 'Aslarite for the rifles', kind: 'MINING', starts: Date.now() + 26 * hour, minutes: 180, place: 'ARC-L1', state: 'planned', brief: 'We are 15 SCU short.', roles: [{ name: 'Prospector', slots: 4 }], steps: [], answers: [said('1', 'zeOreo', 'going', 'Prospector')] },
+      { id: 'op3', authorId: '2', author: 'Kilo', title: 'Bunker training', kind: 'TRAINING', starts: Date.now() - 30 * hour, minutes: 60, place: null, state: 'done', brief: null, roles: [], steps: [], answers: [said('3', 'Remlco', 'going')] },
+    ],
+  };
+  if (change) fakeOps = opsAfter(fakeOps, change, 'zeOreo');
+  return fakeOps;
+}
+let fakeOps = null;
 
 /** A file the server updates on its own schedule (`finder`): the current one, or the saved copy when offline. */
 export async function liveFile(file) {
@@ -264,6 +303,9 @@ export function mirror() {
 }
 mirror();
 addEventListener('storage', mirror); // written by the overlay window
+
+/** A feed entry as `hud/Feed.svelte` shows it: everyone who reported it, first one first. */
+export const feedLine = (wing, { memberId, also = [], event }) => ({ names: [memberId, ...also].map((id) => nameOf(wing, id)), event });
 
 /** Display name for a feed entry: a member, or you when the roster doesn't list them. */
 export function nameOf(wing, memberId) {

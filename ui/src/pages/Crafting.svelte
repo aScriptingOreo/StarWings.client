@@ -9,6 +9,8 @@
   import { amount, applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
   import { queue } from '../lib/queue.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
+  import { askFor, blueprintMenu } from '../lib/dialogs.svelte.js';
+  import { jump } from '../lib/missions.svelte.js';
 
   /** `mined`: material name -> ore id, for those that can be mined; `onfind(id)` opens it in FIND ORE. */
   let { mined = new Map(), onfind } = $props();
@@ -50,6 +52,12 @@
   // Typed qualities per blueprint, by material path (lib/crafting.js); unset means 500.
   nav('blueprint', () => id, (was) => (id = was));
   let typed = $state({});
+  // Opened from a request: in the qualities it asks for.
+  $effect(() => {
+    if (!jump.qualities) return;
+    typed[jump.qualities.id] = jump.qualities.parts;
+    jump.qualities = null;
+  });
   let qualities = $derived(typed[id] ?? {});
   const setQuality = (path, value) => (typed[id] = { ...qualities, [path]: value });
   let out = $derived(blueprint && craft(blueprint.cost, qualities));
@@ -114,7 +122,9 @@
   <Section title="CRAFTING">
     <Search {items} bind:value={id} onenter={replay} placeholder="Item, material or stat, e.g. gallant" />
     {#if blueprint}
-      <p class="dim">{blueprint.category} · {time(blueprint.seconds)} to craft <Mark id={blueprint.id} />
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <p class="dim" oncontextmenu={(event) => blueprintMenu(event, blueprint, typed[id] ?? null)}>{blueprint.category} · {time(blueprint.seconds)} to craft <Mark id={blueprint.id} />
+        {#if app.view.session && app.view.activeOrg}<button class="add ask" title="In the qualities set below" onclick={() => askFor(blueprint.id, typed[id] ?? null)}>REQUEST FROM THE ORG</button>{/if}
         <button class="add" onclick={() => queue.add(blueprint.id, blueprint.text.name, out.materials)}>ADD TO SHOPPING LIST</button></p>
     {/if}
   </Section>
@@ -240,6 +250,10 @@
   }
   .value {
     color: var(--amber);
+  }
+  .ask {
+    border-color: var(--green);
+    color: var(--green);
   }
   .add {
     margin-left: 8px;

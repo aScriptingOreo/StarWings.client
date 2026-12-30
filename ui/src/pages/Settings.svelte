@@ -81,7 +81,14 @@
     {@render slider('Overlay transparency', 'hudBackgroundTransparency', 0, 1)}
     <label class="check">
       <input type="checkbox" checked={settings.overlayDetailed} onchange={(event) => setSettings({ overlayDetailed: event.currentTarget.checked })} />
-      Detailed overlay (adds each pilot's ship, place and quantum destination)
+      Detailed overlay (adds each pilot's ship)
+    </label>
+    <label class="slider">
+      <span>Pilots on another server</span>
+      <select value={settings.overlayHideOthers ? 'hide' : 'grey'} onchange={(event) => setSettings({ overlayHideOthers: event.currentTarget.value === 'hide' })}>
+        <option value="grey">Greyed out</option>
+        <option value="hide">Hidden</option>
+      </select>
     </label>
     {#if !view.wayland}
       {@render slider('Visor curve', 'visorCurve', 0, 0.4)}

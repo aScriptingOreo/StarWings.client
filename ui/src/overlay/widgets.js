@@ -12,12 +12,12 @@ import NotesWidget from './NotesWidget.svelte';
 import MaterialsWidget from './MaterialsWidget.svelte';
 import RadioWidget from './RadioWidget.svelte';
 import CompassWidget from './CompassWidget.svelte';
-import { commsSource } from '../lib/hud.js';
+import { chronoRuns, commsSource } from '../lib/hud.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
 
 // "Only on update" (`layout.onUpdate`, unset = `updates`): in passive mode the widget wipes out
-// `hold` ms after `update(view)` last changed and back in when it changes again. Widgets without
+// `hold` ms after `update(view)` last changed and back in when it changes again; while `busy(view, now)` it stays. Widgets without
 // `update` (ready checks only appear while one runs, the radio while someone talks, alerts for a few seconds) are always on.
 const roster = (view) =>
   (view.wing?.members ?? []).map((m) => [m.memberId, m.connected, m.hud?.type, m.hud?.life, m.presence?.place].join()).join('|');
@@ -25,9 +25,9 @@ const last = (list) => JSON.stringify(list?.at(-1) ?? null);
 
 export const WIDGETS = [
   { id: 'wing', label: 'WING', component: WingWidget, update: roster, hold: 15_000, updates: false },
-  { id: 'feed', label: 'INTEL FEED', component: FeedWidget, update: (view) => last(view.wing?.feed), hold: 60_000, updates: true },
+  { id: 'feed', label: 'INTEL FEED', component: FeedWidget, update: (view) => last(view.wing?.feed?.map(({ event }) => event)), hold: 60_000, updates: true },
   { id: 'hostiles', label: 'HOSTILES', component: HostilesWidget, update: (view) => last(view.wing?.feed?.filter((e) => e.event.who)), hold: 30_000, updates: false },
-  { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), hold: 15_000, updates: false },
+  { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), busy: (view, now) => chronoRuns(commsSource(view), now), hold: 15_000, updates: false },
   { id: 'chat', label: 'CHAT', component: ChatWidget, update: (view) => last(commsSource(view).chat), hold: 20_000, updates: false },
   { id: 'ready', label: 'READY CHECK', component: ReadyWidget },
   { id: 'alerts', label: 'ALERTS', component: AlertsWidget },
