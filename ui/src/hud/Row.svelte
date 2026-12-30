@@ -12,9 +12,9 @@
    * One pilot on the overlay, in hexagons: a big one with their shield faces, then name over place (or quantum destination), hull, food, water, decoys and noise (on foot: health, then oxygen,
    * food and water), then what is failing: a small one where there is a number, else a block. As wide as what it has to say.
    * A ship's bottom border is its fuel in slanted quarters: hydrogen amber, quantum cyan, what is gone dim.
-   * `detailed` puts their ship before the place.
+   * `detailed` puts their ship before the place. `flip` mirrors it, for the right side of the screen.
    */
-  let { id, name, hud, presence, background, detailed = false, stale = false } = $props();
+  let { id, name, hud, presence, background, detailed = false, stale = false, flip = false } = $props();
 
   const MOST = 4;
   const GLYPHS = ['O2', 'FOOD', 'WATER', 'H2', 'QT'];
@@ -34,8 +34,8 @@
   <Hex {value} foot={fixed(reading)} {color} {label} children={GLYPHS.includes(label) ? glyph : undefined} />
 {/snippet}
 
-<Panel {accent} {background} slim>
-  <div class="row">
+<Panel {accent} {background} slim {flip}>
+  <div class="row" class:flip>
     {#if ship}
       <Badge mode="ship" size={36 / 42} faces={shieldFaces(hud)} tight />
     {:else}
@@ -73,7 +73,7 @@
     </div>
   </div>
   {#if ship}
-    <div class="fuel">
+    <div class="fuel" class:flip>
       {#each [['Hydrogen', hud.hydrogen, 'var(--amber)'], ['Quantum', hud.quantum, 'var(--cyan)']] as [what, value, color] (what)}
         {#if value != null}<span title="{what} fuel {Math.round(value)}%" style:--c={color}>
           {#each [0, 25, 50, 75] as from (from)}<i style:--lit="{Math.min(1, Math.max(0, (value - from) / 25)) * 100}%"></i>{/each}
@@ -84,6 +84,20 @@
 </Panel>
 
 <style>
+  /* On the right side everything runs the other way: the hexagon by the screen's edge, the rest towards the middle. */
+  .flip,
+  .flip .top,
+  .flip .about,
+  .flip .state,
+  .flip span:has(> i) {
+    flex-direction: row-reverse;
+  }
+  .flip .who {
+    text-align: right;
+  }
+  .flip .top {
+    margin-left: auto;
+  }
   .row {
     display: flex;
     align-items: center;
@@ -150,6 +164,9 @@
     margin: 0 -6px -1px -2px;
     overflow: hidden; /* the slant of the outer ends */
   }
+  .fuel.flip {
+    margin: 0 -2px -1px -6px;
+  }
   .fuel span {
     flex: 1;
     display: flex;
@@ -160,6 +177,10 @@
     height: 5px;
     transform: skewX(-30deg);
     background: linear-gradient(90deg, var(--c) var(--lit), color-mix(in srgb, var(--c) 28%, #000) 0); /* two solid parts */
+  }
+  .flip i {
+    transform: skewX(30deg);
+    background: linear-gradient(270deg, var(--c) var(--lit), color-mix(in srgb, var(--c) 28%, #000) 0);
   }
   .about {
     display: flex;

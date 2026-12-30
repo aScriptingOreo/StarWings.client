@@ -6,7 +6,8 @@
   import { app } from '../lib/store.svelte.js';
 
   /** You plus wingmates in game, one row each. */
-  let { background } = $props();
+  let { background, layout } = $props();
+  let flip = $derived(layout?.x >= 0.5); // on the right side of the screen: mirrored
   const born = performance.now(); // tells `appear` a wingmate joining from this widget mounting
 
   let view = $derived(app.view);
@@ -36,7 +37,7 @@
   });
 </script>
 
-<div class="wing">
+<div class="wing" class:flip>
   <div class="header">
     <Tag text="STARWING" color="var(--orange)" size={15} />
     {#if org?.wingName}<span class="name" style:color={wingColor}>{org.wingName.toUpperCase()}</span>{/if}
@@ -49,7 +50,7 @@
   <!-- Out is local: the widget unmounting never lingers. -->
   {#each people as person (person.key)}
     <div class="pilot" class:away={person.away} data-key={person.key} data-plate-kind="ingame" in:appear|global={{ key: person.key, born }} out:vanish={{ key: person.key }}>
-      <Row id={person.key} name={person.name} hud={person.hud} presence={person.presence} {background} detailed={view.settings.overlayDetailed} stale={person.stale} />
+      <Row id={person.key} name={person.name} hud={person.hud} presence={person.presence} {background} detailed={view.settings.overlayDetailed} {flip} stale={person.stale} />
     </div>
   {/each}
   {#if wing && wing.connection !== 'connected'}
@@ -63,6 +64,13 @@
   .wing {
     width: max-content;
     max-width: 1100px;
+  }
+  .flip,
+  .flip .pilot {
+    margin-left: auto;
+  }
+  .flip .header {
+    flex-direction: row-reverse;
   }
   .pilot {
     width: max-content;

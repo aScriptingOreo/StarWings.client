@@ -23,8 +23,9 @@ const roster = (view) =>
   (view.wing?.members ?? []).map((m) => [m.memberId, m.connected, m.hud?.type, m.hud?.life, m.presence?.place].join()).join('|');
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
 
+// `down`: a list that grows downward from a fixed top edge.
 export const WIDGETS = [
-  { id: 'wing', label: 'WING', component: WingWidget, update: roster, hold: 15_000, updates: false },
+  { id: 'wing', label: 'WING', component: WingWidget, down: true, update: roster, hold: 15_000, updates: false },
   { id: 'feed', label: 'INTEL FEED', component: FeedWidget, update: (view) => last(view.wing?.feed?.map(({ event }) => event)), hold: 60_000, updates: true },
   { id: 'hostiles', label: 'HOSTILES', component: HostilesWidget, update: (view) => last(view.wing?.feed?.filter((e) => e.event.who)), hold: 30_000, updates: false },
   { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), busy: (view, now) => chronoRuns(commsSource(view), now), hold: 15_000, updates: false },

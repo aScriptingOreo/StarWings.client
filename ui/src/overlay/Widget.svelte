@@ -12,8 +12,10 @@
    * In layout mode it can be dragged, toggled and resized. `flow` (Wayland companion) stacks it.
    * "Only on update" (widgets.js): in passive mode it wipes out `hold` ms after `update(view)` last
    * changed, and back in when it changes.
+   * `down`: a list. Its top edge stays put and it grows downward, wherever it stands (y is the top edge's, not a share
+   * of the room left); only at the bottom of the screen it has to give way.
    */
-  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, children } = $props();
+  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, down = false, children } = $props();
 
   let box = $state();
   let dragged = $state(null);
@@ -36,7 +38,8 @@
   // `will-change` (below) keeps Chromium from drawing it at the final size after all.
   let sharp = $derived(curve ? 2 : 1);
   let screen = $state({ W: innerWidth, H: innerHeight });
-  let matrix = $derived(bend({ ...screen, w, h, ax: x, ay: y, curve }));
+  let top = $derived(Math.max(0, Math.min(y * screen.H, screen.H - h))); // of a `down` widget
+  let matrix = $derived(bend({ ...screen, w, h, ax: x, ay: down ? top / Math.max(1, screen.H - h) : y, curve }));
 
   function save(patch) {
     const widgets = app.view.settings.overlayWidgets;
@@ -48,10 +51,11 @@
     const start = { px: event.clientX, py: event.clientY, x, y };
     const { width, height } = box.getBoundingClientRect();
     const roomX = Math.max(1, innerWidth - width);
-    const roomY = Math.max(1, innerHeight - height);
-    const clamp = (value) => Math.min(1, Math.max(0, value));
+    const roomY = down ? innerHeight : Math.max(1, innerHeight - height);
+    const lowest = down ? Math.max(0, 1 - height / innerHeight) : 1;
+    const clamp = (value, most = 1) => Math.min(most, Math.max(0, value));
     const move = (moved) =>
-      (dragged = { x: clamp(start.x + (moved.clientX - start.px) / roomX), y: clamp(start.y + (moved.clientY - start.py) / roomY) });
+      (dragged = { x: clamp(start.x + (moved.clientX - start.px) / roomX), y: clamp(start.y + (moved.clientY - start.py) / roomY, lowest) });
     const stop = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', stop);
@@ -72,12 +76,13 @@
   class:editing
   class:off={!layout.on}
   class:dormant
+  class:right={x >= 0.5}
   style:width={curve ? `${w}px` : null}
   style:height={curve ? `${h}px` : null}
   bind:this={box}
   style:left={flow ? null : `${x * 100}%`}
-  style:top={flow ? null : `${y * 100}%`}
-  style:transform={flow ? null : `translate(${-x * 100}%, ${-y * 100}%)`}
+  style:top={flow ? null : down ? `${top}px` : `${y * 100}%`}
+  style:transform={flow ? null : `translate(${-x * 100}%, ${down ? 0 : -y * 100}%)`}
 >
   {#if editing}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -118,9 +123,12 @@
     clip-path: inset(-200px);
     transition: clip-path 350ms cubic-bezier(0.65, 0, 0.35, 1);
   }
-  /* "Only on update", nothing new: wiped away to the left, back in on the next change. */
+  /* "Only on update", nothing new: wiped away to its side of the screen, back in on the next change. */
   .widget.dormant {
     clip-path: inset(-200px calc(100% + 200px) -200px -200px);
+  }
+  .widget.dormant.right {
+    clip-path: inset(-200px -200px -200px calc(100% + 200px));
   }
   .widget.flow {
     position: static;
