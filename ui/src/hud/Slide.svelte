@@ -1,4 +1,5 @@
 <script>
+  import Hint from './Hint.svelte';
   import Rail from './Rail.svelte';
   import Tag from './Tag.svelte';
 
@@ -7,7 +8,7 @@
    * rail with its title (hud/Rail.svelte). `count` rides on the rail. `grow`: its share of the width;
    * `width` tells how much that came to, for the dividers between slides.
    */
-  let { title, color = 'var(--orange)', open = true, ontoggle, count = null, grow = 1, width = $bindable(0), actions, children } = $props();
+  let { title, color = 'var(--orange)', open = true, ontoggle, count = null, grow = 1, width = $bindable(0), hint, actions, children } = $props();
 </script>
 
 {#if open}
@@ -16,6 +17,7 @@
   <section class="slide" style:--accent={color}>
     <div class="title">
       <Tag text={title} {color} size={13} />
+      {#if hint}<Hint text={hint} />{/if}
       <span class="line"></span>
       {#if actions}{@render actions()}{/if}
       {#if ontoggle}

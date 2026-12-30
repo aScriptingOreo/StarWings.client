@@ -110,7 +110,7 @@ export function openBreak(ore) {
 export function openLink(link) {
   if (link.vehicle) {
     remember('vehicle', link.vehicle);
-    remember('vehicleSlides', { ...remembered('vehicleSlides', {}), list: true });
+    remember('vehicleSlides', { ...remembered('vehicleSlides', {}), list: true, build: false });
   } else remember('finderChips', [{ kind: 'ITEM', value: link.name }]);
   jump.page = link.vehicle ? 'vehicles' : 'finder';
   jump.tab = 'database';

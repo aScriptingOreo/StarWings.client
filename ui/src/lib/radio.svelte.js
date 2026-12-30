@@ -8,7 +8,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { lately } from './marks.js';
 import { app, call, inTauri, orgRadio, remember, remembered, setHotkey, told } from './store.svelte.js';
-import { LONGEST_MS, TAIL_MS, playAt, readCode, retryMs } from './radio.js';
+import { LONGEST_MS, TAIL_MS, loudness, playAt, readCode, retryMs } from './radio.js';
 
 export const MOST = 4;
 const OPUS = { codec: 'opus', sampleRate: 48_000, numberOfChannels: 1 };
@@ -19,15 +19,16 @@ export const supported = 'AudioEncoder' in window && 'AudioDecoder' in window;
 
 /**
  * `channels`: `[{ id, name, code, volume, on }]`, `talk`: the id your key talks on, `muted`: names you don't
- * want to hear here (they're in your Discord channel, say), `input` / `output`: device ids, '' = the system's,
+ * want to hear here (they're in your Discord channel, say), `levels`: name → how loud you hear them (1 = as sent, 2 at most), `input` / `output`: device ids, '' = the system's,
  * `tones`: the key's own sounds, `denoise`: noise taken off your microphone, `wings`: wing id → `{ volume, on }` for the frequency your wing was given.
  */
-const saved = $state({ channels: [], talk: null, muted: [], input: '', output: '', tones: true, denoise: true, wings: {}, ...remembered('radio', {}) });
+const saved = $state({ channels: [], talk: null, muted: [], levels: {}, input: '', output: '', tones: true, denoise: true, wings: {}, ...remembered('radio', {}) });
 const save = () => remember('radio', $state.snapshot(saved));
 /** Channel id → `{ state: 'tuning' | 'on' | 'lost', why, you, members: [{ slot, name }], talking: [slot] }`. */
 const links = $state({});
 let mic = $state(''); // why you couldn't talk last time
 let sending = $state(null); // the id of the frequency you're on air on
+let heard = $state(null); // how loud the microphone being tried is
 let refused = $state(false); // key down, but nobody would hear it
 
 /** Who is on air, in both windows: `{ out: name | null, refused, in: [{ name, who: [names] }] }`. */
@@ -141,6 +142,21 @@ export const radio = {
     saved.muted = saved.muted.includes(name) ? saved.muted.filter((one) => one !== name) : [...saved.muted, name];
     save();
   },
+  level: (name) => saved.levels[name] ?? 1,
+  setLevel(name, level) {
+    if (level === 1) delete saved.levels[name];
+    else saved.levels[name] = level;
+    for (const [id, link] of engine.links)
+      for (const one of links[id].members) if (one.name === name && link.voices.has(one.slot)) link.voices.get(one.slot).gain.gain.value = level;
+    save();
+  },
+  /** Two notes on the speakers chosen, to hear that they're the right ones. */
+  tryOutput: chime,
+  /** 0 to 1 while you try your microphone, else null: nothing is sent, so it works without a frequency. */
+  get heard() {
+    return heard;
+  },
+  tryInput,
   get tones() {
     return saved.tones;
   },
@@ -207,10 +223,8 @@ function setSink() {
 
 function tune(id, code) {
   const gain = new GainNode(context(), { gain: find(id).volume });
-  // Quiet microphones up, loud ones down: nobody's level is touched on their own PC.
-  const even = new DynamicsCompressorNode(engine.context, { threshold: -30, knee: 20, ratio: 4, attack: 0.005, release: 0.2 });
-  even.connect(gain).connect(engine.context.destination);
-  const link = { code, even, gain, voices: new Map(), socket: null, tries: 0, timer: 0, ping: 0, waiting: false };
+  gain.connect(engine.context.destination);
+  const link = { code, gain, voices: new Map(), socket: null, tries: 0, timer: 0, ping: 0, waiting: false };
   engine.links.set(id, link);
   links[id] = { state: 'tuning', why: null, you: null, members: [], talking: [] };
   connect(id, link);
@@ -222,14 +236,13 @@ function untune(id) {
   delete links[id];
   clearTimeout(link.timer);
   hangUp(link);
-  link.even.disconnect();
   link.gain.disconnect();
   report();
 }
 
 function hangUp(link) {
   clearInterval(link.ping);
-  for (const voice of link.voices.values()) if (voice.decoder.state !== 'closed') voice.decoder.close();
+  for (const voice of link.voices.values()) silence(voice);
   link.voices.clear();
   if (link.socket) {
     link.socket.onclose = null;
@@ -248,6 +261,12 @@ async function connect(id, link) {
     if (again) link.timer = setTimeout(() => connect(id, link), retryMs(link.tries++));
     report();
   };
+  // `?people` in the preview: others on every frequency, one of them talking.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('people')) {
+    members(id, link, { type: 'members', you: 0, members: ['Tester', 'Kilo', 'Vex', 'Marlowe', 'Hammerhead Actual', 'Juno', 'Rook', 'Sable'].map((name, slot) => ({ slot, name })) });
+    links[id].talking = [2];
+    return;
+  }
   let socket;
   try {
     const url = await address(link.code);
@@ -284,8 +303,7 @@ function members(id, link, message) {
   // A slot goes to the next person who joins: whoever left (or was replaced) takes their voice along.
   for (const { slot, name } of known) {
     if (message.members.some((one) => one.slot === slot && one.name === name)) continue;
-    const voice = link.voices.get(slot);
-    if (voice && voice.decoder.state !== 'closed') voice.decoder.close();
+    if (link.voices.has(slot)) silence(link.voices.get(slot));
     link.voices.delete(slot);
     quiet(id, slot);
   }
@@ -295,6 +313,11 @@ function members(id, link, message) {
 const quiet = (id, slot) => (links[id].talking = links[id].talking.filter((one) => one !== slot));
 
 // ---- Hearing ----
+
+function silence(voice) {
+  if (voice.decoder.state !== 'closed') voice.decoder.close();
+  voice.gain.disconnect();
+}
 
 function hear(id, link, packet) {
   const slot = packet[0];
@@ -313,7 +336,11 @@ function hear(id, link, packet) {
   }
   let voice = link.voices.get(slot);
   if (!voice || voice.decoder.state === 'closed') {
-    voice = { next: 0, at: 0 };
+    voice?.gain.disconnect();
+    // Quiet microphones up, loud ones down, each on its own; then as loud as you want that person.
+    const even = new DynamicsCompressorNode(engine.context, { threshold: -30, knee: 20, ratio: 4, attack: 0.005, release: 0.2 });
+    voice = { next: 0, at: 0, even, gain: new GainNode(engine.context, { gain: radio.level(name) }) };
+    even.connect(voice.gain).connect(link.gain);
     voice.decoder = new AudioDecoder({ output: (sound) => play(link, voice, sound), error: () => {} }); // closes itself; the next packet starts a new one
     voice.decoder.configure(OPUS);
     link.voices.set(slot, voice);
@@ -328,7 +355,7 @@ function play(link, voice, sound) {
     const buffer = engine.context.createBuffer(1, sound.numberOfFrames, sound.sampleRate);
     sound.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' });
     const source = new AudioBufferSourceNode(engine.context, { buffer });
-    source.connect(link.even);
+    source.connect(voice.even);
     source.start(at);
     voice.next = at + buffer.duration;
   }
@@ -374,6 +401,31 @@ function key(down, id = '') {
   report();
 }
 
+/** Opens the microphone without a frequency, until it's called with false (or for 10 s), and shows how loud it is. */
+let trial = null;
+async function tryInput(down) {
+  clearTimeout(trial?.timer);
+  if (trial) closeMic(trial);
+  trial = heard = null;
+  if (!down || engine.air) return;
+  const on = (trial = { turn: ++engine.turn, timer: setTimeout(() => trial === on && tryInput(false), 10_000) });
+  on.hear = (samples) => {
+    if (trial !== on) return;
+    if (!samples.length) return void tryInput(false);
+    heard = loudness(samples);
+  };
+  mic = '';
+  heard = 0;
+  try {
+    await openMic(on);
+    if (trial !== on) closeMic(on);
+  } catch (error) {
+    if (trial !== on) return;
+    tryInput(false);
+    mic = String(error?.message ?? error);
+  }
+}
+
 /** The key is up: the last syllable still goes out. */
 function release() {
   const { air: on } = engine;
@@ -385,6 +437,7 @@ function release() {
 
 /** One transmission, from key down to `stop`: it keeps its own socket and encoder. */
 async function start(id) {
+  if (trial) tryInput(false);
   const on = (engine.air = { id, socket: engine.links.get(id).socket, turn: ++engine.turn, rate: 0, encoder: null, since: performance.now(), stopAt: Infinity, at: 0 });
   mic = '';
   try {
@@ -414,6 +467,7 @@ async function start(id) {
 
 /** Mono samples from the microphone. None at all: it's gone. */
 function said(on, samples) {
+  if (on.hear) return on.hear(samples);
   if (engine.air !== on) return;
   const now = performance.now();
   if (!samples.length) mic = 'The microphone went away.';

@@ -1,6 +1,6 @@
 // node ui/src/lib/radio.check.js
 import assert from 'node:assert/strict';
-import { BEHIND, DELAY, newCode, playAt, readCode, rebound, retryMs, spoken } from './radio.js';
+import { BEHIND, DELAY, newCode, playAt, loudness, readCode, rebound, retryMs, spoken } from './radio.js';
 
 for (let round = 0; round < 200; round++) {
   const code = newCode();
@@ -40,5 +40,10 @@ assert.deepEqual(rebound(keys, 'radioKeys', 'V', 'b'), { chat: 'Alt+C', radio: '
 assert.deepEqual(rebound(keys, 'radioKeys', '', 'a'), { chat: 'Alt+C', radio: 'V', radioKeys: {} });
 assert.deepEqual(rebound({ chat: '', radio: 'V' }, 'chat', ''), { chat: '', radio: 'V', radioKeys: {} });
 assert.equal(spoken('K7QM3XWP'), 'K7QM-3XWP');
+
+assert.equal(loudness(new Float32Array(480)), 0);
+assert.equal(loudness(new Float32Array(480).fill(1)), 1);
+assert.ok(Math.abs(loudness(new Float32Array(480).fill(0.001))) < 1e-6);
+assert.ok(loudness(new Float32Array(480).fill(0.1)) > 0.6);
 
 console.log('radio ok');

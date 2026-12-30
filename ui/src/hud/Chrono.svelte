@@ -56,8 +56,8 @@
 <div class="chrono">
   <Panel accent={color} {background}>
     <div class="title">
-      {#if org}<Tag text="全体 ORG" color="var(--red)" size={13} />{/if}
-      <Tag text={countdown ? '残り COUNTDOWN' : '作戦時間 OP TIME'} color="var(--orange)" size={13} />
+      {#if org}<Tag text="ORG" color="var(--red)" size={13} />{/if}
+      <Tag text={countdown ? 'COUNTDOWN' : 'OP TIME'} color="var(--orange)" size={13} />
       <Tag text={status} {color} size={12} />
       <span class="line"></span>
       {#if by}<span class="by">BY {by}</span>{/if}

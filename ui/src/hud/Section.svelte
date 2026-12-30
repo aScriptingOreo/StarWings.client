@@ -1,4 +1,5 @@
 <script>
+  import Hint from './Hint.svelte';
   import Panel from './Panel.svelte';
   import Tag from './Tag.svelte';
   import { typed, unfold } from '../lib/move.js';
@@ -6,15 +7,16 @@
   /**
    * Titled panel for the main window; `actions` sits at the right end of the title line.
    * Pass `ontoggle` to get a collapse chevron next to the title; `open` says whether the body shows,
-   * and `stats` rides on the title line (visible either way).
+   * and `stats` rides on the title line (visible either way). `hint`: explanations, behind an "i" (hud/Hint.svelte).
    */
-  let { title, accent = 'var(--orange)', open = true, ontoggle, stats, actions, children } = $props();
+  let { title, accent = 'var(--orange)', open = true, ontoggle, hint, stats, actions, children } = $props();
 </script>
 
 <div class="section">
   <Panel {accent}>
     <div class="title" class:closed={!open} style:--accent={accent} data-typed in:typed|global>
       <Tag text={title} color={accent} size={13} />
+      {#if hint}<Hint text={hint} />{/if}
       {#if ontoggle}
         <button class="chevron" class:open title={open ? 'Collapse' : 'Expand'} onclick={ontoggle}>
           <svg viewBox="-6 -7 12 14"><polyline points="-3,-6 3,0 -3,6" /></svg>

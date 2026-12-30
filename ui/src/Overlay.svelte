@@ -52,7 +52,7 @@
   <div class="stage" class:flow class:active class:layout={mode === 'layout' && !flow}>
     {#if active}
       <div class="bar">
-        <Tag text={mode === 'layout' ? '配置 LAYOUT' : '操作 INTERACTIVE'} color="var(--amber)" size={14} />
+        <Tag text={mode === 'layout' ? 'LAYOUT' : 'INTERACTIVE'} color="var(--amber)" size={14} />
         <span class="hint">
           {mode === 'layout' ? 'DRAG WIDGETS BY THEIR HEADER' : (settings.hotkeys.interact || 'HOTKEY').toUpperCase()} · ESC TO RETURN TO THE GAME
         </span>

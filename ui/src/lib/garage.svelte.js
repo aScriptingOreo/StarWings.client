@@ -1,7 +1,10 @@
-import { app, liveFile, mapFile, orgFleet, setSettings, told } from './store.svelte.js';
+import { app, liveFile, mapFile, orgFleet, remember, remembered, setSettings, told } from './store.svelte.js';
 import { index } from './finder.js';
-import { fleetOf, shopsFor } from './vehicles.js';
+import { dollarsFor, fleetOf, shopsFor } from './vehicles.js';
 import { sharing } from './marks.js';
+
+// Several presses of + make one message to the server, with the fleet as it ends up.
+let sending;
 
 /**
  * What VEHICLES and FLEET both work on. Call it while a component starts: every ship and ground vehicle
@@ -35,6 +38,7 @@ export function garage() {
       .catch((error) => console.error('finder', error));
   });
   let shops = $derived(shopsFor(finder, list));
+  let dollars = $derived(dollarsFor(finder, list));
 
   let fleet = $derived(fleetOf(app.view?.settings));
   // Read when the page opens and after each share; members of this org only.
@@ -59,16 +63,22 @@ export function garage() {
     get loading() { return loading; },
     get finder() { return finder; },
     get shops() { return shops; },
+    get dollars() { return dollars; },
     get fleet() { return fleet; },
     get org() { return org; },
     get shared() { return shared; },
     get shareError() { return shareError; },
     get sharing() { return sharingNow; },
-    /** Your owned marks, replaced; the org sees it at once if you share. */
+    /** Your owned marks, replaced; the org's fleet follows, unless you unticked sharing. */
     set(next) {
       setSettings({ fleet: next });
-      if (sharingNow) share(next);
+      clearTimeout(sending);
+      if (orgId && (sharingNow || remembered('fleetShare', true))) sending = setTimeout(() => share(next), 800);
     },
-    share: (on) => share(on ? fleet : {}),
+    share(on) {
+      clearTimeout(sending);
+      remember('fleetShare', on);
+      return share(on ? fleet : {});
+    },
   };
 }

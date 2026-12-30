@@ -26,15 +26,14 @@
   });
 </script>
 
-<div class="pinned"><Section title="PATCH {version(changes.from)} TO {version(changes.to)}">
+<div class="pinned"><Section title="PATCH {version(changes.from)} TO {version(changes.to)}" hint="Compared from the game files of both builds. What the servers decide (mission pay, prices) isn't in them.">
+    {#snippet stats()}{found.length} of {all.length}{/snippet}
   <div class="filters">
     {#each sections as id (id)}
       <button aria-pressed={id === section} onclick={() => (picked = id)}>{SECTIONS[id]} ({rows(changes.sections[id]).length})</button>
     {/each}
     <input bind:value={query} placeholder="Name, new, gone, or a stat" />
-    <span class="count">{found.length} of {all.length}</span>
   </div>
-  <p class="dim">Compared from the game files of both builds. What the servers decide (mission pay, prices) isn't in them.</p>
 </Section></div>
 
 {#each found.slice(0, limit) as row, at (at)}
@@ -70,11 +69,6 @@
   .filters button[aria-pressed='true'] {
     background: var(--orange);
     color: #000;
-  }
-  .count {
-    margin-left: auto;
-    color: var(--grey);
-    font-size: 13px;
   }
   .row {
     display: grid;

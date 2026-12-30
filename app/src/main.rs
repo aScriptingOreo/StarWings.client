@@ -36,6 +36,8 @@ static RADIO_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const TICK: Duration = Duration::from_millis(250);
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    mic::use_speakers();
     tauri::Builder::default()
         // Speakers only have names for a page that may use the microphone. Recording is `mic`'s job.
         .on_permission_request(|_, kind| match kind {
@@ -89,6 +91,10 @@ fn main() {
                 let _ = overlay.set_skip_taskbar(false);
                 let _ = overlay.set_resizable(true);
                 let _ = overlay.set_size(PhysicalSize::new(480, 720));
+            }
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                mic::name_speakers(&window);
             }
             restore_main(&handle, settings.main_window);
             apply_windows(&handle, None, &settings);
@@ -193,6 +199,7 @@ fn main() {
             radio_tune,
             org_radio,
             mic::mic_devices,
+            mic::speaker_devices,
             mic::mic_open,
             mic::mic_close,
             sync_data,
@@ -378,10 +385,14 @@ fn ticker(app: AppHandle) {
     let mut beats = 0u32;
     loop {
         std::thread::sleep(TICK);
+        // Asked before the lock: the main thread may be waiting for it.
+        let watched = app.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
+        });
         let (view, flagged) = {
             let state = app.state::<Shared>();
             let mut core = state.lock().expect("core lock");
-            core.tick();
+            core.tick(watched);
             beats += 1;
             if beats.is_multiple_of(8) {
                 core.save(&app);
@@ -433,7 +444,7 @@ fn announce(app: &AppHandle, title: &str, body: &str) {
 
 /// Sends the current snapshot right away, so a click shows its effect without waiting.
 fn publish(app: &AppHandle, core: &mut Core) {
-    core.tick();
+    core.tick(false); // polling is the ticker's job
     let _ = app.emit(
         "state",
         serde_json::to_value(core.view()).expect("serialize view"),

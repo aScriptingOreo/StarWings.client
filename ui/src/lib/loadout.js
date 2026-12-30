@@ -269,9 +269,27 @@ const SPECS = {
   MiningModifier: [['Power', (p, s) => change(s.power), '±%', 'high', 0], ...MINING, ['Lasts', (p, s) => s.life, 's', 'high']],
   CargoGrid: [['Cargo', (p, s) => s.scu, 'SCU', 'high']],
   FuelTank: [['Capacity', (p, s) => s.cap, 'SCU', 'high']],
+  ExternalFuelTank: [['Capacity', (p, s) => s.cap, 'SCU', 'high']],
   QuantumFuelTank: [['Capacity', (p, s) => s.cap, 'SCU', 'high']],
+  Bomb: [['Damage', (p, s) => total(s.dmg), '', 'high']],
+  MainThruster: [['Thrust', (p, s) => s.thrust && s.thrust / 1000, 'kN', 'high']],
+  ManneuverThruster: [['Thrust', (p, s) => s.thrust && s.thrust / 1000, 'kN', 'high']],
+  WeaponDefensive: [['Charges', (p, s) => s.ammo, '', 'high']],
 };
 const COMMON = [['Hull HP', (p) => p.hp, '', 'high'], ['Power draw', (p) => p.power, '', 'low'], ['EM', (p) => p.em, '', 'low'], ['IR', (p) => p.ir, '', 'low'], ['Mass', (p) => p.mass, 'kg', 'low']];
+
+// A gun has too many numbers for a card; these say the most.
+const GUN = ['DPS', 'Sustained', 'Alpha', 'Range'];
+/** A module's main numbers for BUILD's cards, one line of them: `[label, text]`. */
+export function facts(part) {
+  if (!part) return [];
+  const own = (SPECS[part.type] ?? []).filter(([label]) => part.type !== 'WeaponGun' || GUN.includes(label));
+  return [...own, ...COMMON.filter(([label]) => label === 'Power draw' || label === 'Hull HP').reverse()]
+    .map(([label, value, unit]) => [label, value(part, part.stats ?? {}), unit])
+    .filter(([, value]) => value != null)
+    .slice(0, part.type === 'WeaponGun' ? 4 : 3)
+    .map(([label, value, unit]) => [label, shown(value, unit)]);
+}
 
 /**
  * Two modules side by side for a picker's hover card: `[{ label, now, then, unit, better }]` with `then` the

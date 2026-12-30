@@ -85,6 +85,7 @@
   <NoData />
 {:else}
   <div class="pinned"><Section title="BLUEPRINTS">
+    {#snippet stats()}{found.length} of {data.blueprints.length}{/snippet}
     <div class="filters">
       <input bind:value={query} placeholder="Blueprint, e.g. arrowhead" />
       <select bind:value={only} aria-label="Which blueprints">
@@ -101,14 +102,13 @@
         {#each categories as name (name)}<option>{name}</option>{/each}
       </select>
       {#if org}
-        <label class="check" title="Members of {org.name} see what you marked as owned or wanted. Untick to take it back.">
+        <label title="Members of {org.name} see what you marked as owned or wanted. Untick to take it back.">
           <input type="checkbox" checked={shared.sharing} disabled={!shared.sharing && !Object.keys(mine).length}
             onchange={(event) => syncMarks(event.currentTarget.checked ? { ...mine } : {})} />
           Share my marks with {org.name}
         </label>
       {/if}
       <button title="Read which blueprints your saved Game.logs say you received" onclick={fromLogs}>MARK FROM GAME LOGS</button>
-      <span class="count">{found.length} of {data.blueprints.length}</span>
     </div>
     {#if logged}<p class="dim">{logged} New ones are marked as you get them.</p>{/if}
     {#if org && shared.error}<p class="error">{shared.error}</p>{/if}
@@ -147,16 +147,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 10px;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .count {
-    margin-left: auto;
-    color: var(--grey);
-    font-size: 13px;
   }
   .list {
     margin-top: 4px;

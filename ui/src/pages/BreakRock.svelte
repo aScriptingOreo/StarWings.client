@@ -131,11 +131,11 @@
   <Notice text="Mining gear comes with the next game data update." color="var(--amber)" />
 {:else if rig && ship}
   <div class="pinned">
-    <Section title="BREAK ROCK">
+    <Section title="BREAK ROCK" hint="Uses the game's power loss per kg and the rule players' calculators share; not confirmed by CIG.">
       <div class="wrap">
         <Search {items} bind:value={ore} placeholder="Target ore, e.g. quanta" />
-        <label><span class="label">MASS</span> <input type="number" min="0" step="1" placeholder="kg, from the scan" bind:value={mass} /></label>
-        <label><span class="label">RESISTANCE</span> <input type="number" min="-100" max="100" step="1" placeholder={guess != null ? `up to ${Math.round(guess * 100)}` : '%'} bind:value={scanned} /> %</label>
+        <label class="framed"><span>MASS</span> <input type="number" min="0" step="1" placeholder="kg, from the scan" bind:value={mass} /></label>
+        <label class="framed"><span>RESISTANCE %</span> <input type="number" min="-100" max="100" step="1" placeholder={guess != null ? `up to ${Math.round(guess * 100)}` : '%'} bind:value={scanned} /></label>
       </div>
       {#if says}
         <div class="verdict" style:--c={says[1]} role="status">
@@ -175,7 +175,7 @@
           {#if before}<button title="Back to your rig before the last fit" onclick={() => ((rig = before), (before = null))}>UNDO</button>{/if}
         </div>
         <p class="dim">
-          Heaviest rock at {Math.round(resistance * 100)}% resistance{typed ? ' (your scan)' : `, the worst ${name} can be`}. Uses the game's power loss per kg and the rule players' calculators share; not confirmed by CIG.
+          Heaviest rock at {Math.round(resistance * 100)}% resistance{typed ? ' (your scan)' : `, the worst ${name} can be`}.
         </p>
       {:else if name}
         <p class="dim">{name} isn't in rocks for ship lasers. Mine it by hand or with a ROC.</p>
@@ -185,14 +185,13 @@
     </Section>
   </div>
 
-  <Section title="MY RIG">
+  <Section title="MY RIG" hint={rig.heads.length > 1 ? 'Turn on the lasers shooting at the rock: one person each, and they add up.' : undefined}>
     <div class="rig">
       <label class="line"><span class="label">SHIP</span>
         <select value={rig.ship} onchange={(event) => change(event.currentTarget.value)}>
           {#each mining.rigs as one (one.id)}<option value={one.id}>{one.text.name}</option>{/each}
         </select>
       </label>
-      {#if rig.heads.length > 1}<p class="dim">Turn on the lasers shooting at the rock: one person each, and they add up.</p>{/if}
       {#each rig.heads as head, index (index)}
         {@const laser = gearOf(mining, head.laser)}
         <div class="line" class:off={head.off}>
@@ -212,7 +211,7 @@
           <div class="line made" class:off={head.off}>
             <span class="label">QUALITY</span>
             {#each laser.craft.slots as slot, at (at)}
-              <label><span class="label">{slot.text.name}</span> <input type="number" min="1" max="1000" step="1" value={laser.qualities[at]} oninput={(event) => quality(head, at, event.currentTarget)} onchange={(event) => quality(head, at, event.currentTarget, true)} /></label>
+              <label class="framed"><span>{slot.text.name}</span> <input type="number" min="1" max="1000" step="1" value={laser.qualities[at]} oninput={(event) => quality(head, at, event.currentTarget)} onchange={(event) => quality(head, at, event.currentTarget, true)} /></label>
             {/each}
             <span>{Math.round(laser.power).toLocaleString('en-US')} power, {percentOf(laser)} against a bought one</span>
             <button onclick={() => openBlueprint(laser.craft.id)}>RECIPE</button>
@@ -221,13 +220,11 @@
       {/each}
       <div class="line"><span class="label">GADGET</span>
         <span class="pick"><PartPicker options={gadgets} value={rig.gadget} onpick={(id) => (rig.gadget = id)} /></span>
-        <span class="dim">One per rock.</span>
       </div>
     </div>
   </Section>
 
-  <Section title="ALSO OWN">
-    <p class="dim">Gear you have but don't have fitted. Click once per piece you have; past what your ship can carry it goes back to none.</p>
+  <Section title="ALSO OWN" hint="Gear you have but don't have fitted. Click once per piece you have; past what your ship can carry it goes back to none.">
     {#each spare as [kind, list] (kind)}
       <div class="line">
         <span class="label">{kind}</span>

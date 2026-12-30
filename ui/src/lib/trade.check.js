@@ -1,4 +1,4 @@
-// node ui/src/lib/trade.check.js [trade.json]
+// node ui/src/lib/trade.check.js [trade.json, as `trade` in uex.js makes it]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { indexed, legs, load, named, packed, priced, runs, travel, unpacked } from './trade.js';

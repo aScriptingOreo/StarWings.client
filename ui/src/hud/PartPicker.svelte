@@ -6,9 +6,10 @@
    * A module picker for BUILD: like a select, but hovering (or arrowing to) a module shows how it compares
    * with the one fitted. `options` are `[id, part]`; '' = empty. Typing filters the list. Mass change (BUILD's
    * "all" pickers): `fitted` is what the hover card compares with, `placeholder` names a mixed value, and
-   * `note(id)` replaces a row's stat line. `empty` = whether the slot may stay empty.
+   * `note(id)` replaces a row's stat line. `empty` = whether the slot may stay empty. `children` = what the
+   * button shows instead of the module's name on one line.
    */
-  let { options, value, onpick, fitted: given = undefined, placeholder = '— empty —', note = null, empty = true } = $props();
+  let { options, value, onpick, fitted: given = undefined, placeholder = '— empty —', note = null, empty = true, children = null } = $props();
 
   let open = $state(false);
   let filter = $state('');
@@ -50,7 +51,7 @@
 <svelte:document onscrollcapture={(event) => open && !menu?.contains(event.target) && (open = false)} />
 
 <button class="current" bind:this={button} onclick={() => (open ? (open = false) : show())} aria-haspopup="listbox" aria-expanded={open}>
-  <span>{value && fitted ? label(fitted) : value === '' ? '— empty —' : placeholder}</span><i>▾</i>
+  {#if children}{@render children()}{:else}<span>{value && fitted ? label(fitted) : value === '' ? '— empty —' : placeholder}</span>{/if}<i>▾</i>
 </button>
 
 {#if open}
@@ -91,13 +92,16 @@
     text-align: left;
     font-size: 13px;
   }
-  .current span {
+  .current > span {
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .current i {
+  .current:hover {
+    border-color: var(--orange);
+  }
+  .current > i {
     font-style: normal;
     color: var(--orange);
   }

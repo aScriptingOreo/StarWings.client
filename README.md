@@ -34,7 +34,7 @@ Use Rust 1.94 and Node 24, then `npm ci` once.
 
 ## Building
 
-On Windows, install the MSVC C++ build tools. On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, plus `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev` and `pkg-config` for the egui crate.
+On Windows, install the MSVC C++ build tools. On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, plus `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev` and `pkg-config` for the egui crate, and `libasound2-dev` for the radio.
 
 ```sh
 npm ci

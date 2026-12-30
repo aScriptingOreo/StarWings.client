@@ -11,6 +11,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 arboard = { version = "3.7", default-features = false }
+cpal = { version = "0.18", features = ["pulseaudio"] } # Linux: PulseAudio or PipeWire, else ALSA
+nnnoiseless = { version = "0.5", default-features = false } # RNNoise: the radio's noise suppression
 open.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -28,6 +30,6 @@ windows-sys = { version = "0.59", features = ["Win32_System_StationsAndDesktops"
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.4" # what arboard uses: the clipboard as it is, any format
-cpal = "0.18"
-nnnoiseless = { version = "0.5", default-features = false } # RNNoise: the radio's noise suppression
+webview2-com = "0.39" # Tauri's own, for `mic::name_speakers`
+windows-core = "0.62"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

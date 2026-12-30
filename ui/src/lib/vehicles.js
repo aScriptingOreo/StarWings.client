@@ -18,26 +18,33 @@ export const words = (name) => plain(name).toLowerCase().replace(/[^a-z0-9' ]/g,
 const within = (small, big) => small.every((word) => big.includes(word));
 
 /**
- * Where each vehicle sells or rents for aUEC: id -> offers, from FINDER's data (`index` in lib/finder.js;
- * ships, vehicles and modules from UEX). Same name first; otherwise the one finder ship whose words hold the
- * vehicle's, or the other way round (UEX's "Origin 600i Explorer" is the game's "Origin 600i").
+ * What UEX says of each vehicle: id -> value, from `rows` of `[UEX's name, value]`. Same name first; otherwise the one
+ * row whose words hold the vehicle's, or the other way round (UEX's "Origin 600i Explorer" is the game's "Origin 600i").
  */
-export function shopsFor(finder, list) {
-  const ships = (finder?.items ?? []).filter((item) => ['Ship', 'Vehicle', 'Module'].includes(item.kind) && item.offers?.some((offer) => offer.buy || offer.rent));
-  const byName = new Map(ships.map((item) => [words(item.text.name).join(' '), item]));
+function named(rows, list) {
+  const byName = new Map(rows.map((row) => [words(row[0]).join(' '), row]));
   const out = {};
   const used = new Set();
   const loose = [];
   for (const vehicle of list ?? []) {
-    const item = byName.get(words(vehicle.text.name).join(' '));
-    if (item) ((out[vehicle.id] = item.offers.filter((offer) => offer.buy || offer.rent)), used.add(item));
+    const row = byName.get(words(vehicle.text.name).join(' '));
+    if (row) ((out[vehicle.id] = row[1]), used.add(row));
     else loose.push(vehicle);
   }
-  const left = ships.filter((item) => !used.has(item)).map((item) => [item, words(item.text.name)]);
+  const left = rows.filter((row) => !used.has(row)).map((row) => [row, words(row[0])]);
   for (const vehicle of loose) {
     const mine = words(vehicle.text.name);
     const found = left.filter(([, theirs]) => theirs[0] === mine[0] && (within(mine, theirs) || within(theirs, mine)));
-    if (found.length === 1) out[vehicle.id] = found[0][0].offers.filter((offer) => offer.buy || offer.rent);
+    if (found.length === 1) out[vehicle.id] = found[0][0][1];
   }
   return out;
 }
+
+/** Where each vehicle sells or rents for aUEC: id -> offers, from FINDER's data (`index` in lib/finder.js; ships, vehicles and modules from UEX). */
+export function shopsFor(finder, list) {
+  const offers = (item) => (item.offers ?? []).filter((offer) => offer.buy || offer.rent);
+  return named((finder?.items ?? []).filter((item) => ['Ship', 'Vehicle', 'Module'].includes(item.kind) && offers(item).length).map((item) => [item.text.name, offers(item)]), list);
+}
+
+/** What RSI's store asks for each, in US dollars, without warbond: id -> price. */
+export const dollarsFor = (finder, list) => named(Object.entries(finder?.usd ?? {}), list);

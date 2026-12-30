@@ -78,6 +78,8 @@ pub struct Settings {
     pub fleet: BTreeMap<String, String>,
     /// Blueprints marked in the app: blueprint id -> "owned" or "want".
     pub blueprints: BTreeMap<String, String>,
+    /// Linux: the sound server's name for the speakers StarWing plays on, from the next start (`mic::use_speakers`).
+    pub speakers: String,
     /// Overlay alert limits the player changed (`DEFAULTS` in ui/src/lib/alerts.js has the rest); 0 = off.
     pub alerts: BTreeMap<String, f64>,
 }
@@ -212,6 +214,7 @@ impl Default for Settings {
             main_window: None,
             fleet: BTreeMap::new(),
             blueprints: BTreeMap::new(),
+            speakers: String::new(),
             alerts: BTreeMap::new(),
         }
     }
@@ -348,6 +351,8 @@ pub struct Core {
 /// Without a live link (no org chosen, or waiting for a wing) nothing tells the app that
 /// an admin assigned you or that the Discord join went through, so it asks this often.
 const PROFILE_POLL: std::time::Duration = std::time::Duration::from_secs(30);
+/// The same in the tray: an app left open for days shouldn't cost the server a request every half minute.
+const PROFILE_REST: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long a wing view stays on screen across an access change (profile fetch + reconnect).
 const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a wingmate who lost their link or their telemetry keeps their last card, marked
@@ -648,7 +653,8 @@ impl Core {
     }
 
     /// Applies finished account work and reacts to the wing link. Called every tick.
-    pub fn tick(&mut self) {
+    /// `watched`: the main window is on screen.
+    pub fn tick(&mut self, watched: bool) {
         if self.settings.telemetry_proven == Some(false) && self.game.borrow().accepted {
             self.settings.telemetry_proven = Some(true);
             self.dirty = true;
@@ -748,7 +754,7 @@ impl Core {
         if self.session.is_some()
             && self.live.is_none()
             && !self.account_busy()
-            && self.profile_polled.elapsed() >= PROFILE_POLL
+            && self.profile_polled.elapsed() >= if watched { PROFILE_POLL } else { PROFILE_REST }
         {
             self.profile_polled = std::time::Instant::now();
             self.refresh_profile();

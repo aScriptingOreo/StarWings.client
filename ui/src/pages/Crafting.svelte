@@ -130,7 +130,7 @@
   </Section>
 
   {#if queue.list.length}
-    <Section title="SHOPPING LIST">
+    <Section title="SHOPPING LIST" hint="Quality is the highest any item on the list was set to. Turn on the MATERIALS widget in SETTINGS to tick these off over the game.">
       <div class="queue">
         <div>
           {#each queue.list as one (one.id)}
@@ -157,7 +157,6 @@
           </tbody>
         </table>
       </div>
-      <p class="dim">Quality is the highest any item on the list was set to. Turn on the MATERIALS widget in SETTINGS to tick these off over the game.</p>
     </Section>
   {/if}
 
@@ -201,7 +200,7 @@
       {/if}
     </Section>
 
-    <Section title="RESULT">
+    <Section title="RESULT" hint={"Base is the item's own stat. The bar runs from every material at quality 0 to every material at 1000; the mark is your mix. Hover a material or slot to see what it drives. Recoil has no single base number, so the game (and this page) shows it as a change only."}>
       <table>
         <thead><tr><th>STAT</th><th>BASE</th><th>CRAFTED</th><th>CHANGE</th><th class="bar">QUALITY 0 ⟶ 1000</th></tr></thead>
         <tbody>
@@ -233,7 +232,6 @@
           {/each}
         </tbody>
       </table>
-      <p class="dim">Base is the item's own stat. The bar runs from every material at quality 0 to every material at 1000; the mark is your mix. Hover a material or slot to see what it drives. Recoil has no single base number, so the game (and this page) shows it as a change only.</p>
     </Section>
   {/if}
   {/key}

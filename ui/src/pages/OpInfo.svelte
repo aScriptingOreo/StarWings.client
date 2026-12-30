@@ -32,7 +32,7 @@
       <h3>STEPS{#if op.steps.length}<span class="dim"> {op.steps.filter((step) => step.done).length} of {op.steps.length} done</span>{/if}</h3>
       {#each op.steps as step, at (at)}
         {@const wing = wingOf.get(step.wingId)}
-        <label class="step" class:done={step.done}>
+        <label class="step bare" class:done={step.done}>
           <input type="checkbox" checked={step.done} disabled={!mayEdit || !running} onchange={() => tick(at)} />
           <span class="n">{at + 1}</span><span class="text">{step.text}</span>
           {#if wing}<span class="wing" style:color={wing.color ?? 'var(--orange)'}>{wing.name.toUpperCase()}</span>{/if}

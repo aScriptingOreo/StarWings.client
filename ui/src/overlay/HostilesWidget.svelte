@@ -20,7 +20,7 @@
   <div class="hostiles">
     <Panel accent="var(--red)" {background}>
       <div class="title">
-        <Tag text="敵性 HOSTILES" color="var(--red)" size={13} />
+        <Tag text="HOSTILES" color="var(--red)" size={13} />
         <span class="line"></span>
       </div>
       {#each list as { who, count, last } (who)}

@@ -214,6 +214,7 @@ export function mock() {
         : {},
       blueprints: {},
       flaggedServers: [],
+      speakers: '',
       alerts: new URLSearchParams(location.search).has('alerts') ? { quantum: 95, hydrogen: 95, hull: 95 } : {}, // `#overlay` with `?alerts`
     },
     // `#overlay?mode=layout` previews the overlay's other modes.

@@ -200,7 +200,7 @@
   <div class="chat" class:fill>
     <Panel accent={wing?.local ? 'var(--grey)' : 'var(--cyan)'} {background}>
       <div class="title">
-        <Tag text="通信 COMMS" color="var(--cyan)" size={13} />
+        <Tag text="COMMS" color="var(--cyan)" size={13} />
         <span class="line"></span>
         {#if wing?.local}<Tag text="LOCAL ONLY" color="var(--grey)" size={11} />{/if}
       </div>

@@ -11,8 +11,8 @@
 
 {#if air.refused || air.out || air.in.length}
   <Panel accent={air.refused ? 'var(--red)' : air.out ? 'var(--amber)' : 'var(--green)'} {background}>
-    {#if air.refused}<div class="line"><Tag text="圏外 NO LINK" color="var(--red)" size={13} /><span>NOBODY HEARS YOU</span></div>{/if}
-    {#if air.out}<div class="line"><Tag text="送信 ON AIR" color="var(--amber)" size={13} /><span>{air.out.toUpperCase()}</span></div>{/if}
+    {#if air.refused}<div class="line"><Tag text="NO LINK" color="var(--red)" size={13} /><span>NOBODY HEARS YOU</span></div>{/if}
+    {#if air.out}<div class="line"><Tag text="ON AIR" color="var(--amber)" size={13} /><span>{air.out.toUpperCase()}</span></div>{/if}
     {#each air.in as { name, who }, index (index)}
       <div class="line"><Tag text={name.toUpperCase()} color="var(--green)" size={13} /><span>{who.join(', ')}</span></div>
     {/each}

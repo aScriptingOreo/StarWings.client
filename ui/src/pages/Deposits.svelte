@@ -1,5 +1,6 @@
 <script>
   // MAP: the rocks at the picked body (and the belts around it), and where a chosen ore is. Data in lib/mining.js.
+  import Hint from '../hud/Hint.svelte';
   import Tag from '../hud/Tag.svelte';
   import Segments from '../hud/Segments.svelte';
   import { reach, usableRig } from '../lib/mining.js';
@@ -36,7 +37,7 @@
     {/if}
   </div>
   {#if seek}
-    <span class="dim">{places[0]?.rich == null ? 'Chance that a rock there holds it, best first.' : '% = a rock there holds it. Bar = that and how thick rocks lie, against the best place in its list.'}</span>
+    <span class="dim">Best first <Hint text={places[0]?.rich == null ? 'Chance that a rock there holds it.' : '% = a rock there holds it. Bar = that and how thick rocks lie, against the best place in its list.'} /></span>
     {#each [false, true] as space (space)}
       {@const listed = places.filter((place) => place.space === space)}
       {#if listed.length}<span class="field">{space ? 'IN SPACE' : 'ON THE GROUND'}</span>{/if}

@@ -101,7 +101,8 @@
 </script>
 
 {#if data}
-  <div class="pinned"><Section title="FINDER">
+  <div class="pinned"><Section title="FINDER" hint="Items come from the game files; players report shops and prices to UEX. Prices are in aUEC, commodities per SCU, and each shows the day it was last reported. Loot is where the game files can spawn it, best odds first; NPC drops and mission spawns aren't in there.">
+    {#snippet stats()}{asked ? `${found.length} of ${data.items.length}` : `${data.items.length} entries`} · prices <button class="link" onclick={() => openUrl('https://uexcorp.space')}>UEX</button> {day(new Date(data.taken * 1000))}{/snippet}
     <div class="filters">
       <Search {items} bind:query={text} free limit={10} onpick={addChip} onenter={run} placeholder="Item, ship, commodity, maker, place… then Enter" />
       {#each chips as chip, at (chip.kind + chip.value)}
@@ -110,16 +111,10 @@
         </button>
       {/each}
       {#each [['shop', 'In shops only'], ['loot', 'Loot only']] as [value, label] (value)}
-        <label class="check"><input type="checkbox" checked={only === value} onchange={() => ((only = only === value ? '' : value), run())} /> {label}</label>
+        <label><input type="checkbox" checked={only === value} onchange={() => ((only = only === value ? '' : value), run())} /> {label}</label>
       {/each}
-      <span class="count">{asked ? `${found.length} of ${data.items.length}` : `${data.items.length} entries`}</span>
     </div>
   </Section></div>
-    <p class="dim credit">
-      Items: game files. Shops and prices: <button class="link" onclick={() => openUrl('https://uexcorp.space')}>UEX</button>, reported by
-      players, last changed {day(new Date(data.taken * 1000))}. Prices in aUEC, commodities per SCU; each shows the day it was last reported. Loot: where
-      the game files can spawn it, best odds first; NPC drops and mission spawns aren't in there.
-    </p>
 
   {#if reveal.busy}
     <Scanning />
@@ -231,25 +226,11 @@
   .chip:hover .x {
     color: var(--red);
   }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 3px;
-  }
-  .count {
-    margin: 3px 0 0 auto;
-    color: var(--grey);
-    font-size: 13px;
-  }
   .dim {
     color: var(--grey);
   }
   .more {
     height: 1px;
-  }
-  .credit {
-    padding: 0 4px 0 14px;
   }
   p {
     margin: 4px 0;

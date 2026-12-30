@@ -42,7 +42,7 @@
   <div class="alerts">
     {#each plates.slice(0, 4) as plate (plate.key)}
       <Panel accent={plate.color} {background}>
-        <div class="alert"><Tag text="警告 ALERT" color={plate.color} size={13} /><span>{plate.text}</span></div>
+        <div class="alert"><Tag text="ALERT" color={plate.color} size={13} /><span>{plate.text}</span></div>
       </Panel>
     {/each}
   </div>

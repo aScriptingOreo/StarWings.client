@@ -1,4 +1,5 @@
 <script>
+  import Hint from '../hud/Hint.svelte';
   import Section from '../hud/Section.svelte';
   import NoData from './NoData.svelte';
   import Tabs from '../hud/Tabs.svelte';
@@ -182,7 +183,7 @@
       <Scanning height={70} />
     {:else if ore}
       {#key reveal.round}
-        <p class="dim">Chance that a deposit there carries {oreName ?? 'this ore'}, best first.{places[0]?.rich == null ? '' : ' RICHNESS also counts how thick rocks lie, against the best place in its list.'}</p>
+        <p class="dim">Chance that a deposit there carries {oreName ?? 'this ore'}, best first.{#if places[0]?.rich != null}<Hint text="RICHNESS also counts how thick rocks lie, against the best place in its list." />{/if}</p>
         {#each [false, true] as space (space)}
         {@const listed = places.slice(0, limit).filter((spot) => spot.space === space)}
         {#if listed.length}<span class="label">{space ? 'IN SPACE' : 'ON THE GROUND'}</span>{/if}

@@ -206,6 +206,7 @@ impl Parser {
             self.intel.presence.shard = field(between(line, "shard[", "]"));
             self.intel.presence.shard_since = Some(clip(timestamp(line), 32));
             self.intel.tally.shards += 1;
+            self.intel.missions.clear();
         } else if line.contains("<RequestLocationInventory>") {
             self.intel.presence.location = field(between(line, "Location[", "]"));
         } else if line.contains("<Calculate Route>")
@@ -229,6 +230,11 @@ impl Parser {
                 let state = state.split(' ').next().unwrap_or_default();
                 self.mission_ended(line, id, state);
             }
+        } else if line.contains("<EndMission>") {
+            // The only line an abandoned contract leaves; a finished or failed one gets both.
+            if let Some(id) = between(line, "MissionId[", "]") {
+                self.intel.missions.retain(|mission| mission.id != id);
+            }
         } else if line.contains("> Sending SShop") {
             // Prices are for the whole deal: 100 bottles at 7 read `client_price[700.000000]`.
             let price = ["price[", "amount["]
@@ -249,6 +255,8 @@ impl Parser {
         } else if leaves_shard(line) {
             self.intel.presence.shard = None;
             self.intel.presence.shard_since = None;
+            // They stay behind without a word; the few that outlive a crash are announced again.
+            self.intel.missions.clear();
             if line.contains("<Channel Disconnected>") {
                 let reason = between(line, "reason=\"", "\"").unwrap_or("unknown");
                 let key = format!("dc:{}", timestamp(line));
@@ -1144,6 +1152,34 @@ mod tests {
             }]
         );
         assert!(intel.events.is_empty());
+    }
+
+    #[test]
+    fn contracts_go_when_abandoned_or_left_behind() {
+        let accept = |id: &str| {
+            format!(
+                r#"<2026-12-29T00:17:43.000Z> [Notice] <SHUDEvent_OnNotification> Added notification "Contract Accepted:  Haul {id}: " [8] to queue. New queue size: 1, MissionId: [{id}], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]"#
+            )
+        };
+        let held = |parser: &Parser| -> Vec<String> {
+            let missions = parser.intel.missions.iter();
+            missions.map(|mission| mission.id.clone()).collect()
+        };
+        let mut parser = Parser::default();
+        for id in ["a1", "b2", "c3"] {
+            parser.line(&accept(id));
+        }
+        parser.line("<2026-12-29T00:20:00.000Z> [Notice] <EndMission> Ending mission for player. MissionId[a1] Player[me] PlayerId[1] CompletionType[Abandon] Reason[Player left] [Team_MissionFeatures][Missions]");
+        assert_eq!(held(&parser), ["b2", "c3"]);
+        // A finished one still counts, whichever of its two lines comes first.
+        parser.line("<2026-12-29T00:21:00.000Z> [Notice] <EndMission> Ending mission for player. MissionId[b2] Player[me] PlayerId[1] CompletionType[Complete] Reason[Mission Ended] [Team_MissionFeatures][Missions]");
+        parser.line("<2026-12-29T00:21:00.000Z> [Notice] <MissionEnded> Received MissionEnded push message for: mission_id b2 - mission_state MISSION_STATE_COMPLETED [Team_GameServices][Missions]");
+        assert_eq!(parser.intel.tally.completed, ["Haul b2"]);
+        parser.line("<2026-12-29T00:30:00.000Z> [Notice] <SystemQuit> ");
+        assert!(held(&parser).is_empty());
+        // After a crash the game announces the ones that lived on.
+        parser.line(&accept("c3"));
+        assert_eq!(held(&parser), ["c3"]);
     }
 
     #[test]

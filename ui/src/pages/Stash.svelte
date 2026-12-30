@@ -22,7 +22,7 @@
 </script>
 
 {#if app.view.local.logSource}
-  <Section title="WHERE I LEFT IT" {open} ontoggle={toggle}>
+  <Section title="WHERE I LEFT IT" hint={"From items you moved in and out of station storage, kept even after the game deletes its logs. Counts are moves, not stack sizes, and cargo isn't included."} {open} ontoggle={toggle}>
     {#if !rows}
       <p class="dim">Reading the logs…</p>
     {:else}
@@ -44,7 +44,6 @@
           <p class="dim">{rows.length ? 'No match.' : 'Your logs show nothing put into a station yet.'}</p>
         {/each}
       </div>
-      <p class="dim">From items you moved in and out of station storage, kept even after the game deletes its logs. Counts are moves, not stack sizes, and cargo isn't included.</p>
     {/if}
   </Section>
 {/if}

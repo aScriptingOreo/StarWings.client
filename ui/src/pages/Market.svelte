@@ -1,11 +1,13 @@
 <script>
-  // TOOLS > MARKET: what players offer each other on UEX's marketplace (market.json, refreshed by our server every
-  // hour). Reading only: dealing happens on UEX. Everything in a listing was typed by a stranger, so it's plain text.
+  // TOOLS > MARKET: what players offer each other on UEX's marketplace (lib/uex.js, asked of UEX by this window).
+  // Reading only: dealing happens on UEX. Everything in a listing was typed by a stranger, so it's plain text.
+  import Hint from '../hud/Hint.svelte';
   import Section from '../hud/Section.svelte';
   import Notice from '../hud/Notice.svelte';
   import Scanning from '../hud/Scanning.svelte';
-  import { liveFile, openUrl, remember, remembered } from '../lib/store.svelte.js';
+  import { openUrl, remember, remembered } from '../lib/store.svelte.js';
   import { ago } from '../lib/trade.js';
+  import { loadMarket } from '../lib/uex.js';
   import { endless } from '../lib/reveal.svelte.js';
   import { show, shown } from '../lib/move.js';
   import { nav } from '../lib/nav.svelte.js';
@@ -13,8 +15,8 @@
   let data = $state.raw(null);
   let loading = $state(true);
   $effect(() => {
-    liveFile('market')
-      .then((file) => file?.listings && (show(), (data = file)))
+    loadMarket()
+      .then((file) => file.listings.length && (show(), (data = file)))
       .catch((error) => console.error('market', error))
       .finally(() => (loading = false));
   });
@@ -41,17 +43,16 @@
 
 {#if data}
   <div class="pinned"><Section title="MARKET">
-    {#snippet stats()}listings {ago(data.taken * 1000)}{/snippet}
+    {#snippet stats()}{found.length} listings, newest {ago(data.listings[0].added * 1000)}{/snippet}
     <div class="asks">
       <input type="text" placeholder="Item, place or seller" aria-label="Search listings" bind:value={asks.words} oninput={() => (limit = PAGE)} />
       <select aria-label="Offers or wanted" bind:value={asks.side}><option value="offers">For sale</option><option value="wanted">Wanted</option></select>
       <select aria-label="Kind" bind:value={asks.kind}><option value="">Every kind</option>{#each all('kind') as kind (kind)}<option>{kind}</option>{/each}</select>
       <select aria-label="System" bind:value={asks.system}><option value="">Every system</option>{#each all('system') as system (system)}<option>{system}</option>{/each}</select>
       <select aria-label="Order" bind:value={asks.sort}><option value="new">Newest first</option><option value="cheap">Cheapest first</option><option value="dear">Most expensive first</option></select>
-      <span class="dim count">{found.length} listings</span>
     </div>
   </Section></div>
-  <p class="dim">Players' own listings on <button class="link" onclick={() => openUrl('https://uexcorp.space/marketplace')}>UEX's marketplace</button>. You contact the seller there; StarWing takes no part in a deal and can't vouch for anyone.</p>
+  <p class="dim">Players' own listings on <button class="link" onclick={() => openUrl('https://uexcorp.space/marketplace')}>UEX's marketplace</button> <Hint text="You contact the seller there. StarWing takes no part in a deal and can't vouch for anyone." /></p>
   <div class="tile-grid">
     {#each found.slice(0, limit) as one (one.slug)}
       <article class="tile" data-plate-kind="listing" in:shown|global>
@@ -74,7 +75,7 @@
 {:else if loading}
   <Scanning text="LOADING" />
 {:else}
-  <Notice text="The listings could not be downloaded, or the server has none yet. Open this page again to retry." color="var(--amber)" />
+  <Notice text="UEX could not be reached for listings. Open this page again to retry." color="var(--amber)" />
 {/if}
 
 <style>
@@ -89,9 +90,6 @@
   }
   input {
     width: 240px;
-  }
-  .count {
-    margin-left: auto;
   }
   .dim {
     color: var(--grey);

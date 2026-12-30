@@ -50,7 +50,7 @@
 </script>
 
 {#if app.view.local.logSource || here.shard}
-  <Section title="SERVERS" {open} ontoggle={() => ((open = !open), (menu = null))}>
+  <Section title="SERVERS" hint={"Kept from your game logs, even after the game deletes them. This list stays on your PC; your wing only sees the server you're on and since when. Right-click a server to flag it."} {open} ontoggle={() => ((open = !open), (menu = null))}>
     {#snippet stats()}
       {#if here.shard}<b title={here.shard}>{shortShard(here.shard)}</b> {onServer(since, clock.now) ?? ''}{:else}NOT ON A SERVER{/if}
     {/snippet}
@@ -83,7 +83,6 @@
         </div>
         {#if menu}<Menu {...menu} {width} {height} onclose={close} />{/if}
       </div>
-      <p class="dim">Kept from your game logs, even after the game deletes them. This list stays on your PC; your wing only sees the server you're on and since when. Right-click a server to flag it.</p>
     {/if}
   </Section>
 {/if}

@@ -13,7 +13,7 @@
 {#if needs.length}
   <div class="materials">
     <Panel accent="var(--amber)" {background}>
-      <Tag text="素材 MATERIALS" color="var(--amber)" size={13} />
+      <Tag text="MATERIALS" color="var(--amber)" size={13} />
       {#each needs as need (need.key)}
         <button class="row" class:got={need.got} disabled={mode !== 'interactive'} onclick={() => queue.tick(need.key)}>
           <span class="box">{need.got ? '■' : '□'}</span>

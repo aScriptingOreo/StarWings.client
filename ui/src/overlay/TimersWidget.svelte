@@ -14,8 +14,8 @@
 
 {#if hangar.now || timers.list.length}
   <Panel accent="var(--orange)" {background}>
-    {#if timers.list.length}<Tag text="計時 TIMERS" color="var(--amber)" size={13} /><Countdowns />{/if}
-    {#if hangar.now}<Tag text="格納庫 EXEC HANGAR" color="var(--orange)" size={13} /><HangarClock size={26} />{/if}
+    {#if timers.list.length}<Tag text="TIMERS" color="var(--amber)" size={13} /><Countdowns />{/if}
+    {#if hangar.now}<Tag text="EXEC HANGAR" color="var(--orange)" size={13} /><HangarClock size={26} />{/if}
   </Panel>
 {:else if mode === 'layout'}
   <Notice text="YOUR TIMERS (TOOLS) SHOW HERE" color="var(--grey)" {background} />

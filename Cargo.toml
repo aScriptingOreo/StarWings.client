@@ -21,3 +21,7 @@ url = { version = "2", features = ["serde"] }
 opt-level = "s"
 lto = "thin"
 strip = true
+
+# Unoptimized it can't keep up with a microphone (it clears 1 MB per read), and then never closes it.
+[profile.dev.package.pulseaudio]
+opt-level = 3

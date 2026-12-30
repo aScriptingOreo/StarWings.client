@@ -47,11 +47,67 @@ pub fn mic_close(turn: u32) {
     native::close(turn);
 }
 
+/// The web view only names speakers to a page that may use the microphone. Allowed up front, so nobody has to
+/// open one (or be on a frequency) before they can choose.
 #[cfg(windows)]
+pub fn name_speakers(window: &tauri::WebviewWindow) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, SetPermissionStateCompletedHandler};
+    use windows_core::{HSTRING, Interface, Result};
+    let Ok(origin) = window.url().map(|url| url.origin().ascii_serialization()) else {
+        return;
+    };
+    let _ = window.with_webview(move |view| {
+        let allow = || -> Result<()> {
+            // SAFETY: plain COM calls, on the thread that owns the web view.
+            unsafe {
+                let profile = view.controller().CoreWebView2()?;
+                let profile = profile.cast::<ICoreWebView2_13>()?.Profile()?;
+                profile.cast::<ICoreWebView2Profile4>()?.SetPermissionState(
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                    &HSTRING::from(origin),
+                    COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))),
+                )
+            }
+        };
+        // An older WebView2: the page's CHOOSE button asks for it instead.
+        if let Err(error) = allow() {
+            eprintln!("speaker names: {error}");
+        }
+    });
+}
+
+/// Speakers to choose from on Linux, whose web view can't name or switch them. The one chosen
+/// (`settings.speakers`) is handed to the sound server at the next start, by `use_speakers`.
+#[tauri::command]
+pub async fn speaker_devices() -> Vec<Microphone> {
+    tauri::async_runtime::spawn_blocking(native::speakers)
+        .await
+        .unwrap_or_default()
+}
+
+/// Before any thread or window exists: the web view's own process takes its speakers from here.
+#[cfg(target_os = "linux")]
+pub fn use_speakers() {
+    // Where `app_config_dir` will be; there is no app to ask yet.
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".config")));
+    let settings = config
+        .and_then(|dir| std::fs::read(dir.join("dev.starwing.desktop/settings.json")).ok())
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok());
+    if let Some(name) = settings.as_ref().and_then(|all| all["speakers"].as_str())
+        && !name.is_empty()
+    {
+        // SAFETY: called first thing in `main`, nothing else runs yet.
+        unsafe { std::env::set_var("PULSE_SINK", name) };
+    }
+}
+
 mod native {
     use super::{Microphone, clean::Clean};
     use cpal::{
-        ErrorKind, SampleFormat,
+        BufferSize, ErrorKind, SampleFormat, StreamConfig,
         traits::{DeviceTrait, HostTrait, StreamTrait},
     };
     use std::sync::{Arc, Mutex, mpsc};
@@ -59,6 +115,9 @@ mod native {
 
     /// Dropping this ends the thread that holds the open stream.
     static OPEN: Mutex<Option<(u32, mpsc::Sender<()>)>> = Mutex::new(None);
+
+    /// How the ids of PulseAudio's devices start.
+    const PULSE: &str = "pulseaudio:";
 
     pub fn devices() -> Vec<Microphone> {
         let Ok(devices) = cpal::default_host().input_devices() else {
@@ -68,6 +127,23 @@ mod native {
             .filter_map(|device| {
                 Some(Microphone {
                     id: device.id().ok()?.to_string(),
+                    name: device.to_string(),
+                })
+            })
+            // What PulseAudio plays, offered as something to record.
+            .filter(|one| !one.id.ends_with(".monitor"))
+            .collect()
+    }
+
+    /// Only those of PulseAudio (or PipeWire, which speaks it): `PULSE_SINK` takes their names.
+    pub fn speakers() -> Vec<Microphone> {
+        let Ok(devices) = cpal::default_host().output_devices() else {
+            return Vec::new();
+        };
+        devices
+            .filter_map(|device| {
+                Some(Microphone {
+                    id: device.id().ok()?.to_string().strip_prefix(PULSE)?.into(),
                     name: device.to_string(),
                 })
             })
@@ -98,7 +174,7 @@ mod native {
             }
             Err(error) => {
                 let _ = ready.send(Err(match error.kind() {
-                    ErrorKind::PermissionDenied => "Windows blocks the microphone: Settings > Privacy > Microphone > Let desktop apps access it.".into(),
+                    ErrorKind::PermissionDenied if cfg!(windows) => "Windows blocks the microphone: Settings > Privacy > Microphone > Let desktop apps access it.".into(),
                     ErrorKind::DeviceNotAvailable => "No microphone found.".into(),
                     _ => format!("The microphone didn't open: {error}"),
                 }));
@@ -121,14 +197,25 @@ mod native {
             .and_then(|id| host.device_by_id(&id))
             .or_else(|| host.default_input_device())
             .ok_or(ErrorKind::DeviceNotAvailable)?;
-        let config = device.default_input_config()?;
-        let (rate, channels) = (config.sample_rate(), usize::from(config.channels()).max(1));
+        let (config, format) = if device.id()?.to_string().starts_with(PULSE) {
+            // The sound server converts to whatever is asked for, and sends big late pieces unless told.
+            let config = StreamConfig {
+                channels: 1,
+                sample_rate: 48_000,
+                buffer_size: BufferSize::Fixed(960),
+            };
+            (config, SampleFormat::F32)
+        } else {
+            let config = device.default_input_config()?;
+            (config.config(), config.sample_format())
+        };
+        let (rate, channels) = (config.sample_rate, usize::from(config.channels).max(1));
         let lost = hear.clone();
         let mut mono = Vec::new();
         let mut clean = denoise.then(|| Clean::new(rate));
         let stream = device.build_input_stream_raw(
-            config.config(),
-            config.sample_format(),
+            config,
+            format,
             move |data, _| {
                 match data.sample_format() {
                     SampleFormat::F32 => mix(data.as_slice(), channels, |one: f32| one, &mut mono),
@@ -190,7 +277,6 @@ mod native {
 
 /// Noise suppression for what's said (RNNoise: fans, keyboards, hiss). It works on 480 samples at 48 kHz, so
 /// other microphones are resampled to that first.
-#[cfg(windows)]
 mod clean {
     use nnnoiseless::DenoiseState;
     pub const RATE: u32 = 48_000;
@@ -266,24 +352,7 @@ mod clean {
     }
 }
 
-// ponytail: Windows only, like the game. Linux listens; talking there needs ALSA in the build.
-#[cfg(not(windows))]
-mod native {
-    pub fn devices() -> Vec<super::Microphone> {
-        Vec::new()
-    }
-    pub fn close(_: u32) {}
-    pub async fn open(
-        _: u32,
-        _: String,
-        _: bool,
-        _: impl Fn(&[f32]) + Send + Sync + 'static,
-    ) -> Result<u32, String> {
-        Err("Talking works on Windows only for now. You can listen.".into())
-    }
-}
-
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::native;
     use std::{

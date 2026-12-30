@@ -60,7 +60,7 @@
     {/each}
   </Section>
 {:else}
-  <Section title="MASTER LIST">
+  <Section title="MASTER LIST" hint="Click a material for who has it. Right-click to add yours. SHORT counts only stock good enough for whoever needs it.">
     {#snippet stats()}{rows.filter((row) => row.have).length} in stock{/snippet}
     {#if shown.length}
       <table>
@@ -79,7 +79,6 @@
           {/each}
         </tbody>
       </table>
-      <p class="dim">Click a material for who has it. Right-click to add yours. SHORT counts only stock good enough for whoever needs it.</p>
     {:else}
       <p class="dim">{query ? 'No match.' : view === 'short' ? 'Nothing is short.' : 'Nothing declared yet. Start with what you have: the more members do, the more this is worth.'}</p>
     {/if}

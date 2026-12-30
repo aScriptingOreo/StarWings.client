@@ -33,7 +33,7 @@ export function counts(fleet) {
 
 const MAKERS = /^(aegis( dynamics)?|anvil( aerospace)?|aopoa|argo( astronautics)?|banu|c\.?o\.?|cnou|consolidated outland|crusader( industries)?|drake( interplanetary)?|esperia|gatac( manufacture)?|grey's( market)?|greycat( industrial)?|kruger( intergalactic)?|mirai|misc|musashi industrial (&|and) starflight concern|origin( jumpworks)?|rsi|roberts space industries|tumbril( land systems)?|vanduul|xi'an) /i;
 /** A ship's name without its maker and generation, so stores' and exports' shorter names fit too. */
-const short = (name) => {
+export const short = (name) => {
   const text = plain(name).trim();
   return text.replace(MAKERS, '').trim();
 };

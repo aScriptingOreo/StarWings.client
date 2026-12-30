@@ -5,7 +5,7 @@
   import { serverNow } from '../lib/hud.js';
 
   /**
-   * A wing ready check, drawn as a MAGI vote: one hex per pilot in the game, 承認 READY / 否定 NOT READY,
+   * A wing ready check, drawn as a MAGI vote: one hex per pilot in the game, READY / NOT READY,
    * pending ones blink. The verdict stays up for LINGER_MS after the check closes.
    * `controls`: answer buttons, and a call button for commanders and up (`canCall`).
    */
@@ -37,14 +37,14 @@
   let answers = $derived(pilots.map((pilot) => check?.answers?.[pilot.memberId]));
   let verdict = $derived(
     !pilots.length
-      ? ['無人 NO PILOTS IN GAME', 'var(--grey)']
+      ? ['NO PILOTS IN GAME', 'var(--grey)']
       : answers.some((answer) => answer === false)
-        ? ['否決 NOT READY', 'var(--red)']
+        ? ['NOT READY', 'var(--red)']
         : answers.every((answer) => answer === true)
-          ? ['全員承認 ALL READY', 'var(--green)']
+          ? ['ALL READY', 'var(--green)']
           : open
             ? [`${Math.ceil((check.deadline - now) / 1000)} S`, 'var(--amber)']
-            : ['時間切れ TIMEOUT', 'var(--amber)'],
+            : ['TIMEOUT', 'var(--amber)'],
   );
   let mine = $derived(check?.answers?.[ownId]);
 
@@ -55,7 +55,7 @@
   <div class="ready">
     <Panel accent={verdict[1]} {background}>
       <div class="title">
-        <Tag text="審議 READY CHECK" color="var(--orange)" size={13} />
+        <Tag text="READY CHECK" color="var(--orange)" size={13} />
         <span class="line"></span>
         <Tag text={verdict[0]} color={verdict[1]} size={13} />
       </div>
@@ -63,7 +63,7 @@
         {#each pilots as pilot, index (pilot.memberId)}
           {@const vote = answers[index]}
           <div class="vote" class:yes={vote === true} class:no={vote === false} class:pending={vote === undefined && open}>
-            <span class="kanji">{vote === true ? '承認' : vote === false ? '否定' : '—'}</span>
+            <span class="answer">{vote === true ? 'YES' : vote === false ? 'NO' : '—'}</span>
             <span class="name">{pilot.displayName.toUpperCase()}</span>
           </div>
         {/each}
@@ -133,8 +133,8 @@
       background: #000;
     }
   }
-  .kanji {
-    font: 700 20px 'Yu Mincho', 'MS Mincho', serif;
+  .answer {
+    font-size: 20px;
     color: var(--c);
     line-height: 1;
   }

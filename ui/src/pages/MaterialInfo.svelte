@@ -1,6 +1,7 @@
 <script>
   import Lot from '../hud/Lot.svelte';
   import Modal from '../hud/Modal.svelte';
+  import Hint from '../hud/Hint.svelte';
   import Tag from '../hud/Tag.svelte';
   import { board } from '../lib/board.svelte.js';
   import { clock } from '../lib/clock.svelte.js';
@@ -72,7 +73,7 @@
     </section>
 
     <section>
-      <Tag text="ITS QUALITIES" color="var(--orange)" size={12} />
+      <div class="heading"><Tag text="ITS QUALITIES" color="var(--orange)" size={12} />{#if one?.odds}<Hint text="How often mining gives each. From the game files, not measured in game; a rich rock shifts it." />{/if}</div>
       {#if one?.odds}
         <table>
           <thead><tr><th>QUALITY</th><th>STANTON</th>{#if one.odds.pyro}<th>PYRO</th>{/if}<th>THIS OR BETTER</th></tr></thead>
@@ -88,7 +89,6 @@
             {/each}
           </tbody>
         </table>
-        <p class="dim">How often mining gives each. From the game files, not measured in game; a rich rock shifts it.</p>
       {:else}<p class="dim">The game files don't say which qualities it comes in.</p>{/if}
       {#if stats.length}<p>Better quality raises: {stats.join(', ')}.</p>{/if}
       {#if one?.asks}<p>Some recipes won't take it under quality <b>{one.asks}</b>.</p>{/if}
@@ -109,6 +109,11 @@
 </Modal>
 
 <style>
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
   .columns {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));

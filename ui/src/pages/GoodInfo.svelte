@@ -3,9 +3,11 @@
   import PriceLine from '../hud/PriceLine.svelte';
   import { openPlace } from '../lib/missions.svelte.js';
   import { LEVELS, ago } from '../lib/trade.js';
+  import { loadPast } from '../lib/uex.js';
 
-  /** One commodity: its price line and every shop that sells or buys it. */
+  /** One commodity: its price line (today's five best shops each way) and every shop that sells or buys it. */
   let { good, onroute, onclose } = $props();
+  let history = $derived(loadPast(good));
   const money = (value) => value.toLocaleString('en-US');
   let sub = $derived([good.code, good.kind, good.illegal && 'ILLEGAL', good.volatile && 'UNSTABLE CARGO'].filter(Boolean).join(' · '));
 </script>
@@ -32,7 +34,13 @@
 {/snippet}
 
 <Modal title={good.name} {sub} wide {onclose}>
-  <PriceLine past={good.past} big />
+  {#await history}
+    <p class="dim">Loading the price history…</p>
+  {:then past}
+    <PriceLine {past} />
+  {:catch}
+    <p class="dim">UEX could not be reached for the price history.</p>
+  {/await}
   <div class="both">
     {@render list('WHERE TO BUY', good.sells, (offer) => offer.buy, (offer) => (offer.stock ? `${money(offer.stock)} SCU` : (LEVELS[offer.left] ?? '')))}
     {@render list('WHERE TO SELL', good.buys, (offer) => offer.sell, (offer) => (offer.demand ? `wants ${money(offer.demand)} SCU` : offer.full ? `shelf ${LEVELS[offer.full]}` : ''))}

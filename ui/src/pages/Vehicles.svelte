@@ -45,6 +45,9 @@
   nav('vehicles', () => ({ picked, open, building }), (was) => (({ picked, building } = was), Object.assign(open, was.open)));
   if (preset.get('build')) open.build = true;
   if (preset.get('compare')) open.compare = true;
+  // Building takes the whole width: the list folds away, and is back when BUILD closes. Its rail opens it meanwhile.
+  const showBuild = (on) => ((open.build = on), (open.list = !(on && building)));
+  if (open.build) showBuild(true);
   $effect(() => remember('vehicleSlides', open));
   // Each slide's share of the width, moved between two open neighbours by the divider between them.
   const SHARES = { list: 1.1, build: 1.5, compare: 1 };
@@ -98,7 +101,7 @@
   const custom = (id) => Object.keys(builds[id] ?? {}).length > 0;
   // The picked vehicle as you built it (or stock), for its quick line.
   let quick = $derived(parts && chosen?.ports ? summed(chosen, slots(chosen, parts, builds[chosen.id] ?? {})) : null);
-  const startBuild = (id) => ((building = id), (open.build = true));
+  const startBuild = (id) => ((building = id), showBuild(true));
   const pick = (path, id) => (builds = { ...builds, [building]: { ...(builds[building] ?? {}), [path]: id } });
   const loadBuild = (id, picks) => ((builds = { ...builds, [id]: picks }), startBuild(id));
   const toggleCompare = (id) => {
@@ -145,7 +148,7 @@
               <p class="dim">{only === 'mine' ? 'Nothing marked as owned yet.' : only === 'org' ? 'Nobody in the org shared one yet.' : 'No match.'}</p>
             {/each}
           </div>
-          <p class="credit">Unreleased ships: RSI's ship matrix, through the <a href="https://star-citizen.wiki" onclick={(event) => (event.preventDefault(), openUrl('https://star-citizen.wiki'))}>Star Citizen Wiki</a>.</p>
+          <p class="credit">Unreleased ships: RSI's ship matrix, models through <a href="https://fleetyards.net" onclick={(event) => (event.preventDefault(), openUrl('https://fleetyards.net'))}>FleetYards</a>.</p>
         </Section>
         {/snippet}
 
@@ -238,7 +241,7 @@
     </Slide>
 
     {@render divider('build')}
-    <Slide title="BUILD" grow={shares.build} bind:width={widths.build} color="var(--cyan)" open={open.build} ontoggle={() => (open.build = !open.build)} count={built ? 1 : null}>
+    <Slide title="BUILD" grow={shares.build} bind:width={widths.build} color="var(--cyan)" open={open.build} ontoggle={() => showBuild(!open.build)} count={built ? 1 : null}>
       {#snippet actions()}{#if built}<button class="slide-name" title="Show in VEHICLES" onclick={() => ((picked = built.id), (open.list = true))}>{built.text.name.toUpperCase()}</button>{/if}{/snippet}
       {#if parts}
         <Builds {list} {parts} {org} current={built?.ports ? { vehicle: built.id, picks: builds[built.id] ?? {} } : null} onload={loadBuild} />

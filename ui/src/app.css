@@ -117,8 +117,181 @@ input[type='range'] {
   background: none;
 }
 
+/* A slanted breaker: the block lies left and dim when off, right and lit, its track filled, when on.
+   The frame is the box itself, cut to shape; `::before` is the track inside it, `::after` the block. */
 input[type='checkbox'] {
-  accent-color: var(--orange);
+  --frame: rgba(255, 153, 0, 0.45);
+  --slant: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  min-width: 36px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: var(--frame);
+  clip-path: var(--slant);
+  vertical-align: middle;
+  cursor: pointer;
+}
+input[type='checkbox']::before,
+input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  clip-path: var(--slant);
+}
+input[type='checkbox']::before {
+  inset: 1px 1.5px;
+  background: var(--field);
+}
+input[type='checkbox']::after {
+  inset: 3px auto 3px 4px;
+  --slant: polygon(4.5px 0, 100% 0, calc(100% - 4.5px) 100%, 0 100%);
+  width: 15px;
+  background: #6b4a1a;
+  transition: transform 0.1s linear;
+}
+input[type='checkbox']:checked {
+  --frame: var(--orange);
+}
+input[type='checkbox']:checked::before {
+  background: #5f3a00;
+}
+input[type='checkbox']:checked::after {
+  background: var(--amber);
+  transform: translateX(13px);
+}
+/* An outline would be cut off with the corners. */
+input[type='checkbox']:is(:hover:not(:disabled), :focus-visible) {
+  --frame: var(--white);
+}
+input[type='checkbox']:focus {
+  outline: none;
+}
+
+/* A field and its caption are one frame, caption first (`<label class="framed"><span>SORT</span><select>`),
+   so no text floats loose beside it. */
+.framed {
+  --edge: rgba(255, 153, 0, 0.45);
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 26px;
+  border: 1px solid var(--edge);
+  background: var(--field);
+}
+.framed:hover,
+.framed:focus-within {
+  --edge: var(--orange);
+}
+.framed > span {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+}
+.framed > span:first-child {
+  flex: none;
+  background: rgba(255, 153, 0, 0.14);
+  color: var(--orange);
+  font-size: 12px;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.framed :is(input:not([type='range']), select, button) {
+  border-width: 0;
+}
+.framed > button {
+  border-left: 1px solid var(--edge);
+}
+.framed > select {
+  flex: 1;
+  min-width: 0;
+}
+.framed > input[type='range'] {
+  flex: 1;
+  min-width: 40px;
+  margin: 0 8px;
+}
+.framed > .search {
+  margin: 0;
+}
+.framed > .hotkey.hotkey {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A switch with a label is one slanted plate, so no text floats loose beside it: all of it is the button,
+   and its left end the breaker, a thin dim bar when off, a lit block when on. `bare` leaves a label alone
+   (rows with a layout of their own; the switch in them is the standalone one above). */
+label:where(:not(.bare):has(> input[type='checkbox'])) {
+  --edge: rgba(255, 153, 0, 0.45);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 2px 5px;
+  padding: 0 14px 0 0;
+  color: var(--orange);
+  font-size: 13px;
+  line-height: 1.1;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+label:where(:not(.bare):has(> input[type='checkbox']))::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--edge);
+  background: var(--field);
+  transform: skewX(-23.6deg);
+}
+label:where(:not(.bare)):has(> input[type='checkbox']):has(> .hint) {
+  padding-right: 0;
+}
+label:where(:not(.bare)) > input[type='checkbox'] {
+  align-self: stretch;
+  width: 34px;
+  min-width: 34px;
+  height: auto;
+  background: none;
+  clip-path: none;
+}
+label:where(:not(.bare)) > input[type='checkbox']::before {
+  inset: 0 0 0 auto;
+  width: 1px;
+  background: var(--edge);
+  clip-path: none;
+  transform: skewX(-23.6deg);
+}
+label:where(:not(.bare)) > input[type='checkbox']::after {
+  inset: 4px auto 4px 4px;
+  width: 6px;
+  clip-path: none;
+  transform: skewX(-23.6deg);
+  transition: width 0.1s linear;
+}
+label:where(:not(.bare)) > input[type='checkbox']:checked::after {
+  width: 25px;
+  transform: skewX(-23.6deg);
+}
+label:where(:not(.bare)):has(> input[type='checkbox']:checked) {
+  --edge: var(--orange);
+  color: var(--white);
+}
+label:where(:not(.bare)):has(> input[type='checkbox']:checked)::before {
+  background: #2b1a00;
+}
+label:where(:not(.bare)):has(> input[type='checkbox']:not(:disabled)):is(:hover, :focus-within) {
+  --edge: var(--white);
+}
+label:has(> input[type='checkbox']:disabled) {
+  opacity: 0.5;
+  cursor: default;
 }
 
 a {

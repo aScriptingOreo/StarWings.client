@@ -1,11 +1,12 @@
 <script>
+  import Hint from '../hud/Hint.svelte';
   import Tag from '../hud/Tag.svelte';
   import Split from '../hud/Split.svelte';
   import PartPicker from '../hud/PartPicker.svelte';
   import Power from './Power.svelte';
   import Combat from './Combat.svelte';
   import Versus from './Versus.svelte';
-  import { GROUPS, ROWS, brief, choices, every, groupOf, shown as figure, slots } from '../lib/loadout.js';
+  import { GROUPS, ROWS, choices, every, facts, groupOf, shown as figure, slots } from '../lib/loadout.js';
   import { summed } from '../lib/power.js';
   import { trip } from '../lib/quantum.js';
   import { buyAt, loadShops, shops } from '../lib/shops.svelte.js';
@@ -77,6 +78,12 @@
     walk(nodes);
     return out;
   };
+  // Folded from the start when it holds several of the same thing: a rack of missiles, a turret's guns.
+  const isShut = (node) => {
+    if (key(node) in shut) return shut[key(node)];
+    const leaves = editable(shown(node));
+    return leaves.length > 1 && leaves.every((leaf) => leaf.id === leaves[0].id);
+  };
   const mass = (leaves) => {
     const fit = new Map();
     for (const leaf of leaves) for (const [id, part] of options(leaf)) fit.set(id, [part, (fit.get(id)?.[1] ?? 0) + 1]);
@@ -94,6 +101,8 @@
   const label = (port) => port.l?.name ?? port.n.replace(/^hardpoint_/i, '').replace(/_/g, ' ');
   // Some ports carry no size in the files.
   const size = (port) => (port.max == null && port.min == null ? '' : port.min == null || port.min === port.max ? `S${port.max ?? port.min}` : `S${port.min}–${port.max}`);
+  const byCrew = (node) => node.crew === 'crew' && node.part?.type === 'WeaponGun';
+  const kind = (part) => [part.size && `S${part.size}`, part.grade, part.cls, part.stats?.track?.replace('CrossSection', 'Cross-section')].filter(Boolean).join(' · ');
   const options = (node) => choices(parts, node.port, vehicle);
 </script>
 
@@ -113,7 +122,7 @@
           {#if all?.length > 1}{@render many(mass(all), `ALL ${all.length} ${name === 'WEAPONS' ? 'GUNS' : 'MISSILES'}`)}{/if}
         </div>
         {#if !folded[name]}
-          {#each nodes as node (node.path)}{@render slot(node)}{/each}
+          <div class="cards">{#each nodes as node (node.path)}{@render slot(node)}{/each}</div>
         {/if}
       </div>
     {/each}
@@ -121,6 +130,7 @@
       <div class="shopping">
         <div class="head">
           <Tag text="CAN BE PURCHASED AT" color="var(--green)" size={11} />
+          <Hint text="Fewest stops first, then the cheapest. Prices were reported by players." />
           <span class="line"></span>
           {#if shopping?.stops.length}<span class="n">{shopping.stops.length} stop{shopping.stops.length === 1 ? '' : 's'} · {aUEC(shopping.total)}</span>{/if}
         </div>
@@ -146,7 +156,7 @@
               {#each shopping.missing as name (name)}<div class="item"><span>{name}</span></div>{/each}
             </div>
           {/if}
-          <p class="note">Fewest stops first, then the cheapest; prices are UEX's, reported by players.</p>
+          <p class="note">Prices: UEX</p>
         {/if}
       </div>
     {/if}
@@ -164,17 +174,20 @@
       {#if vehicle.vital && list}{@render panel('versus', 'VERSUS', versus)}{/if}
       {#if now.flight}{@render panel('flight', 'FLIGHT', flight)}{/if}
       {#if jump}{@render panel('jump', 'QUANTUM JUMP', travel)}{/if}
-      {#if vehicle.claim}{@render panel('claim', 'INSURANCE CLAIM', claim)}{/if}
-      {@render panel('all', 'ALL NUMBERS', numbers)}
+      {#if vehicle.claim}{@render panel('claim', 'INSURANCE CLAIM', claim, "From the ship's insurance record. The files price claims per ship: fitted modules don't change it.")}{/if}
+      {@render panel('all', 'ALL NUMBERS', numbers, "Signatures and heat are for the pips above. Rules read from the game's files and checked against erkul.games.")}
     </div>
   </div>{/snippet}
 </Split>
 
-{#snippet panel(id, title, body)}
+{#snippet panel(id, title, body, hint)}
   <section>
+    <div class="bar">
     <button class="toggle head" onclick={() => (shutPanels[id] = !shutPanels[id])}>
       <Tag text={title} color="var(--orange)" size={11} /><span class="line"></span><span class="fold">{shutPanels[id] ? '+' : '−'}</span>
     </button>
+    {#if hint}<Hint text={hint} />{/if}
+    </div>
     {#if !shutPanels[id]}{@render body()}{/if}
   </section>
 {/snippet}
@@ -209,7 +222,6 @@
         {/each}
       </tbody>
     </table>
-    <p class="note">Signatures and heat are for the pips above. Rules read from the game's files and checked against erkul.games.</p>
 {/snippet}
 {#snippet claim()}
       {@const [wait, least, fee] = vehicle.claim}
@@ -220,7 +232,6 @@
             <tr><td class="label">Expedited wait</td><td class="value">{least < 1 ? `${Math.round(least * 60)} s` : `${Math.round(least * 10) / 10} min`}</td></tr>
           </tbody>
         </table>
-        <p class="note">From the ship's insurance record. The files price claims per ship: fitted modules don't change it.</p>
 {/snippet}
 
 {#snippet many(set, placeholder)}
@@ -229,68 +240,93 @@
   </span>
 {/snippet}
 
-{#snippet slot(node)}
-  <div class="slot" style:--depth={node.depth}>
-    {#if shown(node).length}
-      <button class="size fold" title={shut[key(node)] ? 'Show what it holds' : 'Fold'} onclick={() => (shut[key(node)] = !shut[key(node)])}>{shut[key(node)] ? '▸' : '▾'} {size(node.port)}</button>
-    {:else}
-      <span class="size">{size(node.port)}</span>
-    {/if}
-    <span class="port" title={node.port.n}>{label(node.port)}{#if node.crew === 'crew' && node.part?.type === 'WeaponGun'} <i>CREW</i>{/if}</span>
-    <span class="pick">
-      {#if node.port.e}
-        <PartPicker options={options(node)} value={node.id} onpick={(id) => onpick(node.path, id)} />
-      {:else}
-        <span class="fixed">{node.part?.text.name ?? '—'}</span>
-      {/if}
+<!-- What sits in a port: its name, what it is, and its main numbers. -->
+{#snippet face(part, name, where, crew, each)}
+  <span class="face">
+    {#if where}<span class="where-in">{where}</span>{/if}
+    <span class="title">
+      <span class="name">{name}</span>
+      {#if crew}<span class="crew">CREW</span>{/if}
+      {#if part}<span class="kind">{kind(part)}</span>{/if}
     </span>
-    {#if shut[key(node)] && editable(shown(node)).length}
-      {@render many(mass(editable(shown(node))), holds(node))}
-    {:else}
-      <span class="brief">{shut[key(node)] ? holds(node) : brief(node.part)}</span>
+    {#if part}
+      <span class="facts">
+        {#each facts(part) as [label, value] (label)}<span><b>{value}</b> {label}</span>{/each}{#if each}<span>each</span>{/if}
+      </span>
     {/if}
-  </div>
-  {#if !shut[key(node)]}
-    {#each shown(node) as child (child.path)}{@render slot(child)}{/each}
+  </span>
+{/snippet}
+
+{#snippet leaf(node, where)}
+  {@const name = node.part?.text.name ?? '— empty —'}
+  {@const crew = byCrew(node)}
+  {#if node.port.e}
+    <PartPicker options={options(node)} value={node.id} onpick={(id) => onpick(node.path, id)}>{@render face(node.part, name, where, crew)}</PartPicker>
+  {:else}
+    <div class="fixed">{@render face(node.part, name, where, crew)}</div>
   {/if}
 {/snippet}
 
+<!-- A turret, mount or rack: its own module on one line, then what it holds (folded: one pick for all of it). -->
+{#snippet holder(node)}
+  {#if groupOf(node.port) === 'SYSTEMS'}
+    {@render leaf(node, '')}
+  {:else if node.port.e}
+    <PartPicker options={options(node)} value={node.id} onpick={(id) => onpick(node.path, id)} />
+  {:else}
+    <span class="mount">{node.part?.text.name ?? '—'}</span>
+  {/if}
+  <div class="holds">
+    {#if isShut(node)}
+      {@const leaves = editable(shown(node))}
+      {#if leaves.length}
+        {@const set = mass(leaves)}
+        <PartPicker options={set.options} value={set.value} fitted={set.fitted} note={set.note} onpick={set.pick}>{@render face(set.value ? set.fitted : null, holds(node) || '— empty —', '', byCrew(leaves[0]), true)}</PartPicker>
+      {:else}
+        <div class="fixed">{@render face(null, holds(node))}</div>
+      {/if}
+    {:else}
+      {#each shown(node) as child (child.path)}
+        {#if shown(child).length}
+          <div class="inner">{@render top(child)}{@render holder(child)}</div>
+        {:else}
+          {@render leaf(child, shown(node).length > 1 ? label(child.port) : '')}
+        {/if}
+      {/each}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet top(node)}
+  <div class="top">
+    {#if shown(node).length}
+      <button class="port open" title={isShut(node) ? 'Show each one' : 'Fold'} aria-expanded={!isShut(node)} onclick={() => (shut[key(node)] = !isShut(node))}><i>{isShut(node) ? '▸' : '▾'}</i> {label(node.port)}</button>
+    {:else}
+      <span class="port">{label(node.port)}</span>
+    {/if}
+    <span class="size">{size(node.port)}</span>
+  </div>
+{/snippet}
+
+{#snippet slot(node)}
+  <article class="slot">
+    {@render top(node)}
+    {#if shown(node).length}{@render holder(node)}{:else}{@render leaf(node, '')}{/if}
+  </article>
+{/snippet}
+
 <style>
+  .bar {
+    display: flex;
+    align-items: center;
+  }
+  .bar .toggle {
+    flex: 1;
+  }
   .ports {
     container-type: inline-size;
   }
-  /* Narrow: each slot takes two lines: its name, then the picker and what the module does. */
   @container (width < 440px) {
-    .slot {
-      grid-template-columns: 44px minmax(0, 1fr) auto;
-      grid-template-areas: 'size port brief' '. pick pick';
-      row-gap: 1px;
-      padding: 3px 4px 3px calc(4px + var(--depth) * 10px);
-    }
-    .slot > .size {
-      grid-area: size;
-    }
-    .slot > .port {
-      grid-area: port;
-    }
-    .slot > .pick {
-      grid-area: pick;
-    }
-    .slot > .brief {
-      grid-area: brief;
-      max-width: 180px;
-      text-align: right;
-      color: var(--grey);
-      font-size: 11px;
-    }
-    /* A folded turret's "all" picker takes the picker's line; its own module moves up beside the name. */
-    .slot > .many {
-      grid-area: pick;
-    }
-    .slot:has(> .many) > .pick {
-      grid-area: brief;
-      max-width: 180px;
-    }
     .head .many {
       width: 45%;
     }
@@ -336,61 +372,111 @@
     color: var(--orange);
     width: 12px;
   }
-  .slot {
+  /* One card per port, as many beside each other as fit. */
+  .cards {
     display: grid;
-    grid-template-columns: 52px minmax(0, 0.9fr) minmax(0, 1.5fr) minmax(0, 1.1fr);
-    align-items: center;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: 8px;
-    padding: 2px 4px 2px calc(4px + var(--depth) * 18px);
-    font-size: 13px;
-    border-left: 2px solid transparent;
+    margin: 6px 0 14px;
   }
-  .slot:hover {
-    background: rgba(255, 153, 0, 0.06);
-    border-left-color: var(--orange);
+  .slot,
+  .holds,
+  .inner {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
   }
-  .size {
-    color: var(--amber);
-    font-size: 11px;    white-space: nowrap;
+  .slot {
+    padding: 6px 8px 8px;
+    background: rgba(255, 153, 0, 0.04);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--orange);
   }
-  .fold {
+  .inner {
+    padding-left: 8px;
+    border-left: 1px solid var(--line);
+  }
+  .top {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .port {
+    flex: 1;
+    min-width: 0;
+    color: var(--orange);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+  .port.open {
     padding: 0;
     border: none;
     background: transparent;
     text-align: left;
-    white-space: nowrap;
   }
-  .fold:hover {
+  .port.open:hover {
     color: var(--white);
-  }
-  .port {
-    color: var(--grey);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .port i {
-    margin-left: 4px;
     font-style: normal;
-    color: var(--cyan);
-    font-size: 10px;
   }
-  .pick {
-    display: block;
-    min-width: 0;
-  }
-  .fixed {
-    color: var(--white);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .brief {
-    color: var(--white);
+  .size {
+    color: var(--amber);
     font-size: 12px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .mount {
+    color: var(--grey);
+    font-size: 13px;
+  }
+  .fixed {
+    padding: 2px 6px;
+    border: 1px solid transparent;
+  }
+  .face {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 3px;
+    min-width: 0;
+    padding: 3px 2px;
+  }
+  .where-in {
+    color: var(--grey);
+    font-size: 11px;
+  }
+  .title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+  }
+  .name {
+    color: var(--white);
+    font-size: 16px;
+  }
+  .kind {
+    color: var(--amber);
+    font-size: 12px;
+  }
+  .crew {
+    color: var(--cyan);
+    font-size: 11px;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    color: var(--grey);
+    font-size: 12px;
+  }
+  .facts b {
+    color: var(--white);
+    font-size: 14px;
+    font-weight: inherit;
   }
   .reset {
     padding: 1px 8px;

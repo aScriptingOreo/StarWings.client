@@ -27,7 +27,7 @@
   }
 </script>
 
-<Section title="MY TIMERS">
+<Section title="MY TIMERS" hint="Bare numbers are minutes. A timer that ends flashes on the overlay's ALERTS while the app runs.">
   <div class="mine">
     <form onsubmit={add}>
       <input placeholder="Refinery job, claim, terminal…" aria-label="Name" maxlength="60" bind:value={name} />
@@ -36,11 +36,10 @@
       {#if widget}<label><input type="checkbox" checked={widget.on} onchange={(event) => show(event.currentTarget.checked)} /> Show timers on the overlay</label>{/if}
     </form>
     <Countdowns buttons />
-    <p class="dim">Bare numbers are minutes. A timer that ends flashes on the overlay's ALERTS while the app runs.</p>
   </div>
 </Section>
 
-<Section title="EXECUTIVE HANGAR">
+<Section title="EXECUTIVE HANGAR" hint={"Two hours of charging (a light turns green every 24 minutes), one hour open, five minutes of reset. These lengths are players' timing, not game data."}>
   <div class="page">
     <div class="now">
       {#if now}
@@ -58,7 +57,6 @@
         {#if now?.own}<button onclick={hangar.forget}>FORGET MY MARK</button>{/if}
         <button onclick={() => openPlace('asteroidclusterbase_pyro_dungeon_executive_001')}>SHOW ON MAP</button>
       </div>
-      <p class="dim">Two hours of charging (a light turns green every 24 minutes), one hour open, five minutes of reset. These lengths are players' timing, not game data.</p>
     </div>
     {#if now}
       <table>

@@ -40,6 +40,12 @@ export function playAt(now, next) {
   return next > now + BEHIND ? null : next;
 }
 
+/** How loud samples are, 0 to 1 over the 60 dB a voice moves in. */
+export function loudness(samples) {
+  const power = samples.reduce((sum, one) => sum + one * one, 0) / samples.length;
+  return Math.min(1, Math.max(0, 1 + Math.log10(power || 1e-9) / 6));
+}
+
 /** Longest single transmission. A key whose release Windows never reported can't keep the microphone open. */
 export const LONGEST_MS = 120_000;
 /** Kept on air after the key comes up: people let go on the last syllable. */

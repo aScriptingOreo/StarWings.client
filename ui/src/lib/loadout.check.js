@@ -2,7 +2,7 @@
 // real files, that every default module fits its port (or is the game's own uneditable pick).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { best, choices, every, fits, slots, totals } from './loadout.js';
+import { best, choices, every, facts, fits, slots, totals } from './loadout.js';
 
 const parts = {
   gimbal: { text: { key: 'k', name: 'Gimbal' }, type: 'Turret', sub: 'GunTurret', size: 3, ports: [{ n: 'gun', min: 3, max: 3, t: [['WeaponGun', ['Gun']]], e: true, d: 'laser' }] },
@@ -25,6 +25,8 @@ const vehicle = {
 };
 
 assert.ok(fits(parts.laser, vehicle.ports[0], vehicle));
+assert.deepEqual(facts(parts.shield), [['Shield HP', '1,000'], ['Regen', '100 /s'], ['Power draw', '3']]);
+assert.deepEqual(facts(null), []);
 assert.ok(!fits(parts.small, vehicle.ports[0], vehicle), 'too small');
 assert.ok(fits(parts.blade, vehicle.ports[1], vehicle));
 assert.ok(!fits(parts.blade, vehicle.ports[1], { tags: [] }), 'blade needs the ship tag');

@@ -5,11 +5,11 @@
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import NoData from './NoData.svelte';
+  import Lineup from './Lineup.svelte';
   import { remembered, remember, saveFleet, told } from '../lib/store.svelte.js';
   import { garage } from '../lib/garage.svelte.js';
   import { JOBS, copies, counts, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies } from '../lib/garage.js';
   import { shown as figure } from '../lib/loadout.js';
-  import { owners } from '../lib/marks.js';
   import { matches } from '../lib/vehicles.js';
   import { openVehicle } from '../lib/missions.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
@@ -18,10 +18,10 @@
 
   /**
    * FLEET: your hangar, and what the org's members shared of theirs: how strong it is, what it can do and
-   * every ship in it. Yours counts ships as you built them in VEHICLES, the org's as they come.
+   * every ship in it: yours as cards, the org's parked in 3D, a lane per member. Yours counts ships as you built them in VEHICLES, the org's as they come.
    */
   const all = garage();
-  let { list, parts, loading, finder, shops, org, shared } = $derived(all);
+  let { list, parts, loading, finder, shops, dollars, org, shared } = $derived(all);
 
   const asked = new URLSearchParams(location.search);
   let picked = $state(asked.get('of') ?? remembered('fleetOf', 'mine'));
@@ -49,14 +49,13 @@
   let fleet = $derived(whose === 'mine' ? all.fleet : pooled(member ? members.filter((one) => one.discordId === member) : members));
   let sum = $derived(strengthOf ? summed(fleet, byId, strengthOf) : null);
   let most = $derived(Math.max(1, ...Object.values(sum?.jobs ?? {})));
-  let held = $derived(owners(shared, 'vehicles'));
   let table = $derived(
     stock
       ? members
           .map((one) => {
             const own = summed(one.vehicles, byId, stock);
             const best = [...counts(one.vehicles).keys()].filter((id) => byId.has(id)).sort((a, b) => (stock(b)?.power ?? 0) - (stock(a)?.power ?? 0))[0];
-            return { ...one, own, best: byId.get(best)?.text.name ?? '' };
+            return { ...one, own, usd: valued(one.vehicles, (id) => dollars[id]).total, best: byId.get(best)?.text.name ?? '' };
           })
           .sort((a, b) => b.own.power - a.own.power)
       : [],
@@ -65,7 +64,7 @@
 
   // The cheapest a shop sells it for, in aUEC.
   const priceOf = (id) => Math.min(...(shops[id] ?? []).map((offer) => offer.buy).filter(Boolean));
-  let worth = $derived.by(() => {
+  const valued = (fleet, priceOf) => {
     let [total, unsold] = [0, 0];
     for (const [id, count] of counts(fleet)) {
       if (!byId.has(id)) continue;
@@ -74,7 +73,10 @@
       else unsold += count;
     }
     return { total, unsold };
-  });
+  };
+  let worth = $derived(valued(fleet, priceOf));
+  let store = $derived(valued(fleet, (id) => dollars[id]));
+  const usd = (value) => `$${Math.round(value).toLocaleString('en-US')}`;
 
   const SORTS = {
     power: ['Power', (a, b) => (strengthOf(b.id)?.power ?? -1) - (strengthOf(a.id)?.power ?? -1)],
@@ -83,12 +85,26 @@
     name: ['Name', (a, b) => a.vehicle.text.name.localeCompare(b.vehicle.text.name)],
   };
   let ships = $derived(
-    strengthOf
+    strengthOf && whose === 'mine'
       ? [...counts(fleet)]
           .map(([id, count]) => ({ id, count, vehicle: byId.get(id) }))
           .filter(({ vehicle }) => vehicle && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query))
           .sort((a, b) => (SORTS[sort] ?? SORTS.power)[1](a, b) || SORTS.name[1](a, b))
       : [],
+  );
+  // The org's floor (Lineup.svelte): every ship on its own, whoever is strongest first.
+  let people = $derived(
+    table
+      .filter((one) => !member || one.discordId === member)
+      .map((one) => ({
+        id: one.discordId,
+        name: one.name,
+        note: `${ship(one.own.ships)} · ${times(one.own.power)}×${one.usd ? ` · ${usd(one.usd)}` : ''}`,
+        ships: [...counts(one.vehicles)].flatMap(([id, count]) => {
+          const vehicle = byId.get(id);
+          return vehicle?.size && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query) ? Array(count).fill(vehicle) : [];
+        }),
+      })),
   );
   const PAGE = 24;
   let limit = $state(PAGE);
@@ -139,7 +155,7 @@
     {#if org}<Tabs tabs={[['mine', 'MY HANGAR'], ['org', `${org.name.toUpperCase()} FLEET`]]} tab={whose} size={13} onselect={switched} />{/if}
     <span class="spacer"></span>
     {#if org}
-      <label class="check" title="Members of {org.name} see what you own. Untick to take it back.">
+      <label title="Members of {org.name} see what you own, and each ship you add or remove. Untick to take it back and keep it to yourself.">
         <input type="checkbox" checked={all.sharing} onchange={(event) => all.share(event.currentTarget.checked)} />
         Share mine with {org.name}
       </label>
@@ -158,6 +174,12 @@
   {#if !sum}
     <p class="dim">Loading modules…</p>
   {:else}
+    {#if whose === 'org' && sum.ships}
+      {@render tools()}
+      {#if people.some(({ ships }) => ships.length)}
+        <Lineup {people} {info} onperson={(id) => (member = member === id ? null : id)} />
+      {:else}<p class="dim">Nothing matches.</p>{/if}
+    {/if}
     {#if sum.ships}
       <Section title="STRENGTH">
         <div class="figures">
@@ -168,6 +190,7 @@
           <div class="figure"><b>{figure(sum.cargo)}</b><span>SCU CARGO</span></div>
           <div class="figure" title="To man every seat at once"><b>{sum.crew}</b><span>CREW SEATS</span></div>
           <div class="figure" title="At the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC IN SHOPS{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
+          {#if store.total}<div class="figure" title="Just for fun: what RSI's store asks for every ship here, standard price, no warbond (UEX), however each was got.{store.unsold ? ` ${store.unsold} were never sold for dollars.` : ''}"><b>{usd(store.total)}</b><span>IN RSI'S STORE{store.unsold ? ` · ${store.unsold} NOT SOLD` : ''}</span></div>{/if}
         </div>
         {#if sum.unknown}<p class="dim">{ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.</p>{/if}
       </Section>
@@ -204,24 +227,14 @@
       </Section>
     {/if}
 
-    <div class="tools">
-      {#if whose === 'mine'}
-        <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, 'pledge', 1)} /></div>
-      {/if}
-      {#if sum.ships}
-        <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
-        <label class="sort">SORT <select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>
-        {#if job}<button class="chip" title="Show all" onclick={() => (job = null)}>{job} ×</button>{/if}
-        {#if member}<button class="chip" title="Show all" onclick={() => (member = null)}>{members.find((one) => one.discordId === member)?.name} ×</button>{/if}
-      {/if}
-    </div>
-
+    {#if whose === 'mine'}{@render tools()}{/if}
     {#if whose === 'mine' && !sum.ships}
       <p class="dim">Your hangar is empty here. Add your ships above, or IMPORT a hangar export: FleetYards, Star Citizen Hangar XPLORer and the SC Hangar Extension all work.</p>
     {/if}
     <div class="tile-grid">
-      {#each ships.slice(0, limit) as { id, count, vehicle } (id)}
+      {#each ships.slice(0, limit) as { id, vehicle } (id)}
         {@const one = strengthOf(id)}
+        {@const hows = copies(all.fleet, id)}
         <article class="tile" in:printed|global>
           <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} />{/if}</div>
           <div class="text">
@@ -234,28 +247,48 @@
                 {#if one.cargo}<span><i>SCU</i> {figure(one.cargo)}</span>{/if}
               {:else}<span class="dim">No numbers yet</span>{/if}
             </div>
-            {#if whose === 'mine'}
-              {@const hows = copies(all.fleet, id)}
-              <div class="steps">
-                {#each [['pledge', 'PLEDGE'], ['auec', 'aUEC']] as [how, label] (how)}
-                  {@const owned = hows.filter((one) => one === how).length}
-                  <span class="step" class:some={owned}>
-                    <i>{label}</i>
-                    <button aria-label="One less" disabled={!owned} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button>
-                  </span>
-                {/each}
-              </div>
-            {:else}
-              <div class="owners"><b>×{count}</b> {(held[id] ?? []).filter((owner) => !member || owner.id === member).map((owner) => (owner.count > 1 ? `${owner.name} ×${owner.count}` : owner.name)).join(', ')}</div>
-            {/if}
+            <div class="steps">
+              {#each [['pledge', 'PLEDGE'], ['auec', 'aUEC']] as [how, label] (how)}
+                {@const owned = hows.filter((one) => one === how).length}
+                <span class="step" class:some={owned}>
+                  <i>{label}</i>
+                  <button aria-label="One less" disabled={!owned} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button>
+                </span>
+              {/each}
+            </div>
           </div>
         </article>
       {/each}
     </div>
     {#if ships.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
-    {#if sum.ships && !ships.length}<p class="dim">Nothing matches.</p>{/if}
+    {#if whose === 'mine' && sum.ships && !ships.length}<p class="dim">Nothing matches.</p>{/if}
   {/if}
 {/if}
+
+{#snippet tools()}
+  <div class="tools">
+    {#if whose === 'mine'}
+      <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, 'pledge', 1)} /></div>
+    {/if}
+    {#if sum.ships}
+      <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
+      {#if whose === 'mine'}<label class="framed"><span>SORT</span><select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>{/if}
+      {#if job}<button class="chip" title="Show all" onclick={() => (job = null)}>{job} ×</button>{/if}
+      {#if member}<button class="chip" title="Show all" onclick={() => (member = null)}>{members.find((one) => one.discordId === member)?.name} ×</button>{/if}
+    {/if}
+  </div>
+{/snippet}
+{#snippet info(vehicle, { name })}
+  {@const one = strengthOf(vehicle.id)}
+  <b class="ship">{vehicle.text.name}</b>
+  <div class="dim">{name} · {vehicle.role?.name ?? 'Ship'}</div>
+  <div class="dim">{vehicle.size.map((value) => figure(value)).join(' × ')} m{dollars[vehicle.id] ? ` · ${usd(dollars[vehicle.id])}` : ''}</div>
+  <div class="numbers">
+    {#if one}
+      <span><i>POWER</i> {times(one.power)}×</span><span><i>DPS</i> {figure(one.dps)}</span>{#if one.cargo}<span><i>SCU</i> {figure(one.cargo)}</span>{/if}
+    {:else}<span class="dim">No numbers yet</span>{/if}
+  </div>
+{/snippet}
 
 <style>
   .bar,
@@ -271,12 +304,6 @@
   }
   .spacer {
     flex: 1;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
   }
   .file {
     position: relative;
@@ -311,6 +338,10 @@
     color: var(--grey);
     font-size: 13px;
   }
+  .ship {
+    font-size: 15px;
+    color: var(--white);
+  }
   p.dim {
     margin: 4px 0;
   }
@@ -339,12 +370,6 @@
   .figure span,
   .numbers i,
   .step i,
-  .sort {
-    font-style: normal;
-    color: var(--orange);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-  }
   .jobs {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -502,17 +527,5 @@
     height: 19px;
     padding: 0;
     line-height: 1;
-  }
-  .owners {
-    margin-top: auto;
-    max-height: 34px;
-    margin-bottom: 6px;
-    overflow-y: auto;
-    font-size: 13px;
-    line-height: 17px;
-    color: var(--white);
-  }
-  .owners b {
-    color: var(--green);
   }
 </style>

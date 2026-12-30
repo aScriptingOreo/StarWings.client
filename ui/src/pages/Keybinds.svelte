@@ -1,5 +1,6 @@
 <script>
   import NoData from './NoData.svelte';
+  import Hint from '../hud/Hint.svelte';
   import Section from '../hud/Section.svelte';
   import { bindable, bound, buttonOf, changes, find, keyName, keyOf, MODIFIERS, profile, rebind, rebinds } from '../lib/keybinds.js';
   import { app, mapFile, ownKeybinds, remember, remembered, saveKeybinds } from '../lib/store.svelte.js';
@@ -156,8 +157,8 @@
           {#each KINDS as [id, label] (id)}<button class="chip" aria-pressed={kind === id} onclick={() => (kind = id)}>{label}</button>{/each}
         </span>
         <span class="muted total">{count} {count === 1 ? 'action' : 'actions'}</span>
+        <Hint text={`${editing ? 'Click a key, then press the new one. Keyboard and mouse only.' : 'Set them with EDIT, or in game: OPTIONS › KEYBINDINGS, then the section shown here.'} Green is your own binding${own.size ? '' : ' (none found on this PC)'}.`} />
       </div>
-      <p class="muted">{editing ? 'Click a key, then press the new one. Keyboard and mouse only.' : 'Set them with EDIT, or in game: OPTIONS › KEYBINDINGS, then the section shown here.'} <span class="own">Green</span> is your own binding{own.size ? '' : ' (none found on this PC)'}.</p>
       {#if news.length}
         <div class="wrap lines">
           <span class="own">CHANGED IN GAME</span>

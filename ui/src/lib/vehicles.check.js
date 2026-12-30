@@ -1,6 +1,6 @@
 // node ui/src/lib/vehicles.check.js
 import assert from 'node:assert/strict';
-import { fleetOf, matches, shopsFor } from './vehicles.js';
+import { dollarsFor, fleetOf, matches, shopsFor } from './vehicles.js';
 
 assert.deepEqual(fleetOf({ fleet: { a: 'pledge', b: 'auec', c: 'stolen' } }), { a: 'pledge', b: 'auec' });
 assert.deepEqual(fleetOf(undefined), {});
@@ -20,4 +20,6 @@ const finder = { items: [
 const list = [['a', 'Aegis Gladius'], ['b', 'Origin 600i'], ['c', 'Origin 600i Touring'], ['d', 'Drake Dragonfly']].map(([id, name]) => ({ id, text: { name } }));
 // Exact name wins; a lone word-subset match counts; two candidates (Dragonfly) count as none.
 assert.deepEqual(shopsFor(finder, list), { a: [offer(1000)], b: [offer(5000)] });
+assert.deepEqual(dollarsFor({ usd: { 'Aegis Gladius': 90, 'Origin 600i Explorer': 475 } }, list), { a: 90, b: 475 });
+assert.deepEqual(dollarsFor({}, list), {}); // older finder.json
 console.log('vehicles ok');

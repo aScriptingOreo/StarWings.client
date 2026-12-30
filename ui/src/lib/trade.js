@@ -3,10 +3,10 @@
 import { distance } from './map.js';
 import { trip } from './quantum.js';
 
-/** trade.json with its rows as objects: `goods` with `sells` (shops you buy from) and `buys` (shops you sell to), best first. */
+/** `trade` in uex.js with its rows as objects: `goods` with `sells` (shops you buy from) and `buys` (shops you sell to), best first. */
 export function indexed(file) {
-  const shops = file.shops.map(([name, place, system, mapId, flags, box]) => ({
-    name, place, system, mapId, box, auto: flags.includes('a'), dock: flags.includes('d'), lift: flags.includes('e'), quiet: flags.includes('n'), owned: flags.includes('p'),
+  const shops = file.shops.map(([name, place, system, mapId, flags, box, id]) => ({
+    id, name, place, system, mapId, box, auto: flags.includes('a'), dock: flags.includes('d'), lift: flags.includes('e'), quiet: flags.includes('n'), owned: flags.includes('p'),
     spot: `${system}|${mapId ?? place}`, // several counters of one place are one stop
   }));
   const goods = file.goods.map((good) => {

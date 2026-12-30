@@ -12,6 +12,7 @@
 <script>
   import CrateView from './CrateView.svelte';
   import Rich from '../hud/Rich.svelte';
+  import Hint from '../hud/Hint.svelte';
   import Tag from '../hud/Tag.svelte';
   import Mark from '../hud/Mark.svelte';
   import { app } from '../lib/store.svelte.js';
@@ -75,7 +76,7 @@
           <dl>{#each stats as [label, value] (label)}<dt>{label}</dt><dd>{value}</dd>{/each}</dl>
         {/if}
         {#if deadly}
-          <Tag text="SHOTS TO KILL" size={12} color="var(--red)" />
+          <div class="heading"><Tag text="SHOTS TO KILL" size={12} color="var(--red)" /><Hint text="For 100 health, all pellets hitting, up close. Body and armor numbers are the game's own; the health isn't in the files." /></div>
           <table class="kills">
             <thead><tr><th></th>{#each deadly.parts as part (part)}<th>{part}</th>{/each}</tr></thead>
             <tbody>
@@ -84,7 +85,6 @@
               {/each}
             </tbody>
           </table>
-          <p class="dim">For 100 health, all pellets hitting, up close. Body and armor numbers are the game's own; the health isn't in the files.</p>
         {/if}
         {#if game.facts.length}
           <Tag text="IN THE GAME'S WORDS" size={12} color="var(--amber)" />
@@ -147,6 +147,11 @@
 </dialog>
 
 <style>
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
   dialog {
     width: min(980px, calc(100vw - 42px));
     max-width: none;

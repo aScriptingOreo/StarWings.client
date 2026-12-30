@@ -1,12 +1,11 @@
 <script>
-  // TOOLS > TRADE: which commodity to haul where. Prices are what players reported to UEX (trade.json, refreshed by our
-  // server every hour); distances and times come from the map and your ship's quantum drive. Rules in lib/trade.js.
+  // TOOLS > TRADE: which commodity to haul where. Prices are what players reported to UEX, asked of UEX by this
+  // window (lib/uex.js); distances and times come from the map and your ship's quantum drive. Rules in lib/trade.js.
   import Section from '../hud/Section.svelte';
   import Search from '../hud/Search.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import Notice from '../hud/Notice.svelte';
   import Scanning from '../hud/Scanning.svelte';
-  import PriceLine from '../hud/PriceLine.svelte';
   import RouteCard from './RouteCard.svelte';
   import GoodInfo from './GoodInfo.svelte';
   import { load as vehicles } from '../hud/Jump.svelte';
@@ -19,6 +18,7 @@
   import { flown } from '../lib/quantum.js';
   import { fleetOf } from '../lib/vehicles.js';
   import { resolve } from '../lib/map.js';
+  import { loadTrade } from '../lib/uex.js';
   import { ago, indexed, named, packed, priced, runs, unpacked } from '../lib/trade.js';
   import { endless } from '../lib/reveal.svelte.js';
   import { show, shown } from '../lib/move.js';
@@ -27,8 +27,8 @@
   let data = $state.raw(null);
   let loading = $state(true);
   $effect(() => {
-    liveFile('trade')
-      .then((file) => file?.goods && (show(), (data = indexed(file))))
+    loadTrade(liveFile('finder').catch(() => null))
+      .then((file) => file.goods.length && (show(), (data = indexed(file))))
       .catch((error) => console.error('trade', error))
       .finally(() => (loading = false));
   });
@@ -108,45 +108,45 @@
 {/snippet}
 
 {#if data}
-  <div class="pinned"><Section title="TRADE">
-    {#snippet stats()}prices {ago(data.taken)}{/snippet}
+  <div class="pinned"><Section title="TRADE" hint="Players reported these prices, stock and demand; shops may have moved on since. Times are estimates: straight quantum jumps, 3 minutes per jump point and your minutes per stop. * = less than a full hold.">
+    {#snippet stats()}
+      {#if view === 'routes' && found.length}<span>best {found.length}</span>{:else if view === 'goods'}<span>{listed.length} commodities</span>{/if}
+      <span>prices <button class="credit" title="Prices reported by players, collected by UEX" onclick={() => openUrl('https://uexcorp.space/commodities')}>UEX</button> {ago(data.taken)}</span>
+    {/snippet}
     <div class="bar">
       <Tabs tabs={VIEWS} tab={view} size={12} onselect={go} />
-      <button class="credit" title="Prices reported by players, collected by UEX" onclick={() => openUrl('https://uexcorp.space/commodities')}>Prices: UEX</button>
     </div>
     {#if view !== 'goods'}
       <div class="asks">
-        <div class="ask"><span>SHIP</span><Search items={ships} bind:value={() => ship?.id ?? '', (id) => ((asks.ship = id), (asks.hold = null))} placeholder="Your ship" /></div>
-        <label><span>HOLD SCU</span><input type="number" min="1" max="100000" placeholder={String(sums?.cargo ?? '')} bind:value={asks.hold} /></label>
-        <label><span>BUDGET aUEC</span><input type="number" class="money" min="0" step="10000" placeholder="any" bind:value={asks.budget} /></label>
-        <label title="Landing, loading and getting away again; counted at both ends"><span>MIN PER STOP</span><input type="number" min="0" max="120" bind:value={asks.stop} /></label>
+        <div class="framed"><span>SHIP</span><Search items={ships} bind:value={() => ship?.id ?? '', (id) => ((asks.ship = id), (asks.hold = null))} placeholder="Your ship" /></div>
+        <label class="framed"><span>HOLD SCU</span><input type="number" min="1" max="100000" placeholder={String(sums?.cargo ?? '')} bind:value={asks.hold} /></label>
+        <label class="framed"><span>BUDGET aUEC</span><input type="number" class="money" min="0" step="10000" placeholder="any" bind:value={asks.budget} /></label>
+        <label class="framed" title="Landing, loading and getting away again; counted at both ends"><span>MIN PER STOP</span><input type="number" min="0" max="120" bind:value={asks.stop} /></label>
       </div>
     {/if}
     {#if view === 'routes'}
       <div class="asks">
         {#each [['good', 'COMMODITY', goodItems, 'Any'], ['from', 'FROM', spots, 'Anywhere'], ['to', 'TO', spots, 'Anywhere']] as [key, label, items, any] (key)}
-          <div class="ask">
+          <div class="framed">
             <span>{label}</span>
             {#key asks[key]}<Search {items} bind:value={asks[key]} placeholder={any} onenter={() => (limit = PAGE)} />{/key}
             {#if asks[key]}<button class="small" title="Any" aria-label="Clear {label.toLowerCase()}" onclick={() => (asks[key] = '')}>×</button>
             {:else if key === 'from' && here}<button class="small" onclick={() => (asks.from = here)}>HERE</button>{/if}
           </div>
         {/each}
-        <label><span>SYSTEM</span><select bind:value={asks.system}><option value="">All</option>{#each systems as system (system)}<option value={system}>Only {system}</option>{/each}</select></label>
-        <label title="Leaves out prices nobody has confirmed for longer"><span>REPORTED</span><select bind:value={asks.fresh}><option value={1}>Last day</option><option value={3}>Last 3 days</option><option value={7}>Last week</option><option value={0}>Any time</option></select></label>
-        <label><span>BEST BY</span><select bind:value={asks.sort}><option value="hour">Profit per hour</option><option value="profit">Profit per run</option><option value="roi">Return on money</option><option value="each">Profit per SCU</option></select></label>
+        <label class="framed"><span>SYSTEM</span><select bind:value={asks.system}><option value="">All</option>{#each systems as system (system)}<option value={system}>Only {system}</option>{/each}</select></label>
+        <label class="framed" title="Leaves out prices nobody has confirmed for longer"><span>REPORTED</span><select bind:value={asks.fresh}><option value={1}>Last day</option><option value={3}>Last 3 days</option><option value={7}>Last week</option><option value={0}>Any time</option></select></label>
+        <label class="framed"><span>BEST BY</span><select bind:value={asks.sort}><option value="hour">Profit per hour</option><option value="profit">Profit per run</option><option value="roi">Return on money</option><option value="each">Profit per SCU</option></select></label>
       </div>
       <div class="asks checks">
         {#each [['loop', 'There and back', 'Adds the best load for the way back'], ['auto', 'Auto load only', 'Only shops that load your ship for you'], ['docks', 'Loading dock only', 'For ships too big for a pad'], ['illegal', 'Illegal goods', ''], ['fill', 'Ignore stock and demand', 'Fill the hold whatever was last reported']] as [key, label, title] (key)}
           <label {title}><input type="checkbox" bind:checked={asks[key]} /> {label}</label>
         {/each}
-        <span class="dim count">{found.length ? `best ${found.length}` : ''}</span>
       </div>
     {:else if view === 'goods'}
       <div class="asks checks">
         <input type="text" placeholder="Name, code or kind" aria-label="Filter commodities" bind:value={words} />
         <label><input type="checkbox" bind:checked={asks.illegal} /> Illegal goods</label>
-        <span class="dim count">{listed.length} commodities</span>
       </div>
     {/if}
   </Section></div>
@@ -155,7 +155,6 @@
     {#if !hold}
       <Notice text={ship ? `${ship.text.name} has no cargo hold. Pick another ship or type a hold.` : 'Pick your ship, or type how much your hold takes.'} color="var(--amber)" />
     {:else}
-      <p class="dim note">Players reported these prices, stock and demand; shops may have moved on since. Times are estimates: straight quantum jumps, 3 minutes per jump point and your minutes per stop. * = less than a full hold.</p>
       <div class="tile-grid routes">
         {#each found.slice(0, limit) as run (run.id)}
           {@const route = named(run, asks.loop)}
@@ -178,7 +177,7 @@
             <dt><i class="buy"></i>BUY {sell ? `· ${sell.shop.place}` : ''}</dt><dd>{money(sell?.buy)}</dd>
             <dt><i class="sell"></i>SELL {buy ? `· ${buy.shop.place}` : ''}</dt><dd>{money(buy?.sell)}</dd>
           </dl>
-          <div class="foot"><PriceLine past={one.past} />{#if sell && buy}<span class:good={buy.sell > sell.buy} class="dim">{buy.sell > sell.buy ? '+' : ''}{(buy.sell - sell.buy).toLocaleString('en-US')} / SCU</span>{/if}</div>
+          <div class="foot">{#if sell && buy}<span class:good={buy.sell > sell.buy} class="dim">{buy.sell > sell.buy ? '+' : ''}{(buy.sell - sell.buy).toLocaleString('en-US')} / SCU</span>{/if}</div>
         </article>
       {/each}
     </div>
@@ -214,7 +213,7 @@
 {:else if loading}
   <Scanning text="LOADING" />
 {:else}
-  <Notice text="The prices could not be downloaded, or the server has none yet. Open this page again to retry." color="var(--amber)" />
+  <Notice text="UEX could not be reached for prices. Open this page again to retry." color="var(--amber)" />
 {/if}
 
 <style>
@@ -229,25 +228,9 @@
   .bar {
     justify-content: space-between;
   }
-  .asks label,
-  .ask {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .asks span:not(.dim) {
-    color: var(--orange);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-  }
   .checks {
     align-items: center;
     font-size: 13px;
-  }
-  .checks label {
-    display: flex;
-    align-items: center;
-    gap: 5px;
   }
   input[type='number'] {
     width: 76px;
@@ -258,9 +241,6 @@
   .small {
     padding: 2px 8px;
     font-size: 12px;
-  }
-  .count {
-    margin-left: auto;
   }
   .credit {
     padding: 0;
@@ -285,7 +265,6 @@
     font-size: 11px;
     letter-spacing: 0.06em;
   }
-  .note,
   p {
     margin: 4px 0;
     font-size: 13px;

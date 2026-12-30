@@ -18,7 +18,7 @@
 {#if mode === 'interactive' || text.trim()}
   <div class="notes">
     <Panel accent="var(--orange)" {background}>
-      <Tag text="覚書 NOTES" color="var(--orange)" size={13} />
+      <Tag text="NOTES" color="var(--orange)" size={13} />
       {#if mode === 'interactive'}
         <textarea rows="6" maxlength="2000" placeholder="Anything you want in view…" aria-label="Notes" value={text} oninput={write}></textarea>
       {:else}

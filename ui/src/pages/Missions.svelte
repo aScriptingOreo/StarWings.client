@@ -165,6 +165,7 @@
   <NoData />
 {:else}
   <div class="pinned"><Section title="MISSIONS">
+    {#snippet stats()}{matches.length} of {cards.length}{/snippet}
     <div class="filters">
       <Search items={suggestions} bind:query={text} free limit={10} onpick={addChip} onenter={search}
         placeholder="Mission, blueprint, giver, system, faction… then Enter" />
@@ -173,8 +174,8 @@
           <span class="kind">{chip.kind}</span><Rich text={chip.kind === 'BP' ? bpName(chip.value) : chip.kind === 'SHIP' ? (data.ships?.[chip.value]?.name ?? chip.name) : chip.name} /><span class="x">×</span>
         </button>
       {/each}
-      <label class="check"><input type="checkbox" bind:checked={onlyBlueprints} onchange={search} /> Blueprint drops only</label>
-      <label class="check">SORT
+      <label><input type="checkbox" bind:checked={onlyBlueprints} onchange={search} /> Blueprint drops only</label>
+      <label class="framed"><span>SORT</span>
         <select bind:value={order} onchange={search} disabled={Boolean(ship)} title={ship ? 'Sorted by chance of the searched ship' : ''}>
           <option value="">As listed</option>
           <option value="rep">Most rep</option>
@@ -185,14 +186,13 @@
         </select>
       </label>
       {#if ranks.length}
-        <label class="check">MY RANK
+        <label class="framed"><span>MY RANK</span>
           <select bind:value={rank} onchange={search}>
             <option value="">Any</option>
             {#each ranks as one (one.id)}<option value={one.id}>{one.name} ({one.rep.toLocaleString('en-US')})</option>{/each}
           </select>
         </label>
       {/if}
-      <span class="count">{matches.length} of {cards.length}</span>
     </div>
   </Section></div>
 
@@ -303,17 +303,6 @@
   }
   .chip:hover .x {
     color: var(--red);
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 3px;
-  }
-  .count {
-    margin: 3px 0 0 auto;
-    color: var(--grey);
-    font-size: 13px;
   }
   .variant {
     margin: -2px 14px 2px 0;
