@@ -1,17 +1,16 @@
 // node ui/src/lib/compass.check.js
 import assert from 'node:assert/strict';
-import { lay, near, ticks } from './compass.js';
+import { blur, climb, off, sure } from './compass.js';
 
-assert.equal(near(2, 359), 362);
-assert.equal(near(359, 361), 359);
-assert.equal(near(359, 2), -1);
-assert.equal(near(10, 725), 730);
+assert.deepEqual([off(10, 350), off(350, 10), off(90, 90), off(725, 0)], [20, -20, 0, 5]);
 
-assert.deepEqual(ticks(0).filter(({ at }) => Math.abs(at) <= 45).map(({ text }) => text), ['NW', '330', '345', 'N', '15', '30', 'NE']);
-assert.equal(ticks(720).find(({ at }) => at === 720).text, 'N');
+// Good to the metre once typed, then a tenth of the way flown; from a named place never better than its size.
+const typed = { place: 'stanton1@1,2', flown: 0 };
+assert.deepEqual([blur(typed), blur({ ...typed, flown: 5000 }), blur({ place: 'Lorville', flown: 5000 }), blur({ place: 'Lorville', flown: 90_000 }), blur(null)], [0, 500, 2000, 9000, 2000]);
+assert.deepEqual([sure(50, typed), sure(20_000, null), sure(5000, null), sure(20_000, { place: 'Lorville', flown: 90_000 })], [true, true, false, false]);
 
-const mark = (id, angle, wide = 60) => ({ id, angle, wide });
-const { on, left, right } = lay([mark('a', 350), mark('b', 352), mark('c', 90), mark('d', 200), mark('e', 353), mark('f', 351)], 0, 450);
-assert.deepEqual(on.map(({ id, at, row }) => [id, at, row]), [['a', -10, 0], ['b', -8, 1], ['e', -7, 2], ['f', -9, null]]);
-assert.deepEqual([left.map(({ id }) => id), right.map(({ id }) => id)], [['d'], ['c']]);
+const flies = (speed, verticalSpeed) => climb({ speed, verticalSpeed });
+assert.deepEqual([flies(100, 50), flies(100, -100), flies(100, 0)].map(Math.round), [30, -90, 0]);
+assert.equal(Math.round(flies(100, 101)), 90); // both are rounded on their own
+assert.deepEqual([flies(5, -5), flies(100, null), climb(undefined)], [null, null, null]);
 console.log('compass ok');

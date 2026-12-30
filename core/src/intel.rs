@@ -5,6 +5,7 @@ use crate::{
     game::{GameState, Situation, TRAVELING},
     gamelog::{LogEvent, LogIntel, Mission},
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -16,7 +17,7 @@ const SAMPLE: Duration = Duration::from_secs(30);
 const MAX_EVENTS: usize = 20;
 const MAX_MISSIONS: usize = 8;
 /// An arrival is a travel that ended this close to its planned time; anything else was cut short.
-const ARRIVING: f32 = 5.;
+pub(crate) const ARRIVING: f32 = 5.;
 
 /// What outlives a frame: the last known place, and the previous state to spot changes in.
 #[derive(Default)]
@@ -48,6 +49,21 @@ fn clip(text: &str, max: usize) -> String {
         .filter(|character| !character.is_control())
         .take(max)
         .collect()
+}
+
+/// The ship you are seated in, the same text on every crew member's PC. The game gives ships no id,
+/// but the log names ship and owner of each channel you join, and telemetry says when you're in a
+/// seat: together they do. The owner may be a stranger, so only a digest leaves the PC.
+fn crew_key(channels: &[(String, String)], vehicle: Option<&(String, String)>) -> Option<String> {
+    let (name, class) = vehicle?;
+    let (_, owner) = channels.iter().rfind(|(ship, _)| ship == name)?;
+    let digest = Sha256::digest(format!("{class} : {owner}"));
+    Some(
+        digest[..12]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
 }
 
 /// UTC now, `2026-12-19T10:50:12.000Z`, like the log's own timestamps.
@@ -202,6 +218,7 @@ impl Tracker {
             presence.shard = Some(shard.clone());
             presence.shard_since = Some(since.clone());
         }
+        presence.crew_channel = crew_key(&log.channels, game.vehicle.as_ref());
         let destination = game.quantum.as_ref().and_then(|q| q.destination.as_ref());
         if let Some(to) = destination {
             presence.qt_destination = Some(clip(&to.id, 120));
@@ -375,6 +392,21 @@ mod tests {
             intel.presence.location.as_deref(),
             Some("RR_JP_StantonMagnus")
         );
+    }
+
+    #[test]
+    fn a_crew_shares_a_key_only_while_seated() {
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let hornet = pair("Anvil Hornet", "ANVL_Hornet");
+        let ours = [pair("Anvil Hornet", "Bo"), pair("Drake Corsair", "Al")];
+        let key = crew_key(&ours, Some(&hornet));
+        assert!(key.is_some());
+        // The same ship on another PC, which also joined others of that kind before.
+        let theirs = [pair("Anvil Hornet", "Cy"), pair("Anvil Hornet", "Bo")];
+        assert_eq!(crew_key(&theirs, Some(&hornet)), key);
+        assert_ne!(crew_key(&theirs[..1], Some(&hornet)), key, "another's");
+        assert_eq!(crew_key(&ours, None), None, "out of the seat");
+        assert_eq!(crew_key(&ours[1..], Some(&hornet)), None, "no channel");
     }
 
     #[test]

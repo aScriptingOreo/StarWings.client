@@ -1,9 +1,13 @@
 //! Where you are on a planet or moon, worked out. The game's telemetry names places but gives no
 //! coordinates, so this starts at the last named place and adds up the way flown since (heading and
-//! speed over ground). An estimate that drifts until the game names the next place.
-use crate::game::{
-    DEAD, RESPAWN, SPAWN, TRAVELING,
-    wire::{GroundFix, Locomotion, TelemetryStreamResponse},
+//! speed over ground). An estimate that drifts until the game names the next place. A finished
+//! quantum jump starts it over too: at its destination.
+use crate::{
+    game::{
+        DEAD, RESPAWN, SPAWN, TRAVELING,
+        wire::{GroundFix, Locomotion, TelemetryStreamResponse},
+    },
+    intel::ARRIVING,
 };
 use tokio::time::Instant;
 
@@ -16,6 +20,8 @@ pub(crate) struct Track {
     path: Vec<String>,
     fix: Option<GroundFix>,
     at: Option<Instant>,
+    /// Where the jump under way (or just over) goes, and whether it was about to arrive.
+    bound: Option<(String, bool)>,
 }
 
 /// A spot with coordinates of its own (`groundCode`, `spaceCode` in ui/src/lib/map.js), not a named place.
@@ -56,9 +62,22 @@ impl Track {
             .any(|event| matches!(event.r#type, SPAWN | DEAD | RESPAWN));
         // Someone else is flying: the game says nothing about the way.
         lost |= state.locomotion == Locomotion::Seated as i32 && vehicle.is_none();
-        lost |= vehicle
+        if lost {
+            self.bound = None;
+        }
+        let jump = vehicle
             .and_then(|vehicle| vehicle.quantum_travel.as_ref())
-            .is_some_and(|jump| jump.state == TRAVELING);
+            .filter(|jump| jump.state == TRAVELING);
+        if let Some(jump) = jump {
+            let known = self.bound.take().map(|(place, _)| place);
+            let place = jump
+                .destination
+                .as_ref()
+                .map(|to| to.id.chars().take(120).collect());
+            let arriving = jump.eta_seconds.is_some_and(|eta| eta <= ARRIVING);
+            self.bound = place.or(known).map(|place| (place, arriving));
+            lost = true;
+        }
         if lost {
             // The next named place starts over, even if it's the one you were in.
             self.path.clear();
@@ -76,8 +95,10 @@ impl Track {
         if let Some(place) = path.last() {
             // Fewer names than before: you left the place, and it's still what you came from.
             if self.path.is_empty() || !self.path.starts_with(&path) {
+                // Out of a jump the game often names no more than the planet, but where it went is known.
+                let arrived = self.bound.take().filter(|(_, arriving)| *arriving);
                 self.fix = Some(GroundFix {
-                    place: place.clone(),
+                    place: arrived.map_or_else(|| place.clone(), |(place, _)| place),
                     ..Default::default()
                 });
             }
@@ -113,7 +134,8 @@ impl Track {
             }
         }
         // At a named place there's nothing to add: that name travels anyway.
-        (fix.flown > 0. || exact(&fix.place)).then(|| fix.clone())
+        let elsewhere = self.path.last() != Some(&fix.place);
+        (fix.flown > 0. || elsewhere || exact(&fix.place)).then(|| fix.clone())
     }
 }
 
@@ -136,7 +158,22 @@ mod tests {
             &mut self,
             path: &[&str],
             flying: Option<(f32, f32, Option<f32>)>,
-            jump: i32,
+            state: i32,
+        ) -> Option<GroundFix> {
+            let jump = QuantumTravel {
+                state,
+                ..Default::default()
+            };
+            self.frame(path, flying, jump)
+        }
+        fn jump(&mut self, path: &[&str], jump: QuantumTravel) -> Option<GroundFix> {
+            self.frame(path, Some((9e4, 0., None)), jump)
+        }
+        fn frame(
+            &mut self,
+            path: &[&str],
+            flying: Option<(f32, f32, Option<f32>)>,
+            jump: QuantumTravel,
         ) -> Option<GroundFix> {
             self.now += Duration::from_secs(1);
             let hierarchy = path
@@ -156,10 +193,7 @@ mod tests {
                     }),
                     ..Default::default()
                 }),
-                quantum_travel: Some(QuantumTravel {
-                    state: jump,
-                    ..Default::default()
-                }),
+                quantum_travel: Some(jump),
                 ..Default::default()
             });
             self.track.update(
@@ -229,5 +263,37 @@ mod tests {
         flight.fly(outpost, 100., 0.);
         flight.now += Duration::from_secs(60);
         assert_eq!(flight.fly(OPEN, 100., 0.), None);
+    }
+
+    #[test]
+    fn a_finished_jump_says_where_you_are() {
+        const OPEN: &[&str] = &["Stanton", "Hurston"];
+        let jump = |eta: f32| QuantumTravel {
+            state: TRAVELING,
+            destination: Some(LocationName {
+                id: "HDMS-Edmond".into(),
+                ..Default::default()
+            }),
+            eta_seconds: Some(eta),
+            ..Default::default()
+        };
+        let after = |eta: f32| {
+            let mut flight = Flight {
+                track: Track::default(),
+                now: Instant::now(),
+            };
+            flight.jump(OPEN, jump(90.));
+            assert_eq!(flight.jump(OPEN, jump(eta)), None, "under way");
+            let fix = flight.fly(OPEN, 0., 0.);
+            (fix, flight.fly(OPEN, 100., 90.).unwrap())
+        };
+        let (fix, later) = after(1.);
+        assert_eq!(fix.unwrap().place, "HDMS-Edmond");
+        assert_eq!(
+            (later.place.as_str(), later.east.round()),
+            ("HDMS-Edmond", 100.)
+        );
+        let (fix, later) = after(40.);
+        assert_eq!((fix, later.place.as_str()), (None, "Hurston"), "cut short");
     }
 }

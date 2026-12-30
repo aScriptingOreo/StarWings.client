@@ -25,7 +25,7 @@
   import Badge from '../hud/Badge.svelte';
   import ShipIcon from '../hud/ShipIcon.svelte';
   import { SIZE } from '../lib/shipicons.js';
-  import { arrows, along, stretch, clock as countdown, heading, online, running, seat } from '../lib/pilots.js';
+  import { arrows, along, stretch, clock as countdown, heading, online, running, seat, vessels } from '../lib/pilots.js';
   import { flown } from '../lib/quantum.js';
   import { clock as time } from '../lib/clock.svelte.js';
   import HangarClock from '../hud/HangarClock.svelte';
@@ -552,7 +552,7 @@
       const id = one.memberId;
       const place = one.own ? found : stand(map, one.hud, one.presence);
       const ship = one.hud?.type === 'Ship' ? one.hud : null;
-      const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: plain(one.presence?.place ?? ''), hud: one.hud, ship, place, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
+      const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: plain(one.presence?.place ?? ''), hud: one.hud, ship, place, crew: one.presence?.crew, shard: one.presence?.shard, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
       const jump = ship?.jump;
       // Their own app names where the jump began; up to v0.1.14 it says the system, then what this window saw counts.
       const before = place && place.kind !== 'star' ? place : locate(map, origins.get(id));
@@ -571,8 +571,9 @@
   let roster = $derived(app.view.wing ? online(pilots, app.view.wing.wings?.length ? app.view.wing.wings : (app.view.org?.wings ?? [])) : []);
   let listed = $state(remembered('mapOnline', true));
   $effect(() => remember('mapOnline', listed));
+  let ships = $derived(vessels(pilots));
   let flyers = $derived(
-    pilots
+    ships
       .filter(({ to }) => to?.system === system)
       .map((pilot) => {
         const now = running(pilot.jump, time.now - pilot.at);
@@ -594,15 +595,15 @@
   // Everyone else, one mark per place, their ships under it.
   let mates = $derived.by(() => {
     const at = new Map();
-    for (const pilot of pilots) {
+    for (const pilot of ships) {
       // A log that only named the body is no position: not drawn.
       const spot = !pilot.to && pilot.place && !pilot.place.radius && !pilot.place.loose && pinAt(pilot.place);
       if (!spot) continue;
       const { place } = pilot;
       // Below the spot: your own pin stands on top.
       const mark = at.get(place.id) ?? { id: place.id, x: spot.x, y: project(camera, place.loose ? map.byId.get(place.parent).at : spotOf(place)).y, people: [], ships: [] };
-      if (pilot.own) mark.people.unshift(pilot); // your own card, first
-      else mark.people.push(pilot);
+      if (pilot.own) mark.people.unshift(...pilot.people); // your own card, first
+      else mark.people.push(...pilot.people);
       const vehicle = pilot.ship && vehicleOf(pilot.ship.model);
       if (vehicle?.model && mark.ships.length < 3) mark.ships.push({ id: pilot.id, vehicle, axes: aimedAt(pilot) });
       if (place.drift) mark.drift = place.drift;
@@ -649,13 +650,13 @@
     const high = (rows) => 4 + rows * 14;
     // `reach`: half the box the ships (or the mark) take up, where the line to the card starts.
     const all = [
-      ...flyers.map((pilot) => ({ id: `jump:${pilot.id}`, x: pilot.x, y: pilot.y, w: CARD, h: high(3), reach: [SIZE / 2, SIZE / 2], people: [pilot], jump: pilot })),
+      ...flyers.map((pilot) => ({ id: `jump:${pilot.id}`, x: pilot.x, y: pilot.y, w: CARD, h: high(2 + Math.min(pilot.people.length, MOST) + (pilot.people.length > MOST)), reach: [SIZE / 2, SIZE / 2], people: pilot.people, jump: pilot })),
       ...mates.filter(({ people }) => people.length).map(({ id, x, y, people, ships }) => ({
         id: `at:${id}`, x, y: ships.length ? y + 12 + SIZE / 2 : y + 8, w: CARD, h: high(Math.min(people.length, MOST) + (people.length > MOST)), reach: ships.length ? [(ships.length * SIZE) / 2, SIZE / 2] : [6, 6], people,
       })),
     ]
       .map((card) => ({ ...card, gap: Math.max(...card.reach) + LEAD }))
-      .sort((a, b) => b.people[0].own - a.people[0].own); // yours takes its seat first
+      .sort((a, b) => b.people.some(({ own }) => own) - a.people.some(({ own }) => own)); // yours takes its seat first
     const poles = flags.map(({ x, y, lines }) => [x - 4, y - 36 - Math.min(lines.length, 3) * 13, 24 + 6.5 * Math.max(...lines.slice(0, 3).map((line) => line.length)), 40 + Math.min(lines.length, 3) * 13]);
     const seats = seat(all, width, height, [...poles, ...panels()]);
     return all.filter(({ id }) => seats.has(id)).map((card) => {
@@ -848,7 +849,7 @@
           // Your pin, your wing's and their labels keep their spots.
           ...flags.flatMap((flag) => flag.lines.slice(0, 3).map((text, index) => ({ x: flag.x + 20, y: flag.y - 41 - index * 13, text }))),
           ...cards.flatMap((card) => Array.from({ length: Math.ceil(card.h / 13) }, (_, line) => ({ x: card.left, y: card.top + 6 + line * 13, text: 'x'.repeat((CARD - 12) / 6.5) }))),
-          ...flyers.filter(({ id }) => !carded.has(`jump:${id}`)).map(({ name, x, y }) => ({ x: x - (name.length + 5) * 3, y: y + 24, text: `${name} 00:00` })),
+          ...flyers.filter(({ id }) => !carded.has(`jump:${id}`)).map(({ people, x, y }) => ({ x: x - (crowd(people).length + 5) * 3, y: y + 24, text: `${crowd(people)} 00:00` })),
           ...mates.filter(({ id, people }) => people.length && !carded.has(`at:${id}`)).map((mate) => ({ x: mate.x - crowd(mate.people).length * 3, y: mate.y + 25, text: crowd(mate.people) })),
           ...(pin && !flying ? [{ x: pin.x - 14, y: pin.y - 25, text: pinText }, { x: pin.x - 9, y: pin.y - 11, text: '' }] : []),
           ...drawn
@@ -1012,7 +1013,7 @@
             {@const vehicle = vehicleOf(pilot.ship.model)}
             <div class="ship" style:translate="{(pilot.x - SIZE / 2).toFixed(1)}px {(pilot.y - SIZE / 2).toFixed(1)}px">
               {#if vehicle?.model}<ShipIcon {vehicle} axes={pilot.axes} yaw={camera.yaw} pitch={camera.pitch} roll={camera.roll} />{:else}<i></i>{/if}
-              {#if !carded.has(`jump:${pilot.id}`)}<b class:own={pilot.own}>{pilot.name}{pilot.eta == null ? '' : ` ${countdown(pilot.eta)}`}</b>{/if}
+              {#if !carded.has(`jump:${pilot.id}`)}<b class:own={pilot.own}>{crowd(pilot.people)}{pilot.eta == null ? '' : ` ${countdown(pilot.eta)}`}</b>{/if}
             </div>
           {/each}
           {#each cards as card (card.id)}
@@ -1021,7 +1022,8 @@
                 <span class:away={pilot.away} title={pilot.away ? 'On another server' : null}>
                   <b class:own={pilot.own}>{pilot.name}</b>
                   {#if pilot.away}<em>OTHER SERVER</em>{/if}
-                  {#each pilot.ship ? [['HULL', pilot.ship.hull], ['SHD', pilot.ship.shields]] : [['HP', pilot.hud?.health]] as [label, value] (label)}
+                  {#if pilot.aboard}<em class="aboard">{pilot.ship.role ?? 'Crew'}</em>{/if}
+                  {#each pilot.aboard ? [] : pilot.ship ? [['HULL', pilot.ship.hull], ['SHD', pilot.ship.shields]] : [['HP', pilot.hud?.health]] as [label, value] (label)}
                     <i>{label}</i><u style:color={value == null ? null : gauge(value)}>{value == null ? '--' : Math.round(value)}</u>
                   {/each}
                 </span>
@@ -1382,6 +1384,10 @@
     color: var(--grey);
     font-size: 10px;
     font-style: normal;
+  }
+  .card em.aboard {
+    margin-inline-start: auto;
+    text-transform: uppercase;
   }
   .card em.to {
     color: var(--cyan);

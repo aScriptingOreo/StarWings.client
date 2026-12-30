@@ -353,7 +353,7 @@
     display: flex;
     flex-direction: column;
     margin: 3px 0;
-    border-left: 2px solid var(--amber);
+    border-inline-start: 2px solid var(--amber);
   }
   .field.up .suggestions {
     flex-direction: column-reverse;

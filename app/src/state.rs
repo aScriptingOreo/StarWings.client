@@ -78,6 +78,8 @@ pub struct Settings {
     pub pop_outs: BTreeMap<String, WindowPlace>,
     /// Vehicles marked as owned (DATABASE > VEHICLES): vehicle id -> how, "pledge" or "auec".
     pub fleet: BTreeMap<String, String>,
+    /// Vehicles they wish for (FLEET). Never sent to the server.
+    pub wishlist: Vec<String>,
     /// Blueprints marked in the app: blueprint id -> "owned" or "want".
     pub blueprints: BTreeMap<String, String>,
     /// Linux: the sound server's name for the speakers StarWing plays on, from the next start (`mic::use_speakers`).
@@ -222,6 +224,7 @@ impl Default for Settings {
             main_window: None,
             pop_outs: BTreeMap::new(),
             fleet: BTreeMap::new(),
+            wishlist: Vec::new(),
             blueprints: BTreeMap::new(),
             speakers: String::new(),
             remote: false,
@@ -1286,6 +1289,8 @@ struct PresenceView {
     server_fps: Option<u32>,
     /// When they joined that shard, ISO 8601 UTC.
     shard_since: Option<String>,
+    /// The same for everyone seated in one ship.
+    crew: Option<String>,
 }
 
 impl From<&Presence> for PresenceView {
@@ -1301,6 +1306,7 @@ impl From<&Presence> for PresenceView {
             ping: presence.ping_ms,
             server_fps: presence.server_fps,
             shard_since: presence.shard_since.clone(),
+            crew: presence.crew_channel.clone(),
         }
     }
 }

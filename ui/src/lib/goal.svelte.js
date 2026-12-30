@@ -63,11 +63,14 @@ export function whereabouts(map, { hud, presence, spot }) {
   return { id: 'you~', kind: 'poi', system, parent: null, pos: spot.point, at: spot.point, text: { name: 'Open space' } };
 }
 
-/** The way to your goal: `{ id, name, place, ...guide, what, more }`, `more` with how to say where you are when that's needed; null without a goal or a map. */
-export function led(map, local) {
+/**
+ * The way to your goal: `{ id, name, place, ...guide, what, more }`, `how` with how to say where you are when that's
+ * needed; null without a goal or a map. `live`: only from what the game says now, not from an old `/showlocation`.
+ */
+export function led(map, local, live = false) {
   const place = map && target && locate(map, target.id);
   if (!place) return null;
-  const way = guide(map, whereabouts(map, local), place, local.hud?.altitude ?? null);
+  const way = guide(map, live ? stand(map, local.hud, local.presence) : whereabouts(map, local), place, local.hud?.altitude ?? null);
   const [what, more] = told(way);
   const { exactSpot, hotkeys } = app.view.settings;
   const how = !exactSpot ? 'switch EXACT POSITION on in the MAP tab' : hotkeys.locate ? `press ${hotkeys.locate}, paste in chat, Enter` : 'type /showlocation in chat';

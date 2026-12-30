@@ -43,7 +43,7 @@
     background: transparent;
     color: var(--white);
     font-size: 15px;
-    text-align: left;
+    text-align: inherit;
     opacity: 1;
   }
   .box {

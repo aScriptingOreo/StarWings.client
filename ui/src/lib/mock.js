@@ -133,8 +133,8 @@ export function mock() {
       orgView: true,
       members: [
         member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [60, 15], shields: 38, ...fly(65_000, 55_000, { heading: 215 }), ...(new URLSearchParams(location.search).has('jump') && { jump: { to: 'Stanton1_Lorville', eta: 102, left: 1.1e10 } }), annunciators: [['PWR', 1], ['THR', 5], ['COOL', 4]], powerOff: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { placeCode: flying ? 'Stanton1_Lorville' : 'Orison_LOC', shard: flying ? 'pub_use1b_13165946_110' : 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
-        member('gunner', 'Remlco', new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector', shieldFaces: [72], shields: 72 }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville' }) }),
+        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [60, 15], shields: 38, ...fly(65_000, 55_000, { heading: 215 }), ...(new URLSearchParams(location.search).has('jump') && { jump: { to: 'Stanton1_Lorville', eta: 102, left: 1.1e10 } }), annunciators: [['PWR', 1], ['THR', 5], ['COOL', 4]], powerOff: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { crew: 'corsair', placeCode: flying ? 'Stanton1_Lorville' : 'Orison_LOC', shard: flying || new URLSearchParams(location.search).has('crew') ? 'pub_use1b_13165946_110' : 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
+        member('gunner', 'Remlco', new URLSearchParams(location.search).has('crew') ? ship({ model: 'Drake Corsair', role: 'Gunner' }) : new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector', shieldFaces: [72], shields: 72 }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville', crew: 'corsair' }) }), // `?crew`: Kilo's gunner
         member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
         member('idle', 'Meistermind', null, null, { wingId: null }),
       ],
@@ -213,6 +213,7 @@ export function mock() {
       fleet: new URLSearchParams(location.search).has('fleet') // `?fleet`: a hangar with something in it
         ? { 'aegs-gladius': 'pledge', 'aegs-gladius--2': 'auec', 'drak-cutlass-black': 'pledge', 'misc-prospector': 'pledge', 'anvl-carrack': 'pledge', 'argo-mole': 'auec', 'rsi-polaris': 'pledge', 'matrix-genesis': 'pledge' }
         : {},
+      wishlist: new URLSearchParams(location.search).has('fleet') ? ['aegs-idris-m', 'drak-cutter', 'anvl-asgard'] : [],
       blueprints: {},
       flaggedServers: [],
       speakers: '',

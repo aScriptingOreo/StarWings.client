@@ -8,7 +8,7 @@ import { crowdOf, drop, legible, meshOf, objectOf, outline } from './scene.js';
 import { drawable } from './site.js';
 import { colorOf } from './garage.js';
 import { AMBER, WHITE, padShapes, paintSign } from './sign.js';
-import { BROAD, PARKED, PITCH, SIGN, asideOf, moves } from './lineup.js';
+import { PARKED, PITCH, SIGN, asideOf, moves } from './lineup.js';
 import { calm, lasting } from './calm.svelte.js';
 
 const LINED = 6; // px: smaller ships have no lines; without them a small one is a dark blot, and its class can't be told
@@ -298,9 +298,9 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
     };
     for (const { left, front, wide, deep } of lanes) shape(slabs, [[left, front], [left + wide, front], [left + wide, front + deep], [left, front + deep]], ['#261700'], ['#4b2e00']);
     for (const berth of berths) {
-      const { pad, vehicle, broad } = berth.one;
+      const { pad, vehicle } = berth.one;
       const { x, y, long, across } = pad;
-      const [[ax, ay], [nx, ny]] = broad ? BROAD : PARKED;
+      const [[ax, ay], [nx, ny]] = PARKED;
       const color = colorOf(vehicle);
       const scale = long / 1000;
       const on = ([px, py]) => [x + (nx * long - ax * across) / 2 + (ax * py - nx * px) * scale, y + (ny * long - ay * across) / 2 + (ay * py - ny * px) * scale];
@@ -325,11 +325,10 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
     return own.rough ?? (own.box ??= { mesh: meshOf({ ...boxed(), color: colorOf(vehicle) }, probe), low: [-wide / 2, -long / 2, 0], size: [wide, long, high] });
   }
   /** Where a ship stands, for a model with its own middle. */
-  function posted({ one: { x, y, broad }, by }, { low, size }, matrix) {
-    const axes = broad ? BROAD : PARKED;
+  function posted({ one: { x, y }, by }, { low, size }, matrix) {
     const middle = [0, 1].map((axis) => low[axis] + size[axis] / 2);
-    const [dx, dy] = [0, 1].map((axis) => middle[0] * axes[0][axis] + middle[1] * axes[1][axis]);
-    return matrix.makeBasis(...axes.map((axis) => new THREE.Vector3(...axis))).setPosition(x - dx + by[0], y - dy + by[1], 0.1 - low[2] + by[2]);
+    const [dx, dy] = [0, 1].map((axis) => middle[0] * PARKED[0][axis] + middle[1] * PARKED[1][axis]);
+    return matrix.makeBasis(...PARKED.map((axis) => new THREE.Vector3(...axis))).setPosition(x - dx + by[0], y - dy + by[1], 0.1 - low[2] + by[2]);
   }
   const [stood, NOWHERE] = [new THREE.Matrix4(), new THREE.Matrix4().makeScale(0, 0, 0)];
   /** A ship where it is now, either in its kind's crowd or on its own. */
@@ -375,14 +374,16 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
     if (walk) onwalk(false);
     walk = glide = null;
     controls.enabled = true;
-    Object.assign(camera, { fov: FOV }).updateProjectionMatrix();
+    // A hall of capitals is kilometres wide: as far out as it takes.
+    controls.maxDistance = Math.max(8000, hall.wide * 4, hall.deep * 4);
+    Object.assign(camera, { fov: FOV, far: Math.max(30000, controls.maxDistance * 2) }).updateProjectionMatrix();
     const shown = hall.lanes.filter((lane) => !lane.front || lane.front + lane.deep < hall.wide * 0.9);
     const back = Math.max(...shown.map((lane) => lane.front + lane.deep));
     const wide = Math.max(...shown.map((lane) => lane.left + lane.wide));
     const corners = shown.flatMap((lane) => [lane.left, lane.left + lane.wide].flatMap((x) => [[x, lane.front, 0], [x, lane.front + lane.deep, 0], [x, lane.front + lane.deep - lane.high, lane.high]]));
     const target = new THREE.Vector3(wide / 2, back / 2, 0);
     const spot = new THREE.Vector3();
-    for (let far = 20; far < 8000; far *= 1.04) {
+    for (let far = 20; far < controls.maxDistance; far *= 1.04) {
       camera.position.set(target.x, target.y - Math.cos(PITCH) * far, Math.sin(PITCH) * far);
       camera.lookAt(target);
       camera.updateMatrixWorld();
@@ -432,8 +433,8 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
     // The floor: a ship's pad, or a name.
     const on = ray.ray.intersectPlane(flat, new THREE.Vector3());
     if (!on) return null;
-    const pad = berths.find(({ one: { pad, broad } }) => {
-      const [[ax, ay], [nx, ny]] = broad ? BROAD : PARKED;
+    const pad = berths.find(({ one: { pad } }) => {
+      const [[ax, ay], [nx, ny]] = PARKED;
       const [dx, dy] = [on.x - pad.x, on.y - pad.y];
       return Math.abs(dx * ax + dy * ay) < pad.across / 2 && Math.abs(dx * nx + dy * ny) < pad.long / 2;
     });
@@ -539,9 +540,9 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
           const parked = berth(one);
           const { hit } = parked;
           // Its sign, painted on the pad before it.
-          const tags = [one.broad && ['FLAGSHIP', AMBER], one.owner.shown && [one.owner.name.toUpperCase(), WHITE]].filter(Boolean);
+          const tags = [one.flagship && ['FLAGSHIP', AMBER], one.owner.shown && [one.owner.name.toUpperCase(), WHITE]].filter(Boolean);
           const { long, across } = one.pad;
-          const [[ax, ay], [nx, ny]] = one.broad ? BROAD : PARKED;
+          const [[ax, ay], [nx, ny]] = PARKED;
           const [wide, high] = [long, long * SIGN];
           const down = (across - long * SIGN) / 2;
           const matrix = new THREE.Matrix4().makeBasis(new THREE.Vector3(-nx, -ny, 0).multiplyScalar(wide), new THREE.Vector3(ax, ay, 0).multiplyScalar(high), new THREE.Vector3(0, 0, 1));

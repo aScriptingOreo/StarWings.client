@@ -6,9 +6,9 @@
   import Tag from '../hud/Tag.svelte';
   import NoData from './NoData.svelte';
   import Lineup from './Lineup.svelte';
-  import { remembered, remember, saveFleet, told } from '../lib/store.svelte.js';
+  import { app, remembered, remember, saveFleet, setSettings, told } from '../lib/store.svelte.js';
   import { garage } from '../lib/garage.svelte.js';
-  import { JOBS, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, nextHow, short, strengths, summed, withCopies, withFlag } from '../lib/garage.js';
+  import { JOBS, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, nextHow, pooled, short, strengths, summed, valued, withCopies, withFlag } from '../lib/garage.js';
   import { shown as figure } from '../lib/loadout.js';
   import { plain } from '../lib/markup.js';
   import { HOW, matches } from '../lib/vehicles.js';
@@ -43,13 +43,8 @@
   let strengthOf = $derived(whose === 'mine' ? built : stock);
 
   let members = $derived(shared?.members ?? []);
-  // Every ship on show as one fleet; the org's as if one person owned them all.
-  const pooled = (people) => {
-    let out = {};
-    for (const [id, count] of people.reduce((sum, { vehicles }) => (counts(vehicles).forEach((n, id) => sum.set(id, (sum.get(id) ?? 0) + n)), sum), new Map())) out = Object.assign(out, withCopies({}, id, Array(count).fill('pledge')));
-    return out;
-  };
-  let fleet = $derived(whose === 'mine' ? all.fleet : pooled(member ? members.filter((one) => one.discordId === member) : members));
+  // Every ship on show as one fleet.
+  let fleet = $derived(whose === 'mine' ? all.fleet : pooled((member ? members.filter((one) => one.discordId === member) : members).map(({ vehicles }) => vehicles)));
   let sum = $derived(strengthOf ? summed(fleet, byId, strengthOf) : null);
   let table = $derived(
     stock
@@ -57,7 +52,7 @@
           .map((one) => {
             const own = summed(one.vehicles, byId, stock);
             const best = [...counts(one.vehicles).keys()].filter((id) => byId.has(id)).sort((a, b) => (stock(b)?.power ?? 0) - (stock(a)?.power ?? 0))[0];
-            return { ...one, own, usd: valued(one.vehicles, (id) => dollars[id]).total, best: byId.get(best)?.text.name ?? '' };
+            return { ...one, own, usd: pledged(one.vehicles).total, auec: bought(one.vehicles).total, best: byId.get(best)?.text.name ?? '' };
           })
           .sort((a, b) => b.own.power - a.own.power)
       : [],
@@ -66,20 +61,13 @@
 
   // The cheapest a shop sells it for, in aUEC.
   const priceOf = (id) => Math.min(...(shops[id] ?? []).map((offer) => offer.buy).filter(Boolean));
-  const valued = (fleet, priceOf) => {
-    let [total, unsold] = [0, 0];
-    for (const [id, count] of counts(fleet)) {
-      if (!byId.has(id)) continue;
-      const price = priceOf(id);
-      if (Number.isFinite(price)) total += price * count;
-      else unsold += count;
-    }
-    return { total, unsold };
-  };
+  // Each ship in the money it was got for.
+  const pledged = (fleet) => valued(fleet, 'pledge', (id) => dollars[id], byId);
+  const bought = (fleet) => valued(fleet, 'auec', priceOf, byId);
   let lacking = $derived(sum?.ships ? JOBS.filter(([name]) => !sum.jobs[name]).map(([name]) => name) : []);
   let flagship = $derived(flagOf(all.fleet));
-  let worth = $derived(valued(fleet, priceOf));
-  let store = $derived(valued(fleet, (id) => dollars[id]));
+  let worth = $derived(bought(fleet));
+  let store = $derived(pledged(fleet));
   const usd = (value) => `$${Math.round(value).toLocaleString('en-US')}`;
 
   const SORTS = {
@@ -101,18 +89,20 @@
           })
       : [],
   );
-  // The org's floor (Lineup.svelte), every ship on its own: a lane per member, few ships side by side in front or whoever
+  // The org's floor (Lineup.svelte), every ship on its own: a lane per member, side by side with the big ships in the back or whoever
   // is strongest first, each with their flagship on show (the one they picked, else the biggest of three or more); or
   // all as one fleet, the biggest its flagship.
-  const HALL = { count: 'Members, small hangars first', power: 'Members, strongest first', org: 'One fleet, by size' };
-  const biggest = (ships) => ships.toSorted((a, b) => Math.max(...b.size) - Math.max(...a.size))[0]?.id ?? null;
+  const HALL = { count: 'Members, big ships in the back', power: 'Members, strongest first', org: 'One fleet, by size' };
+  const most = ({ size }) => Math.max(...size);
+  const biggest = (ships) => ships.toSorted((a, b) => most(b) - most(a))[0]?.id ?? null;
+  const reach = ({ ships }) => Math.max(0, ...ships.map(most));
   let people = $derived(
     table
       .filter((one) => !member || one.discordId === member)
       .map((one) => ({
         id: one.discordId,
         name: one.name,
-        note: `${ship(one.own.ships)} · ${times(one.own.power)}×${one.usd ? ` · ${usd(one.usd)}` : ''}`,
+        note: `${ship(one.own.ships)} · ${times(one.own.power)}×${one.usd ? ` · ${usd(one.usd)}` : ''}${one.auec ? ` · ${figure(one.auec)} aUEC` : ''}`,
         ships: [...counts(one.vehicles)].flatMap(([id, count]) => {
           const vehicle = byId.get(id);
           return vehicle?.size && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query) ? Array(count).fill(vehicle) : [];
@@ -122,7 +112,7 @@
   );
   let lanes = $derived.by(() => {
     if (stands === 'power') return people;
-    if (stands === 'count') return people.toSorted((a, b) => a.ships.length - b.ships.length);
+    if (stands === 'count') return people.toSorted((a, b) => reach(a) - reach(b) || a.ships.length - b.ships.length);
     const ships = people.flatMap((one) => one.ships.map((vehicle) => ({ vehicle, owner: { id: one.id, name: one.name } })));
     return [{ id: null, name: member ? people[0]?.name : org?.name, note: ship(ships.length), flag: biggest(ships.map(({ vehicle }) => vehicle)), ships }];
   });
@@ -140,7 +130,16 @@
     if (by > 0) mine.push(how);
     else mine.splice(mine.lastIndexOf(how), 1);
     all.set(withCopies(all.fleet, id, mine));
+    if (by > 0) wish(id, false);
   };
+  // Ships you want: in your settings only, the org never gets them.
+  let wishes = $derived((app.view.settings.wishlist ?? []).filter((id) => byId.has(id)));
+  const wish = (id, on) => {
+    const now = app.view.settings.wishlist ?? [];
+    if (now.includes(id) !== on) setSettings({ wishlist: on ? [...now, id] : now.filter((one) => one !== id) });
+  };
+  let wished = $state('');
+  let wishing = $derived({ usd: wishes.reduce((sum, id) => sum + (dollars[id] ?? 0), 0), auec: wishes.map(priceOf).filter(Number.isFinite).reduce((sum, price) => sum + price, 0) });
   let choices = $derived((list ?? []).map((vehicle) => ({ id: vehicle.id, name: vehicle.text.name, kind: vehicle.role?.name, terms: [vehicle.role?.name, vehicle.career?.name].filter(Boolean) })));
   let typed = $state('');
 
@@ -224,8 +223,8 @@
           <div class="figure"><b>{figure(sum.hp)}</b><span>HULL + SHIELD</span></div>
           <div class="figure"><b>{figure(sum.cargo)}</b><span>SCU CARGO</span></div>
           <div class="figure" title="To man every seat at once"><b>{sum.crew}</b><span>CREW SEATS</span></div>
-          <div class="figure" title="At the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC IN SHOPS{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
-          {#if store.total}<div class="figure" title="Just for fun: what RSI's store asks for every ship here, standard price, no warbond (UEX), however each was got.{store.unsold ? ` ${store.unsold} were never sold for dollars.` : ''}"><b>{usd(store.total)}</b><span>IN RSI'S STORE{store.unsold ? ` · ${store.unsold} NOT SOLD` : ''}</span></div>{/if}
+          <div class="figure" title="Ships marked IN-GAME, at the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC, BOUGHT IN GAME{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
+          <div class="figure" title="Ships marked PLEDGE, at the RSI store's standard price, no warbond (UEX).{store.unsold ? ` ${store.unsold} were never sold for dollars.` : ''}"><b>{finder ? usd(store.total) : '…'}</b><span>USD, PLEDGED{store.unsold ? ` · ${store.unsold} NOT SOLD` : ''}</span></div>
         </div>
         {#if lacking.length}<p class="dim">Nothing here for: {lacking.join(', ').toLowerCase()}.</p>{/if}
         {#if sum.unknown}<p class="dim">{ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.</p>{/if}
@@ -248,6 +247,35 @@
             <p class="dim">{shared ? 'Nobody shared their ships yet.' : 'Loading…'}</p>
           {/each}
         </div>
+      </Section>
+    {/if}
+
+    {#if whose === 'mine'}
+      <Section title="WISHLIST" accent="var(--cyan)" hint="Ships you want. Only you see them: they are never shared with an org and count in no total. Got one? PLEDGE or IN-GAME moves it to your hangar.">
+        {#snippet stats()}{#if wishes.length}{ship(wishes.length)}{wishing.usd ? ` · ${usd(wishing.usd)}` : ''}{wishing.auec ? ` · ${figure(wishing.auec)} aUEC` : ''} · PRICES UEX{/if}{/snippet}
+        <div class="add"><Search items={choices.filter(({ id }) => !wishes.includes(id))} bind:query={wished} free placeholder="Wish for a ship" onpick={(item) => wish(item.id, true)} /></div>
+        {#if wishes.length}
+          <div class="tile-grid">
+            {#each wishes as id (id)}
+              {@const vehicle = byId.get(id)}
+              <article class="tile" style:border-left-color={colorOf(vehicle)} in:printed|global>
+                <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} color={colorOf(vehicle)} />{/if}</div>
+                <div class="text">
+                  <h3><button class="open" title="Open in VEHICLES" onclick={() => openVehicle(id)}>{vehicle.text.name}</button></h3>
+                  <div class="meta"><span style:color={colorOf(vehicle)}>{vehicle.role?.name ?? ''}</span>{#if vehicle.unreleased}<Tag text="UNRELEASED" color="var(--amber)" size={9} />{/if}</div>
+                  <div class="numbers">
+                    <span title="RSI's store, standard price"><i>USD</i> {dollars[id] ? usd(dollars[id]) : '--'}</span>
+                    <span title="Cheapest shop in game"><i>aUEC</i> {Number.isFinite(priceOf(id)) ? figure(priceOf(id)) : '--'}</span>
+                  </div>
+                  <div class="steps">
+                    <span class="ways">{#each Object.entries(HOW) as [way, label] (way)}<button title="Got it: into your hangar" onclick={() => step(id, way, 1)}>{label}</button>{/each}</span>
+                    <button class="flag" onclick={() => wish(id, false)}>REMOVE</button>
+                  </div>
+                </div>
+              </article>
+            {/each}
+          </div>
+        {/if}
       </Section>
     {/if}
 

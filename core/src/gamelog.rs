@@ -33,8 +33,8 @@ pub struct Presence {
     pub monitored: Option<bool>,
     pub location: Option<String>,
     pub qt_destination: Option<String>,
-    /// Always `None`: the log often misses people leaving a ship. The server still wants the key, and
-    /// older clients group whoever shares one.
+    /// Which ship you are seated in, the same for everyone in it: `intel::crew_key`. The log alone
+    /// can't say: it often misses people leaving one.
     pub crew_channel: Option<String>,
     /// Round trip to the game server, from telemetry. Only sent to servers that accept it
     /// (`StarWing-Intel: 2`); older ones reject unknown keys.
@@ -83,6 +83,9 @@ pub struct LogIntel {
     pub events: VecDeque<LogEvent>,
     /// This game session so far. Stays on this PC.
     pub tally: Tally,
+    /// Ships whose channel you joined and, as far as the log says, didn't leave: name and owner,
+    /// newest last. Stays on this PC.
+    pub channels: Vec<(String, String)>,
 }
 
 /// What happened in one game session (one Game.log), for the recap on ME and for blueprint marks.
@@ -207,6 +210,7 @@ impl Parser {
             self.intel.presence.shard_since = Some(clip(timestamp(line), 32));
             self.intel.tally.shards += 1;
             self.intel.missions.clear();
+            self.intel.channels.clear();
         } else if line.contains("<RequestLocationInventory>") {
             self.intel.presence.location = field(between(line, "Location[", "]"));
         } else if line.contains("<Calculate Route>")
@@ -277,6 +281,24 @@ impl Parser {
         // Titles can hold quotes (`Earle "Maverick" Meade`), the closing one is followed by ` [n]`.
         let text = rest.find("\" [").map_or(rest, |end| &rest[..end]);
         let text = text.trim().trim_end_matches(':').trim();
+        for (said, joined) in [
+            ("You have joined channel '", true),
+            ("You have left the channel '", false),
+        ] {
+            let Some((ship, owner)) = text
+                .strip_prefix(said)
+                .and_then(|rest| rest.trim_end_matches(['.', '\'']).rsplit_once(" : "))
+            else {
+                continue;
+            };
+            let channel = (clip(ship, 120), clip(owner, 120));
+            let channels = &mut self.intel.channels;
+            channels.retain(|known| *known != channel);
+            if joined {
+                channels.push(channel);
+            }
+            return;
+        }
         let mission = between(line, "MissionId: [", "]")
             .filter(|id| *id != "00000000-0000-0000-0000-000000000000");
         let (title, detail) = text
@@ -1140,8 +1162,10 @@ mod tests {
         assert_eq!(intel.presence.armistice, Some(true));
         assert_eq!(
             intel.presence.crew_channel, None,
-            "joining a ship's channel says nothing"
+            "joining a ship's channel doesn't put you in it"
         );
+        let own = ("RSI Constellation Mk V Centaurus".into(), "PilotOne".into());
+        assert_eq!(intel.channels, [own]);
         assert_eq!(
             intel.missions,
             [Mission {

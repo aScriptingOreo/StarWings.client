@@ -10,14 +10,15 @@
 <style>
   .panel {
     border: 1px solid var(--line);
-    border-left: 3px solid var(--accent);
+    border-inline-start: 3px solid var(--accent);
     padding: 5px 8px 5px 8px;
     margin-bottom: 3px;
     min-width: 0;
   }
   .slim {
     width: max-content;
-    padding: 0 5px 0 2px;
+    padding-block: 0;
+    padding-inline: 2px 5px;
     margin-bottom: 2px;
   }
   .flip {

@@ -35,6 +35,21 @@ export function online(pilots, wings) {
   ].filter(({ people }) => people.length);
 }
 
+/**
+ * The pilots as what the MAP draws: one entry per ship with everyone seated in it as `people` (whoever flies it first),
+ * one per person for the rest. Two pilots at once are two ships of a kind with one owner, which the game can't tell apart.
+ */
+export function vessels(pilots) {
+  const crews = Map.groupBy(pilots, (pilot) => (pilot.ship && pilot.crew ? `${pilot.shard} ${pilot.crew}` : pilot.id));
+  return [...crews.values()].flatMap((crew) => {
+    if (crew.length < 2 || crew.filter(({ ship }) => ship.role === 'Pilot').length > 1) return crew.map((pilot) => ({ ...pilot, people: [pilot] }));
+    const people = crew.toSorted((a, b) => (b.ship.role === 'Pilot') - (a.ship.role === 'Pilot')).map((pilot, index) => ({ ...pilot, aboard: index > 0 }));
+    // Not everyone's game says where the ship is, or that it jumps.
+    const lead = people.find(({ from }) => from) ?? people.find(({ to }) => to) ?? people.find(({ place }) => place && !place.radius && !place.loose) ?? people[0];
+    return [{ ...lead, own: people.some(({ own }) => own), people }];
+  });
+}
+
 export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
 
 const overlap = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];

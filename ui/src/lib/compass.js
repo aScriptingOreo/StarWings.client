@@ -1,38 +1,19 @@
-// The overlay compass's math (overlay/CompassWidget.svelte): a tape of headings and who stands where on it.
+// The overlay compass's math (overlay/CompassWidget.svelte): where its pointer goes, and when there is none.
 // Checked by `node ui/src/lib/compass.check.js`.
 
-export const SPAN = 90; // degrees on the tape
+export const SPAN = 90; // degrees from end to end
 
-/** `angle` as the turn nearest to `turn`: 359° seen from 361° is 359, 2° is 362. The tape never spins back past north. */
-export const near = (angle, turn) => turn + ((((angle - turn) % 360) + 540) % 360) - 180;
+/** Degrees from `heading` to `angle` the short way: -180 to 180, right is positive. */
+export const off = (angle, heading) => ((((angle - heading) % 360) + 540) % 360) - 180;
 
-/** Ticks every 15° around `turn`, a little past both ends: `[{ at, text }]`. */
-export function ticks(turn) {
-  const first = Math.ceil((turn - SPAN) / 15);
-  return Array.from({ length: Math.floor((turn + SPAN) / 15) - first + 1 }, (_, index) => {
-    const at = (first + index) * 15;
-    const angle = ((at % 360) + 360) % 360;
-    return { at, text: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][angle / 45] ?? String(angle) };
-  });
-}
+// shortcut: a guess at how far from a place's middle the game already (or still) names it, or a jump to it ends; measure it in the game.
+const NAMED = 2000;
+/** How many metres off your worked out position (`hud.fix`, core/src/track.rs) may be. */
+export const blur = (fix) => Math.max((fix?.flown ?? 0) / 10, /[@~]/.test(fix?.place ?? '') ? 0 : NAMED);
 
-/**
- * Puts marks (`{ angle, wide }`: degrees, px; nearest first) on a tape `width` px wide: `on` with their turn `at` and
- * the first `row` their text has room in, and beyond its ends `left` and `right`.
- */
-export function lay(marks, turn, width, rows = 3) {
-  const out = { on: [], left: [], right: [] };
-  for (const mark of marks) {
-    const at = near(mark.angle, turn);
-    if (Math.abs(at - turn) > SPAN / 2) {
-      out[at < turn ? 'left' : 'right'].push(mark);
-      continue;
-    }
-    const x = ((at - turn) / SPAN) * width;
-    const free = (row) => out.on.every((other) => other.row !== row || Math.abs(other.x - x) > (other.wide + mark.wide) / 2 + 6);
-    const row = Array.from({ length: rows }, (_, index) => index).find(free);
-    // No room: its tick alone.
-    out.on.push({ ...mark, at, x, row: row ?? null });
-  }
-  return out;
-}
+/** Whether a goal `far` metres away can be pointed at: closer, being a little off turns the pointer round and round. */
+export const sure = (far, fix) => far > 3 * blur(fix);
+
+const MOVING = 20; // m/s: slower than this a ship hovers or settles, and its way says nothing of where it's going
+/** Degrees you're climbing (or sinking), the way you fly: the game doesn't say where the nose points. Null when hardly moving. */
+export const climb = ({ speed, verticalSpeed } = {}) => (speed >= MOVING && verticalSpeed != null ? (Math.asin(Math.max(-1, Math.min(1, verticalSpeed / speed))) * 180) / Math.PI : null);

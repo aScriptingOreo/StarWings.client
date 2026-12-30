@@ -23,9 +23,14 @@ const roster = (view) =>
   (view.wing?.members ?? []).map((m) => [m.memberId, m.connected, m.hud?.type, m.hud?.life, m.presence?.place].join()).join('|');
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
 
-// `down`: a list that grows downward from a fixed top edge.
+// `down`: a list that grows downward from a fixed top edge. `options(settings)`: its own lines in the layout mode's menu, `[text, settings to change]`.
+// Right of the screen's middle Widget.svelte mirrors what a widget shows, except where `mirror` is false: the wing list does it itself, the compass is the same both ways.
 export const WIDGETS = [
-  { id: 'wing', label: 'WING', component: WingWidget, down: true, update: roster, hold: 15_000, updates: false },
+  { id: 'wing', label: 'WING', component: WingWidget, down: true, mirror: false, update: roster, hold: 15_000, updates: false,
+    options: ({ overlayDetailed, overlayHideOthers }) => [
+      [overlayDetailed ? 'LEAVE OUT SHIP NAMES' : 'SHOW SHIP NAMES', { overlayDetailed: !overlayDetailed }],
+      [overlayHideOthers ? 'SHOW OTHER SERVERS' : 'HIDE OTHER SERVERS', { overlayHideOthers: !overlayHideOthers }],
+    ] },
   { id: 'feed', label: 'INTEL FEED', component: FeedWidget, update: (view) => last(view.wing?.feed?.map(({ event }) => event)), hold: 60_000, updates: true },
   { id: 'hostiles', label: 'HOSTILES', component: HostilesWidget, update: (view) => last(view.wing?.feed?.filter((e) => e.event.who)), hold: 30_000, updates: false },
   { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), busy: (view, now) => chronoRuns(commsSource(view), now), hold: 15_000, updates: false },
@@ -36,7 +41,7 @@ export const WIDGETS = [
   { id: 'timers', label: 'TIMERS', component: TimersWidget },
   { id: 'notes', label: 'NOTES', component: NotesWidget },
   { id: 'radio', label: 'RADIO', component: RadioWidget },
-  { id: 'compass', label: 'COMPASS', component: CompassWidget },
+  { id: 'compass', label: 'COMPASS', component: CompassWidget, mirror: false },
 ];
 
 /** Whether a widget's layout says "only on update" (its default until the user picks). */

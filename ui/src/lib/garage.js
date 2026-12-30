@@ -44,6 +44,24 @@ export function counts(fleet) {
   return out;
 }
 
+/** Several people's fleets as if one person owned them all, each ship still got the way it was. */
+export function pooled(fleets) {
+  const hows = new Map();
+  for (const fleet of fleets) for (const id of counts(fleet).keys()) hows.set(id, [...(hows.get(id) ?? []), ...copies(fleet, id)]);
+  return Object.fromEntries([...hows].flatMap(([id, all]) => all.map((how, at) => [at ? `${id}--${at + 1}` : id, how])));
+}
+/** What the ships of a fleet got one way (`how`) cost together: pledges in dollars and ships bought in game in aUEC never add up. `unsold`: how many have no price. */
+export function valued(fleet, how, priceOf, known) {
+  let [total, unsold] = [0, 0];
+  for (const id of counts(fleet).keys()) {
+    const count = known.has(id) ? copies(fleet, id).filter((one) => one === how).length : 0;
+    const price = priceOf(id);
+    if (Number.isFinite(price)) total += price * count;
+    else unsold += count;
+  }
+  return { total, unsold };
+}
+
 const MAKERS = /^(aegis( dynamics)?|anvil( aerospace)?|aopoa|argo( astronautics)?|banu|c\.?o\.?|cnou|consolidated outland|crusader( industries)?|drake( interplanetary)?|esperia|gatac( manufacture)?|grey's( market)?|greycat( industrial)?|kruger( intergalactic)?|mirai|misc|musashi industrial (&|and) starflight concern|origin( jumpworks)?|rsi|roberts space industries|tumbril( land systems)?|vanduul|xi'an) /i;
 /** A ship's name without its maker and generation, so stores' and exports' shorter names fit too. */
 export const short = (name) => {

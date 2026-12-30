@@ -1,6 +1,6 @@
 // node ui/src/lib/pilots.check.js
 import assert from 'node:assert/strict';
-import { arrows, along, clock, heading, online, running, seat } from './pilots.js';
+import { arrows, along, clock, heading, online, running, seat, vessels } from './pilots.js';
 
 assert.deepEqual(running({ eta: 100, left: 1000 }, 25_000), { eta: 75, left: 750 });
 assert.deepEqual(running({ eta: 5, left: 10 }, 60_000), { eta: 0, left: 0 });
@@ -35,4 +35,12 @@ assert.equal(arrows({ x: 5, y: 5 }, { x: 5, y: 5 }, 400, 300), '');
 // Who is online, by wing: only linked ones, the org's order, a wing we don't know counts as none.
 const crew = [['a', 'w2', true], ['b', 'w1', false], ['c', null, true], ['d', 'gone', true]].map(([id, wingId, online]) => ({ id, wingId, online }));
 assert.deepEqual(online(crew, [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }]).map(({ name, people }) => [name, people.map(({ id }) => id).join()]), [['Two', 'a'], ['Unassigned', 'c,d']]);
+// One ship per crew: the pilot first, at the place someone aboard knows. Never two pilots, two servers or people on foot.
+const seated = (id, role, extra = {}) => ({ id, crew: 'k', shard: 's', ship: { role }, own: false, place: null, ...extra });
+const drawn = (...pilots) => vessels(pilots).map(({ people }) => people.map(({ id }) => id).join('+')).join();
+const [vessel] = vessels([seated('gun', 'Gunner', { own: true, place: { id: 'port' } }), seated('fly', 'Pilot')]);
+assert.deepEqual([vessel.place.id, vessel.own, vessel.people.map(({ id, aboard }) => [id, aboard])], ['port', true, [['fly', false], ['gun', true]]]);
+assert.equal(drawn(seated('a', 'Pilot'), seated('b', 'Pilot')), 'a,b');
+assert.equal(drawn(seated('a', 'Pilot'), seated('b', 'Gunner', { shard: 't' })), 'a,b');
+assert.equal(drawn(seated('a', 'Pilot'), seated('b', null, { ship: null }), seated('c', 'Crew', { crew: null })), 'a,b,c');
 console.log('pilots ok');

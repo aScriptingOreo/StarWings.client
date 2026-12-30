@@ -5,22 +5,28 @@
   import { clock } from '../lib/clock.svelte.js';
   import { bend } from './visor.js';
   import { shown } from '../lib/move.js';
+  import { snap } from '../lib/grid.js';
+  import { rightClick } from '../lib/dialogs.svelte.js';
 
   /**
    * One overlay widget, placed by its saved layout. `x`/`y` run 0–1 and also pick the anchor:
    * 0 sits flush left/top, 1 flush right/bottom, so a widget that grows never leaves the screen.
-   * In layout mode it can be dragged, toggled and resized. `flow` (Wayland companion) stacks it.
+   * In layout mode it can be dragged by any part of it (along the grid, lib/grid.js; freely with Shift held) and resized; the
+   * rest is in its menu (the dots, or a right-click). `flow` (Wayland companion) stacks it.
    * "Only on update" (widgets.js): in passive mode it wipes out `hold` ms after `update(view)` last
    * changed, and back in when it changes.
+   * Right of the middle its content is mirrored (`mirrored`, below), so everything stands against that side of the screen;
+   * `mirror: false` for a widget that sees to it itself.
    * `down`: a list. Its top edge stays put and it grows downward, wherever it stands (y is the top edge's, not a share
    * of the room left); only at the bottom of the screen it has to give way.
    */
-  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, down = false, children } = $props();
+  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, down = false, options = null, mirror = true, children } = $props();
 
   let box = $state();
   let dragged = $state(null);
   let x = $derived(dragged?.x ?? layout.x);
   let y = $derived(dragged?.y ?? layout.y);
+  let mirrored = $derived(mirror && !flow && layout.x > 0.5);
   let editing = $derived(mode === 'layout' && !flow);
   let onUpdate = $derived(Boolean(update) && updatesOnly(layout, id));
   let stamp = $derived(update ? update(app.view) : null);
@@ -54,8 +60,12 @@
     const roomY = down ? innerHeight : Math.max(1, innerHeight - height);
     const lowest = down ? Math.max(0, 1 - height / innerHeight) : 1;
     const clamp = (value, most = 1) => Math.min(most, Math.max(0, value));
-    const move = (moved) =>
-      (dragged = { x: clamp(start.x + (moved.clientX - start.px) / roomX), y: clamp(start.y + (moved.clientY - start.py) / roomY, lowest) });
+    const move = (moved) => {
+      let left = start.x * roomX + moved.clientX - start.px;
+      let top = start.y * roomY + moved.clientY - start.py;
+      if (!moved.shiftKey) [left, top] = [snap(left, width, innerWidth), snap(top, height, innerHeight, down)];
+      dragged = { x: clamp(left / roomX), y: clamp(top / roomY, lowest) };
+    };
     const stop = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', stop);
@@ -66,12 +76,31 @@
     addEventListener('pointerup', stop);
   }
 
+  function menu(event) {
+    if (!editing) return;
+    const across = { x: 0.5 };
+    const upright = { y: down ? Math.max(0, (1 - box.getBoundingClientRect().height / innerHeight) / 2) : 0.5 };
+    rightClick(event, label, [
+      { text: 'PLACE' },
+      { text: 'CENTER', run: () => save({ ...across, ...upright }) },
+      { text: 'CENTER HORIZONTALLY', run: () => save(across) },
+      { text: 'CENTER VERTICALLY', run: () => save(upright) },
+      { text: 'SHOWS' },
+      { text: layout.on ? 'HIDE' : 'SHOW', run: () => save({ on: !layout.on }) },
+      ...(update ? [{ text: onUpdate ? 'ALWAYS' : 'ONLY ON UPDATE', run: () => save({ onUpdate: !onUpdate }) }] : []),
+      ...(options?.(app.view.settings) ?? []).map(([text, patch]) => ({ text, run: () => setSettings(patch) })),
+    ]);
+  }
+
   const resize = (step) =>
     save({ scale: Math.round(Math.min(WIDGET_SCALE[1], Math.max(WIDGET_SCALE[0], layout.scale + step)) * 10) / 10 });
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="widget"
+  oncontextmenu={menu}
+  onpointerdown={drag}
   class:flow
   class:editing
   class:off={!layout.on}
@@ -84,32 +113,26 @@
   style:top={flow ? null : down ? `${top}px` : `${y * 100}%`}
   style:transform={flow ? null : `translate(${-x * 100}%, ${down ? 0 : -y * 100}%)`}
 >
-  {#if editing}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="handle" class:below={y < 0.06} onpointerdown={drag}>
-      <Tag text={label} color={layout.on ? 'var(--amber)' : 'var(--grey)'} size={12} />
-      <span class="grip"></span>
-      <button onpointerdown={(event) => event.stopPropagation()} onclick={() => resize(-0.1)} title="Smaller">−</button>
-      <span class="scale">{Math.round(layout.scale * 100)}%</span>
-      <button onpointerdown={(event) => event.stopPropagation()} onclick={() => resize(0.1)} title="Larger">+</button>
-      {#if update}
-        <button onpointerdown={(event) => event.stopPropagation()} onclick={() => save({ onUpdate: !onUpdate })}
-          title={onUpdate ? 'Shows only after something changes; click for always on' : 'Always on; click to show only after something changes'}>
-          {onUpdate ? 'ON UPDATE' : 'ALWAYS'}
-        </button>
-      {/if}
-      <button onpointerdown={(event) => event.stopPropagation()} onclick={() => save({ on: !layout.on })}>
-        {layout.on ? 'HIDE' : 'SHOW'}
-      </button>
-    </div>
-  {/if}
   <div
     class="pane"
     class:sharp={curve}
     bind:contentRect={null, (rect) => rect && ((w = rect.width / sharp), (h = rect.height / sharp))}
     style:transform={curve ? `${matrix ?? ''} scale(${1 / sharp})` : null}
   >
-    <div style:zoom={layout.scale * sharp} in:shown|global={{ key: id }}>{@render children()}</div>
+    {#if editing}
+      <div class="handle" class:below={y < 0.06} style:zoom={sharp}>
+        <Tag text={label} color={layout.on ? 'var(--amber)' : 'var(--grey)'} size={12} />
+        <span class="grip"></span>
+        <button onpointerdown={(event) => event.stopPropagation()} onclick={() => resize(-0.1)} title="Smaller">−</button>
+        <span class="scale">{Math.round(layout.scale * 100)}%</span>
+        <button onpointerdown={(event) => event.stopPropagation()} onclick={() => resize(0.1)} title="Larger">+</button>
+        <button onpointerdown={(event) => event.stopPropagation()} onclick={menu} title="More" aria-label="More">
+          <svg width="4" height="12" viewBox="0 0 4 12" fill="currentColor"><path d="M0 0h3v3H0zM0 4.5h3v3H0zM0 9h3v3H0z" /></svg>
+        </button>
+      </div>
+    {/if}
+    <!-- Being laid out, its own buttons and fields rest: a press on them drags. -->
+    <div class:mirrored inert={editing} style:zoom={layout.scale * sharp} in:shown|global={{ key: id }}>{@render children()}</div>
   </div>
 </div>
 
@@ -135,9 +158,30 @@
     margin-bottom: 6px;
   }
   .editing {
+    cursor: move;
+    user-select: none;
+  }
+  /* On the pane, so the frame bends with it. */
+  .editing .pane {
     outline: 1px dashed var(--amber);
     outline-offset: 2px;
     background: rgba(255, 153, 0, 0.05);
+  }
+  .editing .sharp {
+    outline-width: 2px;
+    outline-offset: 4px;
+  }
+  /* Laid out from right to left: rows, accent bars, what is narrower than the rest. Words and numbers still read as written. */
+  .mirrored {
+    direction: rtl;
+    text-align: right;
+  }
+  .mirrored :global(*) {
+    unicode-bidi: plaintext;
+  }
+  .mirrored :global(:is(input, textarea)) {
+    direction: ltr;
+    text-align: left;
   }
   .pane {
     transform-origin: 0 0;
@@ -166,9 +210,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    cursor: move;
     background: rgba(0, 0, 0, 0.8);
     padding: 2px 4px;
+  }
+  /* Toward the middle of the screen, so all of it can be reached. */
+  .right .handle {
+    left: auto;
+    right: 0;
   }
   .handle.below {
     bottom: auto;

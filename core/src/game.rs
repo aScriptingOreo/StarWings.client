@@ -35,6 +35,8 @@ pub struct Situation {
     pub(crate) shard: Option<String>,
     pub(crate) ping_ms: Option<f32>,
     pub(crate) server_fps: Option<f32>,
+    /// Name and class of the vehicle you control; none once you leave its seat.
+    pub(crate) vehicle: Option<(String, String)>,
 }
 
 impl Situation {
@@ -782,6 +784,10 @@ impl GameState {
         if let Some(vehicle) = frame.vehicle {
             self.vehicle = vehicle.state.map(|state| (state, now));
         }
+        self.situation.vehicle = self
+            .vehicle
+            .as_ref()
+            .map(|(state, _)| (state.name.clone(), state.class_name.clone()));
         if self
             .sections
             .values()

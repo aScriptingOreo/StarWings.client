@@ -111,11 +111,15 @@ export async function orgFleet(share = null) {
     { discordId: '2', name: 'Rook', vehicles: { 'aegs-gladius': 'pledge', 'drak-cutlass-black': 'auec', 'aegs-reclaimer': 'pledge', 'aegs-gladius--2': 'pledge' } },
     { discordId: '3', name: 'Vex', vehicles: { 'drak-cutlass-black': 'pledge', 'anvl-carrack': 'pledge' } },
   ];
-  // `?crowd` (or `?crowd=110`): a dozen more, nine ships each, unreleased ones and capitals among them.
+  // `?crowd` (or `?crowd=50`, over a thousand ships): a dozen more, some 18 ships each, and two in three of them whales, with half a dozen of the biggest on top.
   const crowd = new URLSearchParams(location.search).get('crowd');
   if (crowd !== null) {
     const every = (await sample('vehicles')).vehicles;
-    for (let at = 0; at < (Number(crowd) || 12); at++) others.push({ discordId: `c${at}`, name: `Pilot ${at + 1}`, vehicles: Object.fromEntries(every.filter((_, i) => i % 34 === (at * 2) % 33).map(({ id }) => [id, 'pledge'])) });
+    const capitals = every.filter(({ size }) => size && Math.max(...size) >= 150);
+    for (let at = 0; at < (Number(crowd) || 12); at++) {
+      const own = [...every.filter((_, i) => i % 17 === (at * 2) % 17), ...(at % 3 ? capitals.filter((_, i) => (i * 7 + at * 5) % 18 < 6) : [])];
+      others.push({ discordId: `c${at}`, name: `Pilot ${at + 1}`, vehicles: Object.fromEntries(own.map(({ id }, i) => [id, i % 3 ? 'pledge' : 'auec'])) });
+    }
   }
   const mine = share ?? fakeShare;
   fakeShare = mine;

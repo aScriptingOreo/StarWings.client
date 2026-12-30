@@ -299,7 +299,13 @@ pub fn outside(mut view: Value) -> Value {
 }
 
 /// The settings another device may change; the rest is about this PC.
-pub const SETTINGS: [&str; 4] = ["fleet", "blueprints", "flaggedServers", "displays"];
+pub const SETTINGS: [&str; 5] = [
+    "fleet",
+    "wishlist",
+    "blueprints",
+    "flaggedServers",
+    "displays",
+];
 
 #[cfg(test)]
 mod tests {

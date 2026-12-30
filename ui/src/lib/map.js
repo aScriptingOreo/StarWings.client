@@ -268,7 +268,7 @@ export function stand(map, hud, presence, context = {}) {
   const known = { jurisdiction: presence?.jurisdiction, ...context };
   const { fix } = hud ?? {};
   const from = fix && (locate(map, fix.place) ?? resolve(map, fix.place, known));
-  if (from && /[@~]/.test(fix.place) && !fix.flown) return from;
+  if (from && !fix.flown) return from;
   const body = from && !from.loose && !from.radius && bodyOf(map, from);
   if (!body) return resolve(map, presence?.placeCode, known);
   const { up, north, east } = level(offsetOf(body, from));

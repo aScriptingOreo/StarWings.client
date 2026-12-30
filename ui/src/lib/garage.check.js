@@ -1,6 +1,6 @@
 // node ui/src/lib/garage.check.js
 import assert from 'node:assert/strict';
-import { JOBS, base, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, nextHow, strengths, summed, withCopies, withFlag } from './garage.js';
+import { JOBS, base, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, nextHow, pooled, strengths, summed, valued, withCopies, withFlag } from './garage.js';
 import { owners } from './marks.js';
 
 const game = [
@@ -64,4 +64,10 @@ assert.deepEqual([flagOf(flagged), flagOf(two), flagOf(withFlag(flagged, null)),
 assert.deepEqual([[...counts(flagged)], copies(flagged, 'a')], [[...counts(two)], copies(two, 'a')]);
 assert.deepEqual([colorOf(list[1]), colorOf({}), new Set(JOBS.map(([, , color]) => color)).size], [JOBS[2][2], '#a39a8c', JOBS.length]);
 assert.deepEqual([{}, { a: 'pledge' }, { a: 'auec' }, { a: 'pledge', 'a--2': 'auec' }].map((fleet) => nextHow(fleet, 'a')), ['pledge', 'auec', 'pledge', 'pledge']);
+// Pledges count in dollars, ships bought in game in aUEC, never both; pooling keeps how each was got.
+const owned = { a: 'pledge', 'a--2': 'auec', b: 'auec', c: 'pledge', 'a--flag': 'pledge', gone: 'pledge' };
+const [known, price] = [new Set(['a', 'b', 'c']), (id) => ({ a: 10, b: 5 })[id]];
+assert.deepEqual([valued(owned, 'pledge', price, known), valued(owned, 'auec', price, known)], [{ total: 10, unsold: 1 }, { total: 15, unsold: 0 }]);
+const pool = pooled([owned, { a: 'auec' }]);
+assert.deepEqual([copies(pool, 'a'), valued(pool, 'auec', price, known).total], [['pledge', 'auec', 'auec'], 25]);
 console.log('garage ok');

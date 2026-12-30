@@ -7,7 +7,7 @@
 
   /** You plus wingmates in game, one row each. */
   let { background, layout } = $props();
-  let flip = $derived(layout?.x >= 0.5); // on the right side of the screen: mirrored
+  let flip = $derived(layout?.x > 0.5); // on the right side of the screen: mirrored
   const born = performance.now(); // tells `appear` a wingmate joining from this widget mounting
 
   let view = $derived(app.view);
