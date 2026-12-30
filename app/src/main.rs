@@ -223,6 +223,7 @@ fn main() {
             notify,
             live_file,
             radio_tune,
+            share_radio,
             org_radio,
             mic::mic_devices,
             mic::speaker_devices,
@@ -1196,6 +1197,12 @@ fn set_settings(app: AppHandle, settings: Settings) {
 #[tauri::command]
 fn comms(app: AppHandle, command: Command) {
     with_core(&app, |core| core.command(command));
+}
+
+/// The main window's radio says how it stands.
+#[tauri::command]
+fn share_radio(app: AppHandle, radio: serde_json::Value) {
+    with_core(&app, |core| core.radio = radio);
 }
 
 /// The exact place the page made of `spot` (`stanton1@lat,lon`): positions are worked out from there.

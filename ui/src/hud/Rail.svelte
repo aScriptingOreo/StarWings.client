@@ -1,14 +1,14 @@
 <script>
   /**
    * A pane folded away (VEHICLES' slides, the intel drawer): a rail with its title and, on it, how much
-   * is inside. `back`: it opens toward the left. `flat`: it lies along the bottom.
+   * is inside. `back`: it opens toward the left. `flat`: it lies along the bottom. `open`: it stays beside its open pane.
    */
-  let { title, color = 'var(--orange)', count = null, back = false, flat = false, onclick } = $props();
+  let { title, color = 'var(--orange)', count = null, back = false, flat = false, open = false, onclick } = $props();
   const uid = $props.id();
 </script>
 
-<button class="rail" class:flat style:--accent={color} title="Show {title.toLowerCase()}" {onclick}>
-  <svg class="arrow" viewBox="-6 -7 12 14" aria-hidden="true" style:rotate={flat ? '-90deg' : back ? '180deg' : null}><polyline points="-3,-6 3,0 -3,6" /></svg>
+<button class="rail" class:flat style:--accent={color} title="{open ? 'Fold' : 'Show'} {title.toLowerCase()}" aria-expanded={open} {onclick}>
+  <svg class="arrow" viewBox="-6 -7 12 14" aria-hidden="true" style:rotate={flat ? '-90deg' : back !== open ? '180deg' : null}><polyline points="-3,-6 3,0 -3,6" /></svg>
   <span class="name">{title}</span>
   {#if count != null}<span class="count">{count}</span>{/if}
   <svg class="hatch" aria-hidden="true">

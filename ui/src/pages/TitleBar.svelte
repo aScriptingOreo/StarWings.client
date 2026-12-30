@@ -8,6 +8,11 @@
   /** The header is the title bar: drag anything but the buttons to move, double-click to maximize. */
   let { title, linked = null, tabs = [], tab = $bindable(), onmenu } = $props();
 
+  // No room for the tabs (the styles below say when): the one you're on, and a press shows the rest.
+  let listing = $state(false);
+  let header;
+  const label = $derived(tabs.find(([id]) => id === tab)?.[1] ?? '');
+
   // Local time, same clock as the intel feed's timestamps.
   let now = $state(new Date());
   $effect(() => {
@@ -19,13 +24,21 @@
   // A newer release: amber stripes fill while it downloads, then READY installs it.
   let update = $derived(app.view?.update);
 
+  // On other devices, unless opened from the home screen: browsers only install pages with https, this works without.
+  const bars = remote && document.fullscreenEnabled && matchMedia('(display-mode: browser)').matches;
+  const fill = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 </script>
 
+<svelte:window onpointerdowncapture={(event) => listing && !header.contains(event.target) && (listing = false)} onkeydown={(event) => event.key === 'Escape' && (listing = false)} />
+
 <!-- Tauri only drags when the pressed element itself carries the attribute, so the brand lets clicks through to the header. -->
-<header data-tauri-drag-region>
+<header class:tabbed={tabs.length} data-tauri-drag-region bind:this={header}>
   <span class="brand"><Tag text="STARWING" color="var(--orange)" size={15} /></span>
   {#if title}<span class="title brand">{title.toUpperCase()}</span>{/if}
   {#if tabs.length}
+    <button class="now" aria-expanded={listing} title="Show all tabs" onclick={() => (listing = !listing)}>
+      {label}<svg class:open={listing} viewBox="-6 -7 12 14" aria-hidden="true"><polyline points="-3,-6 3,0 -3,6" /></svg>
+    </button>
     <div class="steps">
       {#each [[-1, 'Back (Alt+Left)', '3,-5 -3,0 3,5', steps.back], [1, 'Forward (Alt+Right)', '-3,-5 3,0 -3,5', steps.forward]] as [by, name, points, can] (by)}
         <button title={name} aria-label={name} disabled={!can} onclick={() => go(by)}>
@@ -34,6 +47,13 @@
       {/each}
     </div>
     <Tabs {tabs} bind:tab {onmenu} />
+    {#if listing}
+      <div class="list">
+        {#each tabs as [id, name] (id)}
+          <button class:on={tab === id} oncontextmenu={(event) => onmenu?.(event, id, name)} onclick={() => ((tab = id), (listing = false))}>{name}</button>
+        {/each}
+      </div>
+    {/if}
   {/if}
   <div class="drag" data-tauri-drag-region>
     <span class="line" data-tauri-drag-region></span>
@@ -75,6 +95,11 @@
   {/if}
 
   {#if !remote}<WindowButtons />{/if}
+  {#if bars}
+    <button class="bars" title="Full screen" aria-label="Full screen" onclick={fill}>
+      <svg viewBox="-7 -7 14 14"><path d="M-6,-2V-6H-2M2,-6H6V-2M6,2V6H2M-2,6H-6V2" /></svg>
+    </button>
+  {/if}
 </header>
 
 <style>
@@ -94,6 +119,21 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .bars {
+    flex: none;
+    width: 40px;
+    height: 28px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+  }
+  .bars svg {
+    width: 14px;
+    height: 14px;
+    stroke: var(--orange);
+    stroke-width: 1.6;
+    fill: none;
   }
   .drag {
     flex: 1 0 auto;
@@ -135,6 +175,10 @@
     letter-spacing: 0.08em;
     font-variant-numeric: tabular-nums;
   }
+  .now,
+  .list {
+    display: none;
+  }
   /* Too narrow for one line: the tabs get their own under the rest. */
   @media (max-width: 1180px) {
     header {
@@ -148,6 +192,83 @@
       flex: 1 0 100%;
       flex-wrap: wrap;
       row-gap: 2px;
+    }
+  }
+  /* Narrower than all tabs in a row: one line, the tabs in a list under it. */
+  @media (max-width: 800px) {
+    header {
+      position: relative;
+      flex-wrap: nowrap;
+      padding-left: 4px;
+    }
+    .tabbed > .brand:first-child,
+    .tabbed > :global(.tabs),
+    .clock {
+      display: none;
+    }
+    .title {
+      order: 1;
+      flex: 0 1 auto;
+      max-width: none;
+    }
+    .drag {
+      order: 2;
+      flex: 1 0 auto;
+    }
+    .drag ~ :global(*) {
+      order: 3;
+    }
+    .now,
+    .now:is(:hover, :active):not(:disabled) {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 16px 0 18px;
+      border: none;
+      background: var(--orange);
+      color: #000;
+      font-size: 17px;
+      clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
+    }
+    .now svg {
+      width: 11px;
+      height: 13px;
+      fill: none;
+      stroke: #000;
+      stroke-width: 2;
+      rotate: 90deg;
+    }
+    .now svg.open {
+      rotate: -90deg;
+    }
+    .steps button {
+      height: 32px;
+      padding: 0 9px;
+    }
+    .list {
+      position: absolute;
+      z-index: 30;
+      top: 100%;
+      left: 4px;
+      right: 4px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 4px;
+      padding: 6px;
+      background: var(--background);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--orange);
+    }
+    .list button {
+      height: 42px;
+      font-size: 17px;
+      text-align: left;
+    }
+    .list .on {
+      background: var(--orange);
+      color: #000;
     }
   }
   /* Status plate look (app.css `.plate`) in one tone, `--c`. Blinks on purpose: an update

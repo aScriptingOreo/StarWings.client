@@ -102,6 +102,50 @@ export function guide(map, me, goal, altitude = null) {
   return { step: 'space', far, by: beside(map, me, goal), ask: true };
 }
 
+/** Along the ground from `from` to `to`, a point every few degrees. */
+function arc(body, from, to) {
+  const [a, b] = [from, to].map((place) => place.at.map((value, axis) => value - body.at[axis]));
+  const [high, low] = [Math.hypot(...a), Math.hypot(...b)];
+  const turn = Math.acos(Math.min(1, Math.max(-1, a.reduce((sum, value, axis) => sum + value * b[axis], 0) / high / low)));
+  const count = Math.ceil(turn / 0.05);
+  // Next to each other, or exactly opposite: no arc to speak of.
+  if (count < 2 || Math.sin(turn) < 1e-6) return [from.at, to.at];
+  return Array.from({ length: count + 1 }, (_, step) => {
+    const part = step / count;
+    const [p, q] = [Math.sin((1 - part) * turn) / Math.sin(turn) / high, Math.sin(part * turn) / Math.sin(turn) / low];
+    const reach = high + (low - high) * part;
+    return a.map((value, axis) => body.at[axis] + (value * p + b[axis] * q) * reach);
+  });
+}
+
+/**
+ * The whole way from `me` to `goal` as the MAP draws it: `guide` step after step. Each leg is `{ id, system, from, to,
+ * hand, line }`, `hand` = flown by hand, not a quantum jump, `line` = its points. What lies between two systems' jump
+ * points is no leg.
+ */
+export function plotted(map, me, goal) {
+  const legs = [];
+  let from = me;
+  const go = (to, hand = false) => {
+    const body = hand && over(map, to.system, from.at);
+    if (to.id !== from.id) legs.push({ id: `${from.id}>${to.id}`, system: to.system, from, to, hand, line: body && body === over(map, to.system, to.at) ? arc(body, from, to) : [from.at, to.at] });
+    from = to;
+  };
+  const path = me && crossing(map, me.system, goal.system);
+  if (!path) return legs;
+  for (let i = 1; i < path.length; i++) {
+    go(gate(map, path[i - 1], path[i]));
+    from = gate(map, path[i], path[i - 1]);
+  }
+  const next = guide(map, from, goal);
+  if (next.step === 'load') go(goal);
+  if (next.step === 'load' || next.step === 'there' || next.step === 'lost') return legs;
+  const jump = next.step === 'jump' ? next.to : next.hop?.place;
+  if (jump) go(jump);
+  go(goal, true);
+  return legs;
+}
+
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const named = (place) => plain(place.text.name);
 

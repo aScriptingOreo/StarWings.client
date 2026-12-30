@@ -1,7 +1,8 @@
 <script>
   import { onMount, untrack } from 'svelte';
+  import Rail from '../hud/Rail.svelte';
   import Tag from '../hud/Tag.svelte';
-  import { pinch } from '../lib/pinch.js';
+  import { coarse, pinch } from '../lib/pinch.js';
   import { anchored, declutter, project, unproject } from '../lib/map.js';
   import { plain } from '../lib/markup.js';
   import { blink, typing } from '../lib/mapfx.js';
@@ -77,8 +78,10 @@
     return { ...framing(TILT, seen, shapes), scale: 1 };
   }
   let camera = $state.raw(untrack(() => framed(bands)));
-  // The list covers the left edge.
-  let fit = $derived(Math.max(0.01, Math.min((width - 380) / 2 / camera.room[0], tall / 2 / camera.room[1]) * 0.94));
+  // The list covers the left edge; without the room for it, it folds to a rail there.
+  let narrow = $derived(width > 0 && width < 700);
+  let listing = $state(false);
+  let fit = $derived(Math.max(0.01, Math.min((width - (narrow ? 56 : 380)) / 2 / camera.room[0], tall / 2 / camera.room[1]) * 0.94));
   let view = $derived({ ...camera, scale: camera.scale * fit });
 
   onMount(() => {
@@ -163,6 +166,7 @@
     const spot = drag.pan ? { ...drag.spot, x: drag.spot.x + dx, y: drag.spot.y + dy } : drag.spot;
     camera = { ...turned, target: anchored({ ...turned, scale: view.scale }, drag.point, spot) };
   }
+  let held = null; // what two fingers landed on
   /** Wheel listener by hand: Svelte's are passive, and the page would scroll too. */
   function zooms(node) {
     const wheel = (event) => {
@@ -172,10 +176,11 @@
         return whole ? onback() : pick(first);
       }
       const at = pointer(event, node);
-      const point = hit(at) ?? unproject(view, { ...at, depth: 0 });
+      const point = event.by && !event.first && held ? held : (hit(at) ?? unproject(view, { ...at, depth: 0 }));
+      held = point;
       const scale = Math.min(40, Math.max(0.5, camera.scale * Math.exp(-event.deltaY * 0.0015)));
       const spot = project(view, point);
-      camera = { ...camera, scale, target: anchored({ ...camera, scale: scale * fit }, point, { ...spot, depth: (spot.depth * scale * fit) / view.scale }) };
+      camera = { ...camera, scale, target: anchored({ ...camera, scale: scale * fit }, point, { x: spot.x + (event.dx ?? 0), y: spot.y + (event.dy ?? 0), depth: (spot.depth * scale * fit) / view.scale }) };
       drag = null;
     };
     node.addEventListener('wheel', wheel, { passive: false });
@@ -205,14 +210,16 @@
         <text in:typing|global={{ delay: index * 40 + 150 }} x="7" y="4">{label.text}</text>
       </g>
     {/each}
-    <g transform="translate({-width / 2 + 8} {tall / 2 - 26})">
+    <g transform="translate({-width / 2 + (narrow ? 34 : 8)} {tall / 2 - 26})">
       <path class="rule" d="M0 -4V0H{bar * view.scale}V-4" />
       <text class="n" x={bar * view.scale + 6} y="4">{bar} m</text>
     </g>
   </svg>
   <!-- Panels keep their own clicks. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="info" onpointerdown={(event) => event.stopPropagation()}>
+  {#if narrow}<div class="edge" onpointerdown={(event) => event.stopPropagation()}><Rail title="INTERIOR" color="var(--amber)" open={listing} onclick={() => (listing = !listing)} /></div>{/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="info" class:narrow class:shut={narrow && !listing} onpointerdown={(event) => event.stopPropagation()}>
     <Tag text="INTERIOR" color="var(--amber)" />
     <b>{plain(name)}</b>
     {#if failed}<span class="dim">Interiors need WebGL 2, which this PC doesn't offer.</span>{/if}
@@ -231,7 +238,7 @@
       {/if}
     {/each}
   </div>
-  <span class="hint">DRAG turn around the pointer · RIGHT-DRAG move · WHEEL zoom on it, out to leave</span>
+  <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom, out to leave' : 'DRAG turn around the pointer · RIGHT-DRAG move · WHEEL zoom on it, out to leave'}</span>
 </div>
 
 <style>
@@ -294,6 +301,25 @@
     border-left: 3px solid var(--amber);
     font-size: 14px;
     cursor: default;
+  }
+  .edge {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    background: var(--background);
+  }
+  .edge > :global(.rail:not(:disabled)) {
+    width: 26px;
+    margin: 0;
+  }
+  .narrow {
+    left: 28px;
+  }
+  .shut {
+    display: none;
+  }
+  .narrow ~ .hint {
+    left: 32px;
   }
   .info b {
     font-size: 17px;

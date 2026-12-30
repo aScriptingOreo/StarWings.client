@@ -189,6 +189,24 @@ function target() {
   return on.find((one) => one.id === saved.talk) ?? on[0];
 }
 
+/** What DISPLAYS shows of the radio in every window and on other devices, without the codes. */
+const summary = $derived({
+  out: air.out,
+  refused: air.refused,
+  channels: channels.map(({ id, name, on }) => {
+    const link = links[id];
+    return { id, name, on, state: on ? (link?.state ?? 'tuning') : 'off', people: (link?.members ?? []).map((one) => ({ name: one.name, talking: link.talking.includes(one.slot), muted: saved.muted.includes(one.name) })) };
+  }),
+});
+let shared = '';
+/** In App.svelte's `$effect`, main window only: hands `summary` to Rust when it changed. */
+export function shareRadio() {
+  const now = JSON.stringify(summary);
+  if (now === shared) return;
+  shared = now;
+  call('share_radio', { radio: JSON.parse(now) });
+}
+
 /** Audio objects and sockets, which Svelte has no business watching. */
 const engine = { context: null, links: new Map(), air: null, turn: 0 };
 

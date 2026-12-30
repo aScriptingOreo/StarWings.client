@@ -332,6 +332,8 @@ pub struct Core {
     /// A newer release being downloaded or waiting for a click (`updates` in main.rs).
     pub update: Option<UpdateView>,
     pub remote: Option<RemoteView>,
+    /// How the main window's radio stands, for DISPLAYS in other windows and on other devices; only the front end reads it.
+    pub radio: serde_json::Value,
     account_task: Option<JoinHandle<()>>,
     /// The saved session is being restored at startup and its result isn't applied yet: the
     /// window waits for it, so it opens straight on the remembered tab.
@@ -467,6 +469,7 @@ impl Core {
             stay: None,
             update: None,
             remote: None,
+            radio: serde_json::Value::Null,
             account_task: None,
             restoring: false,
             unreachable: false,
@@ -1083,6 +1086,7 @@ impl Core {
             data_syncing: starwing_core::datapack::syncing(),
             update: self.update.clone(),
             remote: self.remote.clone(),
+            radio: self.radio.clone(),
         }
     }
 }
@@ -1166,6 +1170,7 @@ pub struct View {
     data_syncing: bool,
     update: Option<UpdateView>,
     remote: Option<RemoteView>,
+    radio: serde_json::Value,
 }
 
 /// Remote access while it's on: where, the code that lets a device in, or what went wrong.

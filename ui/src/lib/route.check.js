@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { groundCode, index, locate, merge, spaceCode } from './map.js';
-import { closest, crossing, guide, jumps, told } from './route.js';
+import { closest, crossing, guide, jumps, plotted, told } from './route.js';
 
 const R = 1e6;
 const on = (lat, lon) => [Math.cos(lat) * Math.cos(lon) * R, Math.cos(lat) * Math.sin(lon) * R, Math.sin(lat) * R];
@@ -68,6 +68,18 @@ step = guide(map, at('port'), wreck);
 assert.deepEqual([step.step, step.far], ['space', 3e7]);
 step = guide(map, at(spaceCode('stanton', [2e10, 5e7, 0])), wreck);
 assert.deepEqual([step.by.place.id, Math.round(step.by.off), step.ask], ['port', 0, true]);
+
+// The whole way: jumps, then by hand along the ground; through the jump points into another system.
+const drawn = (from, to) => plotted(map, from, to).map((leg) => `${leg.from.id}${leg.hand ? '-' : '='}${leg.to.id}`);
+assert.deepEqual(drawn(at('port'), at('cave')), ['port=post', 'post-cave']);
+assert.deepEqual(drawn(at('town'), at('cave')), ['town=post', 'post-cave']);
+assert.deepEqual(drawn(at('town'), at('port')), ['town=port']);
+assert.deepEqual(drawn(at('town'), at('dock')), ['town=jumppoint_stanton_pyro', 'jumppoint_pyro_stanton=dock']);
+assert.deepEqual(plotted(map, at('town'), at('dock')).map(({ system }) => system), ['stanton', 'pyro']);
+assert.deepEqual([drawn(at('port'), at('port')), drawn(null, at('port'))], [[], []]);
+// By hand over a body it follows the ground: every point as high as its ends.
+const { line } = plotted(map, ground(0, -0.3), ground(0, -0.55)).at(-1);
+assert.ok(line.length > 4 && line.every((spot) => Math.abs(Math.hypot(...spot.map((value, axis) => value - at('stanton1').at[axis])) - R) < 1), `${line.length}`);
 
 if (process.argv[2]) {
   const read = (name) => JSON.parse(readFileSync(`${process.argv[2]}/${name}.json`));

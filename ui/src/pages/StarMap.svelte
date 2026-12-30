@@ -18,14 +18,14 @@
   import Section from '../hud/Section.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
-  import { pinch } from '../lib/pinch.js';
+  import { coarse, pinch } from '../lib/pinch.js';
   import { plain } from '../lib/markup.js';
   import Jump, { load as loadVehicles } from '../hud/Jump.svelte';
   import Menu from '../hud/Menu.svelte';
   import Badge from '../hud/Badge.svelte';
   import ShipIcon from '../hud/ShipIcon.svelte';
   import { SIZE } from '../lib/shipicons.js';
-  import { arrows, along, clock as countdown, heading, online, running, seat } from '../lib/pilots.js';
+  import { arrows, along, stretch, clock as countdown, heading, online, running, seat } from '../lib/pilots.js';
   import { flown } from '../lib/quantum.js';
   import { clock as time } from '../lib/clock.svelte.js';
   import HangarClock from '../hud/HangarClock.svelte';
@@ -36,7 +36,9 @@
   import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, plot, typing } from '../lib/mapfx.js';
   import { spotSays } from '../lib/spot.svelte.js';
-  import { goal as lead, led, marking, nameOf } from '../lib/goal.svelte.js';
+  import { goal as lead, led, marking, nameOf, whereabouts } from '../lib/goal.svelte.js';
+  import { plotted } from '../lib/route.js';
+  import Rail from '../hud/Rail.svelte';
   import { app, gameData, logShards, mapFile, setExactSpot, remember, remembered, remote } from '../lib/store.svelte.js';
   import { indexed, placesOf, rocksAt } from '../lib/mining.js';
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
@@ -277,17 +279,19 @@
     }
     return { target: place.at, scale: wide * 4 };
   }
-  function visit(place) {
-    if (!place) return;
-    picked = place.id;
-    interior = null;
-    const next = { ...frame(place), ...seenFrom(place) };
+  function goTo(place, next) {
     if (place.system === system) return fly(next);
     // Another system: nothing to fly through.
     land();
     system = place.system;
     pose = bounded({ ...camera, ...next }, next.target);
     printIn();
+  }
+  function visit(place) {
+    if (!place) return;
+    picked = place.id;
+    interior = null;
+    goTo(place, { ...frame(place), ...seenFrom(place) });
   }
   /** The turn that puts a place on a body in front of it. */
   function seenFrom(place, tilt = 0) {
@@ -305,12 +309,7 @@
     interior = null;
     const body = chain(map, place).slice(1).find((spot) => spot.radius);
     const slant = body && afloat(body, place.at) ? {} : seenFrom(place, 0.7); // afloat: from above its decks
-    const next = { target: spotOf(place), scale: fit(sizeOf(place)), pitch: TILT, ...slant };
-    if (place.system === system) return fly(next);
-    land();
-    system = place.system;
-    pose = bounded({ ...camera, ...next }, next.target);
-    printIn();
+    goTo(place, { target: spotOf(place), scale: fit(sizeOf(place)), pitch: TILT, ...slant });
   }
   function overview(to = system) {
     interior = null;
@@ -453,11 +452,13 @@
       land();
       const spot = pointer(event, node);
       // One look for as long as the pointer rests and nothing else moves the camera: the spot stays under it. What the camera looks at then lies as deep as that spot.
-      if (aim?.pose !== pose || Math.hypot(aim.x - spot.x, aim.y - spot.y) > 2) aim = { ...spot, point: grab(spot) ?? unproject(camera, { ...spot, depth: 0 }) };
-      const rate = 0.0015 * fine(under(camera, aim.point));
+      // Two fingers keep hold of what they landed on.
+      if (event.by ? event.first || !aim : aim?.pose !== pose || Math.hypot(aim.x - spot.x, aim.y - spot.y) > 2) aim = { ...spot, point: grab(spot) ?? unproject(camera, { ...spot, depth: 0 }) };
+      const by = event.by ?? Math.exp(-event.deltaY * 0.0015 * fine(under(camera, aim.point)));
       const from = focused(camera, aim.point); // zooming goes toward what's under the pointer
-      const next = bounded({ ...from, scale: Math.min(CLOSE, Math.max(wide / 3, from.scale * Math.exp(-event.deltaY * rate))) }, from.target);
-      pose = { ...next, target: anchored(next, aim.point, project(from, aim.point)) };
+      const next = bounded({ ...from, scale: Math.min(CLOSE, Math.max(wide / 3, from.scale * by)) }, from.target);
+      const { x, y, depth } = project(from, aim.point);
+      pose = { ...next, target: anchored(next, aim.point, { x: x + (event.dx ?? 0), y: y + (event.dy ?? 0), depth }) };
       aim.pose = pose;
       drag = null;
     };
@@ -482,7 +483,7 @@
   // What's on screen. A place shows once it stands clear of what it sits at, so zooming in reveals
   // more. Lagrange and jump points that hold a station show as that station.
   let staffed = $derived(new Set(spots.filter((place) => place.kind === 'station').map((place) => place.parent)));
-  let marked = $derived(new Set([picked, you?.id, bound?.id, ...board.of('marker').map((entry) => entry.item)]));
+  let marked = $derived(new Set([picked, you?.id, bound?.id, ...board.of('marker').map((entry) => entry.item), ...plan.map(({ to }) => to.id)]));
   let drawn = $derived.by(() => {
     const out = [];
     // In perspective, things far behind the ground in view come into the picture: not those.
@@ -588,9 +589,11 @@
   );
   /** Where the line from `here` to `to` ends on screen: `to`, or as far toward it as is still before the eye. */
   function ahead(here, to) {
-    let end = project(camera, to);
-    for (let share = 0.5; Math.abs(end.x) > 1e6 && share > 1e-9; share /= 2) end = project(camera, here.map((value, axis) => value + (to[axis] - value) * share));
-    return end;
+    const [start, end] = [project(camera, here), project(camera, to)];
+    const eye = camera.focal * 0.97;
+    if (end.depth <= eye || start.depth >= eye) return end;
+    const share = (eye - start.depth) / (end.depth - start.depth);
+    return project(camera, here.map((value, axis) => value + (to[axis] - value) * share));
   }
   let flying = $derived(flyers.find((pilot) => pilot.own));
   // Everyone else, one mark per place, their ships under it.
@@ -631,6 +634,10 @@
   const CARD = 156;
   const MOST = 4; // people on one card
   const LEAD = 16;
+  // Too narrow for the panels at both sides: each folds to a rail at its edge, one open at a time.
+  let narrow = $derived(width > 0 && width < 700);
+  let aside = $state(null); // 'left' or 'right'
+  const unfold = (side) => (aside = aside === side ? null : side);
   let leftPanel = $state();
   let sidePanel = $state();
   /** The info panels over the map, as boxes from its middle: cards don't go under them. Read on each layout of the cards. */
@@ -638,7 +645,7 @@
     const middle = sidePanel?.parentElement.getBoundingClientRect();
     if (!middle) return [];
     const [cx, cy] = [middle.left + middle.width / 2, middle.top + middle.height / 2];
-    return [...(leftPanel?.children ?? []), ...sidePanel.children].map((node) => {
+    return [...(leftPanel?.children ?? []), ...sidePanel.children, ...sidePanel.parentElement.querySelectorAll(':scope > .rail')].map((node) => {
       const box = node.getBoundingClientRect();
       return [box.left - cx - 6, box.top - cy - 6, box.width + 12, box.height + 12];
     });
@@ -717,7 +724,43 @@
   // Marking where you stand, and being led somewhere.
   let spotName = $state('');
   let way = $derived(led(map, app.view.local));
-  const navigate = (place) => lead.set(place.id, board.of('note').find((note) => note.item === place.id)?.note ?? nameOf(map, place.id));
+  // The way there, leg by leg: from where a jump under way ends, else from you.
+  let plan = $derived(way ? plotted(map, pilots.find(({ own }) => own)?.to ?? whereabouts(map, app.view.local) ?? you, way.place) : []);
+  let course = $derived(
+    plan.filter((leg) => leg.system === system).map((leg) => ({ ...leg, parts: leg.line.slice(1).map((to, index) => [ahead(to, leg.line[index]), ahead(leg.line[index], to)]).filter((ends) => ends.every(({ x }) => Math.abs(x) < 1e7)) })),
+  );
+  /** Arrowheads along a leg; where the ground bends it into short parts, along several at a time. */
+  function heads(parts) {
+    let path = '';
+    let from = parts[0]?.[0];
+    for (const [index, [, to]] of parts.entries()) {
+      if (index < parts.length - 1 && Math.hypot(to.x - from.x, to.y - from.y) < 70) continue;
+      path += arrows(from, to, width, height);
+      from = to;
+    }
+    return path;
+  }
+  let target = $derived(way && !way.place.loose ? pinAt(way.place) : null);
+  function navigate(place) {
+    lead.set(place.id, board.of('note').find((note) => note.item === place.id)?.note ?? nameOf(map, place.id));
+    aside = null; // the map, not the panel
+    if (plan.length) showWay();
+  }
+  /** Frames the way: its part in the system in view, else where it starts. */
+  function showWay() {
+    const first = plan.find((leg) => leg.system === system) ?? plan[0];
+    if (!first) return visit(way.place);
+    interior = null;
+    aside = null;
+    const line = plan.filter((leg) => leg.system === first.system).flatMap((leg) => leg.line);
+    const middle = [0, 1, 2].map((axis) => (Math.min(...line.map((spot) => spot[axis])) + Math.max(...line.map((spot) => spot[axis]))) / 2);
+    const reach = Math.max(500, ...line.map((spot) => distance(spot, middle)));
+    const last = plan.findLast((leg) => leg.system === first.system).to;
+    const body = chain(map, last).find((spot) => spot.radius && spot.kind !== 'star');
+    // Around one planet or moon: with the end of it in front.
+    const turn = body && reach < body.radius * 3 ? seenFrom(last, 0.3) : { pitch: TILT };
+    goTo(first.to, { target: middle, scale: fit(reach * 1.4), ...turn });
+  }
   $effect(() => {
     if (way) for (const spot of chain(map, way.place)) if (spot.radius) need(spot.id);
   });
@@ -754,7 +797,7 @@
     if (app.view.session && app.view.activeOrg) {
       items.push({ text: `MARK FOR ${app.view.activeOrg.name.toUpperCase()}, 2 HOURS` });
       for (const [kind, color] of Object.entries(MARKS)) items.push({ text: kind, color, run: () => ((picked = place.id), board.post({ kind: 'marker', item: place.id, note: kind })) });
-      items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), tick().then(() => noteField?.focus())) });
+      items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), (aside = 'right'), tick().then(() => noteField?.focus())) });
       const own = [...board.of('marker'), ...board.of('note')].filter((entry) => entry.item === place.id && (entry.authorId === board.data.you || board.data.manage));
       if (own.length) items.push({ text: 'TAKE DOWN' });
       for (const entry of own) items.push({ text: `${mark(entry).kind} by ${entry.author}`, run: () => board.remove(entry.id) });
@@ -846,10 +889,10 @@
 {:else}
   <div class="bar">
     <Tabs tabs={SYSTEMS} tab={system} size={13} onselect={(id) => overview(id)} />
-    <Search {items} onpick={(item) => (item.ore ? (seek = item.name) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
+    <Search {items} onpick={(item) => (item.ore ? ((seek = item.name), (aside = 'right')) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
     <button onclick={() => overview()}>SYSTEM</button>
     <button disabled={!you} onclick={() => visit(you)}>LOCATE ME</button>
-    {#if app.view.session && app.view.activeOrg}<button title="Everything your org wrote on the map" onclick={() => (listing = true)}>NOTES ({board.of('note').length})</button>{/if}
+    {#if app.view.session && app.view.activeOrg}<button class="notes" title="Everything your org wrote on the map" onclick={() => (listing = true)}>NOTES ({board.of('note').length})</button>{/if}
     <span class="layers">
       {#each LAYERS as [kind, label] (kind)}
         <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
@@ -858,7 +901,7 @@
     </span>
   </div>
   <Section title="STAR MAP">
-    <div class="view" bind:clientWidth={width} bind:clientHeight={height}>
+    <div class="view" class:narrow bind:clientWidth={width} bind:clientHeight={height}>
       <MapScene {camera} {width} {height} {map} {drawn} {version} {closeUp} bind:skinned bind:near bind:pick bind:rise />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <svg
@@ -879,7 +922,14 @@
           <path class="wire" d={front} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
           <circle class="rim" cx={x} cy={y} r={size} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
         {/each}
-        {#if phase !== 'wires' && pin && goal && !flying}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
+        {#if phase !== 'wires'}
+          {#each course as leg (leg.id)}
+            <path class="course" class:hand={leg.hand} d={leg.parts.map(([from, to]) => stretch(from, to, width, height)).join('')} />
+            <path class="course arrowed" d={heads(leg.parts)} />
+          {/each}
+          {#if target}<path class="course" d="M-11 -5V-11H-5M5 -11H11V-5M11 5V11H5M-5 11H-11V5" transform="translate({target.x.toFixed(1)} {target.y.toFixed(1)})" />{/if}
+        {/if}
+        {#if phase !== 'wires' && pin && goal && !flying && !course.some(({ to }) => to.id === bound.id)}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
         {#if phase !== 'wires'}
           {#each flyers.filter(({ start }) => start) as pilot (pilot.id)}
             <line class="route flown" x1={pilot.start.x} y1={pilot.start.y} x2={pilot.x} y2={pilot.y} />
@@ -905,7 +955,7 @@
             onpointerenter={() => (hovered = place.id)}
             onpointerleave={() => (hovered = null)}
           >
-            <circle class="hit" r="9" />
+            <circle class="hit" r={coarse ? 18 : 9} />
             {#if place.id === picked}<rect class="picked" x="-8" y="-8" width="16" height="16" />{/if}
             {#if spot.size >= WIRE}
               <!-- The wireframe is the mark. -->
@@ -998,7 +1048,11 @@
       {/if}
       {#if listing}<Notes {map} shard={presence.shard} org={app.view.activeOrg?.name} onvisit={(id) => ((listing = false), visit(locate(map, id)))} onclose={() => (listing = false)} />{/if}
       {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
-      <div class="left" bind:this={leftPanel}>
+      {#if narrow}
+        <Rail title="YOU" color="var(--green)" open={aside === 'left'} onclick={() => unfold('left')} />
+        {#if chosen || seek}<Rail title={chosen ? 'PLACE' : 'ORE'} back open={aside === 'right'} onclick={() => unfold('right')} />{/if}
+      {/if}
+      <div class="left" class:shut={narrow && aside !== 'left'} bind:this={leftPanel}>
       <div class="info you-info">
         <Tag text={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} />
         {#if you}
@@ -1035,7 +1089,7 @@
           <span class="green">{way.what}</span>
           {#if way.more}<span>{way.more}</span>{/if}
           {#if way.how}<span class="dim">{way.how}</span>{/if}
-          <span class="acts"><button onclick={() => visit(way.place)}>SHOW</button><button onclick={lead.stop}>STOP</button></span>
+          <span class="acts"><button title="Show the whole way" onclick={showWay}>SHOW</button><button onclick={lead.stop}>STOP</button></span>
         </div>
       {/if}
       {#if orders.length}
@@ -1082,7 +1136,7 @@
         </div>
       {/if}
       </div>
-      <div class="side" bind:this={sidePanel}>
+      <div class="side" class:shut={narrow && aside !== 'right'} bind:this={sidePanel}>
       {#if chosen && chosen.system === system}
         <div class="info chosen">
           <Tag text={chosen.kind.toUpperCase()} color={COLORS[chosen.kind]} />
@@ -1096,7 +1150,7 @@
           {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
           <div class="acts">
           <button onclick={() => visit(chosen)}>FOCUS</button>
-          <button class:on={lead.target?.id === chosen.id} title="The compass on the overlay leads you there" onclick={() => navigate(chosen)}>NAVIGATE</button>
+          <button class:on={lead.target?.id === chosen.id} title="Draws the way on the map, and the compass on the overlay leads you there" onclick={() => navigate(chosen)}>NAVIGATE</button>
           {#if chosen.site || chosen.ground}<button onclick={() => enter(chosen)}>CLOSE UP</button>{/if}
           {#each doors as [file, hash, text] (file)}
             <button disabled={opening?.file === file && !opening.failed} onclick={() => openInterior([file, hash], doors.length > 1 ? text : chosen.text.name)}>{doors.length > 1 ? plain(text).toUpperCase() : 'GO INSIDE'}</button>
@@ -1130,7 +1184,7 @@
         />
       {/if}
       </div>
-      <span class="hint">DRAG turn · RIGHT-DRAG move · WHEEL zoom · DOUBLE-CLICK close up · RIGHT-CLICK mark</span>
+      <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom · DOUBLE-TAP close up · HOLD mark' : 'DRAG turn · RIGHT-DRAG move · WHEEL zoom · DOUBLE-CLICK close up · RIGHT-CLICK mark'}</span>
       {#if interior}
         {#key interior}<Interior name={interior.name} shapes={interior.shapes} wings={interior.wings} onback={() => (interior = null)} />{/key}
       {/if}
@@ -1167,7 +1221,7 @@
   }
   .view {
     position: relative;
-    height: calc(100vh - 140px);
+    height: var(--map-height, calc(100vh - 140px)); /* a tile of DISPLAYS sets it */
     min-height: 260px;
     overflow: hidden;
   }
@@ -1178,6 +1232,9 @@
     height: 100%;
     cursor: grab;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none; /* a finger held down would select names */
+    -webkit-touch-callout: none;
   }
   svg:active {
     cursor: grabbing;
@@ -1216,6 +1273,19 @@
   .route.ahead {
     stroke-dasharray: none;
     stroke-opacity: 0.35;
+  }
+  /* The way NAVIGATE leads: jumps solid, by hand dashed. */
+  .course {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 1.5;
+    pointer-events: none;
+  }
+  .course.hand {
+    stroke-dasharray: 5 5;
+  }
+  .course.arrowed {
+    stroke-width: 2;
   }
   .arrows {
     fill: none;
@@ -1696,5 +1766,75 @@
     left: 4px;
     bottom: 0;
     pointer-events: none;
+  }
+  .narrow > :global(.rail:not(:disabled)) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 26px;
+    margin: 0;
+    background: var(--background);
+  }
+  .narrow > .left ~ .side,
+  .narrow > :global(.rail ~ .rail:not(:disabled)) {
+    left: auto;
+    right: 0;
+  }
+  .narrow > :global(.rail ~ .rail:not(:disabled)) {
+    border-left: 1px solid var(--line);
+    border-right: 3px solid var(--accent);
+  }
+  .narrow > .left {
+    left: 28px;
+  }
+  .narrow > .left ~ .side {
+    right: 28px;
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  /* Where the way leads next stays in view. */
+  .narrow > .shut > :global(:not(.way)) {
+    display: none;
+  }
+  .narrow > .side.shut,
+  .narrow > .left.shut:has(~ .side:not(.shut)) {
+    display: none;
+  }
+  .narrow > .hint {
+    left: 30px;
+    right: 30px;
+    text-align: center;
+  }
+  @media (max-width: 700px) {
+    .view {
+      height: var(--map-height, calc(100dvh - 200px)); /* the bar takes more lines */
+    }
+    .bar {
+      gap: 6px;
+    }
+    .bar > button {
+      padding: 0 8px;
+    }
+    .bar > :global(.search) {
+      order: 1;
+      flex: 1 0 60%;
+      width: auto;
+    }
+    .bar > .notes {
+      order: 1;
+    }
+    .layers {
+      order: 2;
+      flex: 1 0 100%;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      margin: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .layer {
+      flex: none;
+    }
   }
 </style>

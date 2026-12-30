@@ -4,6 +4,7 @@
   import Lamps from '../hud/Lamps.svelte';
   import Shield from '../hud/Shield.svelte';
   import { WIDGETS } from '../overlay/widgets.js';
+  import { PANELS } from './panels.js';
   import { app } from '../lib/store.svelte.js';
   import { commsSource } from '../lib/hud.js';
   import { actionName, labelOf, lamp, lampSays, readout } from '../lib/displays.js';
@@ -56,8 +57,9 @@
   let hud = $derived(app.view.local.hud);
   let ship = $derived(hud?.type === 'Ship' ? hud : null);
   let widget = $derived(WIDGETS.find(({ id }) => id === tile.widget));
-  // Widgets come in one size: enlarged or shrunk to the tile. The chat fills it instead.
-  let fills = $derived(tile.widget === 'chat');
+  // Widgets come in one size: enlarged or shrunk to the tile. The chat, our own tiles and whole tabs fill it instead.
+  let panel = $derived(PANELS.find(({ id }) => id === tile.widget));
+  let fills = $derived(tile.widget === 'chat' || Boolean(panel));
   let [w, h, W, H] = $state([0, 0, 0, 0]);
   let bare = $derived((tile.widget === 'shield' || tile.widget === 'lamps') && !ship);
   let scale = $derived(fills || bare || !w || !h ? 1 : Math.min(W / w, H / h, 4));
@@ -85,6 +87,8 @@
     <div class="inside" bind:offsetWidth={w} bind:offsetHeight={h} style:transform={scale === 1 ? null : `scale(${scale})`}>
       {#if tile.widget === 'shield' || tile.widget === 'lamps'}
         {#if bare}<span class="name">NO SHIP</span>{:else if tile.widget === 'shield'}<Shield {ship} />{:else}<Lamps lamps={ship.annunciators} />{/if}
+      {:else if panel?.org && !app.view.activeOrg}<span class="name">{panel.label}: PICK AN ORG FIRST</span>
+      {:else if panel}<div class="panel" class:tab={tile.widget.startsWith('page_')}><panel.component /></div>
       {:else if fills}<Chat wing={commsSource(app.view)} input max={50} fill />
       {:else if widget}
         <widget.component background="transparent" mode={editing ? 'layout' : 'interactive'} layout={{ x: 0, y: 1 }} />
@@ -317,6 +321,14 @@
   .widget .inside {
     flex: none;
     width: max-content;
+  }
+  .panel {
+    height: 100%;
+    overflow: auto;
+    --map-height: calc(100cqh - 104px);
+  }
+  .panel.tab {
+    padding: 4px 6px;
   }
   .widget.fills .inside {
     width: 100%;

@@ -78,15 +78,17 @@
     const spot = drag.pan ? { ...drag.spot, x: drag.spot.x + dx, y: drag.spot.y + dy } : drag.spot;
     camera = { ...turned, target: anchored({ ...turned, scale: view.scale }, drag.point, spot) };
   }
+  let held = null; // what two fingers landed on
   /** Wheel listener by hand: Svelte's are passive, and the page would scroll too. */
   function zooms(node) {
     const wheel = (event) => {
       event.preventDefault();
       const at = pointer(event, node);
-      const point = hit(at) ?? unproject(view, { ...at, depth: 0 });
+      const point = event.by && !event.first && held ? held : (hit(at) ?? unproject(view, { ...at, depth: 0 }));
+      held = point;
       const scale = Math.min(30, Math.max(0.5, camera.scale * Math.exp(-event.deltaY * 0.0015)));
       const spot = project(view, point);
-      camera = { ...camera, scale, target: anchored({ ...camera, scale: scale * fit }, point, { ...spot, depth: (spot.depth * scale * fit) / view.scale }) };
+      camera = { ...camera, scale, target: anchored({ ...camera, scale: scale * fit }, point, { x: spot.x + (event.dx ?? 0), y: spot.y + (event.dy ?? 0), depth: (spot.depth * scale * fit) / view.scale }) };
       drag = null;
     };
     node.addEventListener('wheel', wheel, { passive: false });

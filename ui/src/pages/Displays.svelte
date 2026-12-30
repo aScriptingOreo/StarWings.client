@@ -5,13 +5,15 @@
   import Modal from '../hud/Modal.svelte';
   import Notice from '../hud/Notice.svelte';
   import Tabs from '../hud/Tabs.svelte';
+  import DisplayAuto from './DisplayAuto.svelte';
   import DisplayPicker from './DisplayPicker.svelte';
   import DisplayTile from './DisplayTile.svelte';
-  import { app, inTauri, popOut, popped, remember, remembered, remote, setSettings } from '../lib/store.svelte.js';
+  import { app, inTauri, mapFile, popOut, popped, remember, remembered, remote, setSettings } from '../lib/store.svelte.js';
   import { rightClick } from '../lib/dialogs.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
-  import { MOST, STARTERS, STYLES, categoryName, everyAction, fits, free, move, pagesOf, put, regrid, scaled, starter, tileFor } from '../lib/displays.js';
+  import { MOST, STARTERS, STYLES, categoryName, everyAction, fits, free, move, pageFor, pagesOf, put, regrid, scaled, starter, tileFor } from '../lib/displays.js';
   import { followGame, game, readActions } from '../lib/displays.svelte.js';
+  import { flown } from '../lib/quantum.js';
 
   /**
    * DISPLAYS: pages the player builds from the game's own buttons, everything it says, and StarWing's widgets, for
@@ -23,7 +25,13 @@
   const mine = `displaysPage${popped ? `:${popped}` : ''}`; // a page's own window goes by its own
   let picked = $state(remembered(mine, null) ?? popped?.split('_')[1] ?? null);
   $effect(() => remember(mine, picked));
-  nav('displays', () => picked, (next) => (picked = next));
+  // Pages that come up by themselves (DisplayAuto.svelte), each device and window by its own rules.
+  const ours = `displaysAuto${popped ? `:${popped}` : ''}`;
+  let auto = $state.raw(remembered(ours, { on: false, pages: {} }));
+  $effect(() => remember(ours, auto));
+  let ruling = $state(preset.has('auto'));
+  // Back and forward are for what the player picked, not for pages that turned by themselves.
+  nav('displays', () => (auto.on ? undefined : picked), (next) => (picked = next));
   let page = $derived(pages.find(({ id, name }) => id === picked || (preset.get('page') === name && !picked)) ?? pages[0] ?? null);
 
   $effect(followGame);
@@ -32,6 +40,15 @@
   $effect(() => {
     if (playing) untrack(readActions);
   });
+
+  let ships = $state.raw(null);
+  let version = $derived(app.view.dataVersion);
+  $effect(() => {
+    version;
+    if (auto.on || ruling) mapFile('vehicles').then((file) => (ships = file?.vehicles ?? null)).catch((error) => console.error('vehicles', error));
+  });
+  let model = $derived(app.view.local.hud?.type === 'Ship' ? app.view.local.hud.model : null);
+  let ship = $derived(model && ships ? flown(ships, model) : null);
 
   let editing = $state(preset.has('edit'));
   let adding = $state(preset.has('add') ? { x: 0, y: 0 } : null); // the cell something is picked for
@@ -44,6 +61,26 @@
     on;
     chosen = null;
     removing = false;
+  });
+
+  // Turns the page once what you do has changed for a moment; after that your own pick stays until it changes again.
+  const SETTLE = 400; // ms
+  const REST = 600; // ms without buttons after a turn, or a press meant for the old page lands on the new one
+  let wanted = $derived(auto.on ? pageFor(pages, auto.pages, game.frame, ship) : null);
+  let busy = $derived(editing || making || ruling || Boolean(adding));
+  let resting = $state(false);
+  let settled = null;
+  $effect(() => {
+    const next = wanted;
+    if (busy || next === settled) return;
+    const wait = setTimeout(() => {
+      settled = next;
+      if (!next || next === page?.id) return;
+      picked = next;
+      resting = true;
+      setTimeout(() => (resting = false), REST);
+    }, SETTLE);
+    return () => clearTimeout(wait);
   });
 
   const save = (next) => setSettings({ displays: next });
@@ -110,7 +147,7 @@
   let root = $state();
   let full = $state(false);
   async function fill() {
-    if (document.fullscreenElement) return document.exitFullscreen();
+    if (full) return document.exitFullscreen();
     await root.requestFullscreen();
   }
   function filled() {
@@ -132,6 +169,7 @@
     <span class="line"></span>
     {#if page && !playing}<span class="state">NO GAME DATA</span>{/if}
     <button onclick={() => (making = true)}>NEW PAGE</button>
+    {#if page}<button class:lit={auto.on} title="Pages that come up by themselves" onclick={() => (ruling = true)}>AUTO</button>{/if}
     {#if page}<button class:lit={editing} aria-pressed={editing} onclick={() => (editing = !editing)}>{editing ? 'DONE' : 'EDIT'}</button>{/if}
     {#if page && document.fullscreenEnabled}<button onclick={fill}>{full ? 'LEAVE FULL SCREEN' : 'FULL SCREEN'}</button>{/if}
     <Hint text="Buttons press the game's own actions, one for each press of yours. The game has to allow it once: OPTIONS › COMMS, FOIP, VR & HEAD TRACKING, at the end of the list, set Game Telemetry Actions to Yes. Right-click a page here to give it a window of its own; on a tablet, switch on SETTINGS › APP › Remote access and open this tab there." />
@@ -165,7 +203,7 @@
       </div>
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="grid" class:editing bind:this={grid} style:--cols={page.cols} style:--rows={page.rows} onpointerdown={(event) => event.target === grid && (chosen = null)}>
+    <div class="grid" class:editing inert={resting} bind:this={grid} style:--cols={page.cols} style:--rows={page.rows} onpointerdown={(event) => event.target === grid && (chosen = null)}>
       {#if editing}{#each free(page) as cell (`${cell.x},${cell.y}`)}<button class="cell" style={spot(cell)} aria-label="Add something here" onclick={() => (adding = cell)}>+</button>{/each}{/if}
       {#each page.tiles as one (one.id)}
         <div class="spot" class:chosen={editing && one.id === chosen} style={spot(one)}>
@@ -206,6 +244,9 @@
       </div>
     {/if}
   </Modal>
+{/if}
+{#if ruling && page}
+  <DisplayAuto {pages} {auto} page={page.id} {ships} {ship} here={popped ? 'for this window' : inTauri ? 'for the main window on this PC' : 'for this device'} onchange={(next) => (auto = next)} onclose={() => (ruling = false)} />
 {/if}
 {#if adding && page}<DisplayPicker {pages} onpick={add} onclose={() => (adding = null)} />{/if}
 

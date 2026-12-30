@@ -339,6 +339,20 @@ export function worst(mining, name) {
   return rocks.length ? Math.max(...rocks.map((deposit) => toughness(mining, deposit).resistance)) : null;
 }
 
+export const kg = (value) => `${(Math.floor(value / 10) * 10).toLocaleString('en-US')} kg`;
+const SAYS = {
+  yes: ['CAN BREAK', 'var(--green)'],
+  tight: ['CAN BREAK, BARELY', 'var(--amber)'],
+  timed: ['CAN BREAK WITH MODULES RUNNING', 'var(--amber)'],
+  crew: ['CAN BREAK WITH MORE LASERS', 'var(--amber)'],
+  swap: ['CAN BREAK WITH YOUR OTHER GEAR', 'var(--amber)'],
+  buy: ['CANNOT BREAK', 'var(--red)'],
+  craft: ['CANNOT BREAK', 'var(--red)'],
+  no: ['CANNOT BREAK', 'var(--red)'],
+};
+/** A `verdict` as `[words, colour]`; `typed`: the resistance is off a scan. */
+export const says = ({ state, limits }, typed) => SAYS[state] ?? [limits.fitted > 0 ? `BREAKS UP TO ${kg(limits.fitted)}` : typed ? 'NO POWER GETS THROUGH' : 'NEEDS A SCAN', limits.fitted > 0 ? 'var(--orange)' : typed ? 'var(--red)' : 'var(--amber)'];
+
 /** A fit in words: `3 × Helix II, each with 2 × Surge` per kind of head, then the gadget. */
 export function describe(mining, rig) {
   const name = (id) => (gearOf(mining, id)?.text.name ?? id).replace(/ (Mining Laser|Module)$/, '');

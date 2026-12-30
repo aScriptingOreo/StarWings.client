@@ -2,7 +2,7 @@
   import Modal from '../hud/Modal.svelte';
   import Notice from '../hud/Notice.svelte';
   import { WIDGETS } from '../overlay/widgets.js';
-  import { remote } from '../lib/store.svelte.js';
+  import { PANELS } from './panels.js';
   import { FIELDS, actionName, categoryName, readout } from '../lib/displays.js';
   import { game } from '../lib/displays.svelte.js';
 
@@ -11,8 +11,8 @@
   let query = $state('');
   let kind = $state('all');
   const OWN = [['shield', 'SHIELD AND HULL'], ['lamps', 'WARNING LIGHTS']];
-  // Alerts belong to the overlay, and the radio's sound to this PC.
-  const widgets = [...OWN, ...WIDGETS.filter(({ id }) => id !== 'alerts' && !(remote && id === 'radio')).map(({ id, label }) => [id, label])];
+  // Alerts belong to the overlay, whose radio only shows while someone talks.
+  const widgets = [...OWN, ...[...PANELS, ...WIDGETS.filter(({ id }) => id !== 'alerts' && id !== 'radio')].map(({ id, label }) => [id, label])];
 
   let groups = $derived.by(() => {
     const actions = Map.groupBy(game.actions, ({ category }) => category);

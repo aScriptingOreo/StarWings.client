@@ -1,6 +1,8 @@
 // DISPLAYS: the player's own pages of buttons, readouts and widgets. What the game says (`readout`), which of its actions
 // has a lamp (`lamp`), and where tiles go. Checked by `node ui/src/lib/displays.check.js`.
 
+import { JOBS, jobsOf } from './garage.js';
+
 /*
  * Readouts by group: id -> [label, path in the frame (core/proto/panel.proto) or a function of it, kind, options].
  * Kinds: `share` (0-1, shown in %), `gauge` ({ current, max }), `number`, `flag` (true or false), `setting`
@@ -425,6 +427,60 @@ export function pagesOf(saved) {
   });
 }
 
+const seated = (frame) => frame.actor?.state?.locomotion;
+const doing = (...modes) => ({ actor }) => modes.includes(actor?.state?.operator_mode);
+const master = (mode) => ({ vehicle }) => vehicle?.state?.master_mode?.mode === mode;
+const wheels = ({ vehicle }) => vehicle?.state?.type === 2 || vehicle?.state?.type === 3;
+/** What a page can come up by itself for: id -> [name, how exact it is (the most exact page wins), whether it's so]. */
+export const WHEN = {
+  foot: ['ON FOOT', 1, (frame) => seated(frame) === 1],
+  eva: ['EVA', 1, (frame) => seated(frame) === 2],
+  ship: ['IN A SHIP', 1, (frame) => Boolean(frame.vehicle?.state) && !wheels(frame)],
+  ground: ['GROUND VEHICLE', 1, wheels],
+  gunner: ['GUNNER', 2, (frame) => frame.actor?.state?.crew_role === 2 || doing(4)(frame)],
+  scm: ['SCM', 2, master(2)],
+  nav: ['NAV', 2, master(1)],
+  stealth: ['STEALTH', 2, master(3)],
+  combat: ['COMBAT', 3, doing(3)],
+  landing: ['GEAR DOWN', 5, ({ vehicle }) => [2, 3].includes(vehicle?.state?.flight?.state?.gear)],
+  landed: ['LANDED', 5, ({ vehicle }) => Boolean(vehicle?.state?.flight?.state?.landed)],
+  missile: ['MISSILES', 6, doing(5)],
+  scan: ['SCANNING', 6, doing(6)],
+  mining: ['MINING', 6, doing(7)],
+  salvage: ['SALVAGE', 6, doing(11)],
+  refuel: ['REFUELING', 6, doing(9)],
+  quantum: ['QUANTUM', 6, (frame) => doing(8)(frame) || frame.vehicle?.state?.quantum?.state === 4],
+};
+// A page for the vehicle you're in goes before one for any, by name before by kind; what you're doing in it still counts for more.
+const SHIP = 1.5;
+const KIND = 1.2;
+/** The kinds of vehicle a page can be for (their classes in FLEET). */
+export const KINDS = JOBS.map(([name]) => name);
+/** What the pages to start from come up for until the player says otherwise. */
+const USUAL = {
+  FLIGHT: { modes: ['ship'] }, COMBAT: { modes: ['combat'] }, QUANTUM: { modes: ['quantum'] }, LANDING: { modes: ['landing', 'landed'] }, TARGETING: { modes: ['missile', 'gunner'] }, 'ON FOOT': { modes: ['foot', 'eva'] },
+  FIGHTER: { modes: ['ship', 'combat'], kinds: ['FIGHTERS', 'BOMBERS'] }, MINING: { modes: ['ship', 'ground', 'mining'], kinds: ['MINING'] }, SALVAGE: { modes: ['ship', 'salvage'], kinds: ['SALVAGE'] },
+};
+/** A page's rule on this device: `{ modes, kinds, ships }`, any of the modes, in any vehicle of these kinds or names. */
+export function ruleOf(page, rules) {
+  const { modes = [], kinds = [], ships = [] } = rules?.[page.id] ?? USUAL[page.name] ?? {};
+  return { modes: modes.filter((id) => WHEN[id]), kinds: kinds.filter((name) => KINDS.includes(name)), ships };
+}
+/** The id of the page to show for what the game says and the vehicle you're in (vehicles.json's, if known); null when none fits. */
+export function pageFor(pages, rules, frame, vehicle) {
+  let best = { id: null, score: 0 };
+  const jobs = vehicle ? jobsOf(vehicle) : [];
+  for (const page of frame ? pages : []) {
+    const { modes, kinds, ships } = ruleOf(page, rules);
+    const any = !ships.length && !kinds.length;
+    if (any && !modes.length) continue;
+    const fit = any ? 0 : ships.includes(vehicle?.id) ? SHIP : kinds.some((name) => jobs.includes(name)) ? KIND : null;
+    const exact = modes.length ? Math.max(0, ...modes.filter((id) => WHEN[id][2](frame)).map((id) => WHEN[id][1])) : 1;
+    if (fit != null && exact && exact + fit > best.score) best = { id: page.id, score: exact + fit };
+  }
+  return best.id;
+}
+
 const button = (action, x, y, w = 1, h = 1) => ({ kind: 'action', action, x, y, w, h, label: '', hold: 0, guard: risky(action) });
 const value = (field, style, x, y, w = 1, h = 1) => ({ kind: 'value', field, style, x, y, w, h, label: '', max: null });
 const widget = (id, x, y, w, h) => ({ kind: 'widget', widget: id, x, y, w, h });
@@ -469,9 +525,17 @@ export const STARTERS = {
     button('v_engineering_assignment_reset', 4, 0, 2, 1), button('v_power_toggle', 4, 1, 2, 1), widget('lamps', 0, 2, 4, 1), value('hull', 'bar', 4, 2, 2, 1),
     ...keys(['v_power_toggle_weapons', 'v_power_toggle_thrusters', 'v_power_toggle_shields'], 0, 3), value('shields', 'bar', 3, 3), value('coolers', 'text', 4, 3), value('plants', 'text', 5, 3),
   ]],
-  MINING: ['Laser, power and modules', 6, 4, [
-    button('v_toggle_mining_laser_fire', 0, 0, 2, 2), button('v_increase_mining_throttle', 2, 0, 2, 1), button('v_decrease_mining_throttle', 2, 1, 2, 1), button('v_toggle_mining_mode', 4, 0, 2, 1), button('v_toggle_mining_laser_type', 4, 1, 2, 1),
-    ...keys(['v_mining_use_consumable1', 'v_mining_use_consumable2', 'v_mining_use_consumable3'], 0, 2, 2), ...keys(['v_invoke_ping', 'v_toggle_scan_mode', 'v_lights'], 0, 3), value('radarAltitude', 'text', 3, 3), value('hull', 'bar', 4, 3), button('v_jettison_volatile_cargo', 5, 3),
+  FIGHTER: ['For a fighter: shields, guns, decoys and targets at once', 8, 5, [
+    widget('shield', 0, 0, 2, 2), value('speed', 'dial', 2, 0, 2, 2), ...reads('text', ['decoys', 'noise'], 4, 0), value('preset', 'text', 6, 0, 2, 1), value('gunsReady', 'text', 4, 1), ...reads('bar', ['g', 'boost', 'hydrogen'], 5, 1),
+    ...keys(['v_target_cycle_hostile_fwd', 'v_target_cycle_attacker_fwd', 'v_target_under_reticle', 'v_target_lock_selected'], 0, 2, 2),
+    ...keys(['v_weapon_countermeasure_decoy_launch', 'v_weapon_countermeasure_noise_launch'], 0, 3, 2), ...keys(['v_weapon_gimbals_state_toggle', 'v_weapon_staggered_fire_toggle', 'v_toggle_missile_mode', 'v_weapon_cycle_missile_fwd'], 4, 3),
+    ...keys(['v_master_mode_set_scm', 'v_master_mode_set_nav', 'v_ifcs_vector_decoupling_toggle', 'v_ifcs_toggle_gforce_safety', 'v_ifcs_toggle_esp', 'v_shield_reset_level', 'v_power_toggle_weapons', 'v_lights'], 0, 4),
+  ]],
+  MINING: ['For a mining ship: rock breaker, laser, modules and the ship', 8, 5, [
+    widget('rock', 0, 0, 3, 3), button('v_toggle_mining_laser_fire', 3, 0, 2, 2), ...down(['v_increase_mining_throttle', 'v_decrease_mining_throttle'], 5, 0), button('v_toggle_mining_mode', 6, 0, 2, 1), button('v_toggle_mining_laser_type', 6, 1, 2, 1),
+    ...keys(['v_mining_use_consumable1', 'v_mining_use_consumable2', 'v_mining_use_consumable3', 'v_toggle_scan_mode', 'v_invoke_ping'], 3, 2),
+    ...reads('bar', ['hull', 'shields', 'hydrogen', 'quantumFuel'], 0, 3, 2),
+    ...reads('text', ['radarAltitude', 'speed'], 0, 4, 2), ...keys(['v_lights', 'v_toggle_landing_system', 'v_toggle_quantum_mode', 'v_jettison_volatile_cargo'], 4, 4),
   ]],
   SALVAGE: ['Heads, beams and the big tools', 6, 4, [
     button('v_salvage_toggle_fire_focused', 0, 0, 2, 2), ...keys(['v_salvage_toggle_fire_left', 'v_salvage_toggle_fire_right'], 2, 0, 2), ...keys(['v_salvage_focus_left', 'v_salvage_focus_all_heads', 'v_salvage_focus_right', 'v_salvage_cycle_modifiers_focused'], 2, 1),
@@ -493,6 +557,9 @@ export const STARTERS = {
     ...keys(['emote_angry', 'emote_rude', 'emote_taunt', 'emote_threaten', 'emote_chicken', 'emote_blah', 'emote_burp', 'emote_smell'], 0, 2),
     ...keys(['emote_cry', 'emote_gasp', 'emote_failure', 'emote_bored', 'emote_sleep', 'emote_sit', 'emote_wait', 'emote_launch'], 0, 3),
     ...keys(['emote_cs_forward', 'emote_cs_left', 'emote_cs_right', 'emote_cs_stop', 'emote_cs_yes', 'emote_cs_no', 'emote_come', 'emote_point'], 0, 4),
+  ]],
+  'SECOND SCREEN': ['StarWing beside the game: map, wing, radio, chat and intel', 8, 6, [
+    widget('page_map', 0, 0, 5, 4), widget('radio', 5, 0, 3, 2), widget('chat', 5, 2, 3, 2), widget('wing', 0, 4, 3, 2), widget('feed', 3, 4, 3, 2), widget('chrono', 6, 4, 2, 1), widget('timers', 6, 5, 2, 1),
   ]],
   WING: ['Your wingmates, chat and the chronometer', 6, 4, [widget('wing', 0, 0, 3, 3), widget('chat', 3, 0, 3, 3), widget('chrono', 0, 3, 3, 1), widget('compass', 3, 3, 3, 1)]],
   MFD: ['A square screen: five keys on every side, readouts in the middle', 7, 7, [
@@ -516,7 +583,7 @@ export function everyAction(category, actions) {
 /** A new tile for a free cell, as large as looks right there. */
 export function tileFor(page, what, { x, y }) {
   const made = what.action ? button(what.action, x, y) : what.field ? value(what.field, 'text', x, y) : what.widget ? widget(what.widget, x, y, 1, 1) : { kind: 'page', page: what.page, x, y, w: 1, h: 1 };
-  const sizes = what.widget ? [[3, 2], [2, 2], [2, 1]] : [];
+  const sizes = what.widget ? [...(what.widget.startsWith('page_') ? [[4, 4], [4, 3]] : []), [3, 2], [2, 2], [2, 1]] : [];
   const [w, h] = sizes.find(([w, h]) => fits(page, { x, y, w, h })) ?? [1, 1];
   return { ...made, id: newId(), w, h };
 }

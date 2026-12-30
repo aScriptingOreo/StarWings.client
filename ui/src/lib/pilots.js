@@ -60,6 +60,26 @@ export function seat(cards, width, height, blocked = []) {
   return out;
 }
 
+/** The part of the line `from` → `to` (px from the middle) inside a `width` × `height` view, as shares of it; null when none is. */
+function inside(from, to, width, height) {
+  let [first, last] = [0, 1];
+  for (const [start, move, half] of [[from.x, to.x - from.x, width / 2], [from.y, to.y - from.y, height / 2]]) {
+    if (!move) {
+      if (Math.abs(start) > half) return null;
+      continue;
+    }
+    const [a, b] = [(-half - start) / move, (half - start) / move];
+    [first, last] = [Math.max(first, Math.min(a, b)), Math.min(last, Math.max(a, b))];
+  }
+  return first < last ? [first, last] : null;
+}
+
+/** The line `from` → `to` as an SVG path, only what's in view: its ends may be far off it. */
+export function stretch(from, to, width, height) {
+  const part = inside(from, to, width, height);
+  return part ? part.map((share, end) => `${end ? 'L' : 'M'}${(from.x + (to.x - from.x) * share).toFixed(1)} ${(from.y + (to.y - from.y) * share).toFixed(1)}`).join('') : '';
+}
+
 /**
  * Arrowheads along the line `from` → `to` (`{ x, y }` px from the middle of a `width` × `height` view), pointing to
  * `to`, as an SVG path. Only the stretch in view gets them: the ends may be far off it.
@@ -67,16 +87,9 @@ export function seat(cards, width, height, blocked = []) {
 export function arrows(from, to, width, height, every = 34) {
   const [dx, dy] = [to.x - from.x, to.y - from.y];
   const long = Math.hypot(dx, dy);
-  if (!long) return '';
-  let [first, last] = [0, 1];
-  for (const [start, move, half] of [[from.x, dx, width / 2], [from.y, dy, height / 2]]) {
-    if (!move) {
-      if (Math.abs(start) > half) return '';
-      continue;
-    }
-    const [a, b] = [(-half - start) / move, (half - start) / move];
-    [first, last] = [Math.max(first, Math.min(a, b)), Math.min(last, Math.max(a, b))];
-  }
+  const part = long && inside(from, to, width, height);
+  if (!part) return '';
+  const [first, last] = part;
   const [ux, uy] = [dx / long, dy / long];
   const at = (x, y) => `${x.toFixed(1)} ${y.toFixed(1)}`;
   let path = '';

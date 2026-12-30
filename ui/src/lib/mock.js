@@ -221,6 +221,10 @@ export function mock() {
     // `#overlay?mode=layout` previews the overlay's other modes.
     overlayMode: new URLSearchParams(location.search).get('mode') ?? 'passive',
     chatFocus: 0,
+    radio: { out: null, refused: false, channels: [
+      { id: 'w', name: 'Raven 1', on: true, state: 'on', people: [{ name: 'Kilo', talking: true, muted: false }, { name: 'Remlco', talking: false, muted: false }, { name: 'Vex', talking: false, muted: true }] },
+      { id: 'f', name: 'Hauling', on: true, state: 'on', people: [] },
+    ] },
     telemetrySetup: new URLSearchParams(location.search).has('setup'),
     wayland: false,
     linux: false,

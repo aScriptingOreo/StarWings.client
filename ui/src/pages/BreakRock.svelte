@@ -6,7 +6,7 @@
   import Notice from '../hud/Notice.svelte';
   import PartPicker from '../hud/PartPicker.svelte';
   import PartCard, { portal } from '../hud/PartCard.svelte';
-  import { asPart, baseOf, best, craftedId, describe, firing, gearOf, owned, refit, stockRig, usableRig, verdict, worst } from '../lib/mining.js';
+  import { asPart, baseOf, best, craftedId, describe, firing, gearOf, kg, owned, refit, says, stockRig, usableRig, verdict, worst } from '../lib/mining.js';
   import { DEFAULT_QUALITY } from '../lib/crafting.js';
   import { openBlueprint } from '../lib/missions.svelte.js';
   import { recall, keep, remembered, remember } from '../lib/store.svelte.js';
@@ -58,7 +58,6 @@
     const change = Math.round((laser.power / mining.byGear.get(baseOf(laser.id)).power - 1) * 100);
     return `${change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change)}%`;
   };
-  const kg = (value) => `${(Math.floor(value / 10) * 10).toLocaleString('en-US')} kg`;
 
   /** Crafted lasers among the spares that fit one of these. */
   const craftedSpares = (fits) => [...new Set(rig.own)].filter((id) => id.includes('@') && fits.includes(baseOf(id))).map((id) => gearOf(mining, id));
@@ -114,17 +113,7 @@
   // Under a kilo more isn't worth a refit.
   const gains = (limit) => limit > result.limits.fitted + 1;
 
-  const SAYS = {
-    yes: ['CAN BREAK', 'var(--green)'],
-    tight: ['CAN BREAK, BARELY', 'var(--amber)'],
-    timed: ['CAN BREAK WITH MODULES RUNNING', 'var(--amber)'],
-    crew: ['CAN BREAK WITH MORE LASERS', 'var(--amber)'],
-    swap: ['CAN BREAK WITH YOUR OTHER GEAR', 'var(--amber)'],
-    buy: ['CANNOT BREAK', 'var(--red)'],
-    craft: ['CANNOT BREAK', 'var(--red)'],
-    no: ['CANNOT BREAK', 'var(--red)'],
-  };
-  let says = $derived(result && (SAYS[result.state] ?? [result.limits.fitted > 0 ? `BREAKS UP TO ${kg(result.limits.fitted)}` : typed ? 'NO POWER GETS THROUGH' : 'NEEDS A SCAN', result.limits.fitted > 0 ? 'var(--orange)' : typed ? 'var(--red)' : 'var(--amber)']));
+  let verdictSays = $derived(result && says(result, typed));
 </script>
 
 {#if !ready}
@@ -137,9 +126,9 @@
         <label class="framed"><span>MASS</span> <input type="number" min="0" step="1" placeholder="kg, from the scan" bind:value={mass} /></label>
         <label class="framed"><span>RESISTANCE %</span> <input type="number" min="-100" max="100" step="1" placeholder={guess != null ? `up to ${Math.round(guess * 100)}` : '%'} bind:value={scanned} /></label>
       </div>
-      {#if says}
-        <div class="verdict" style:--c={says[1]} role="status">
-          <b>{says[0]}</b>
+      {#if verdictSays}
+        <div class="verdict" style:--c={verdictSays[1]} role="status">
+          <b>{verdictSays[0]}</b>
           {#if result.state === 'yes' || result.state === 'tight'}
             <span>Your lasers handle {kg(result.limits.steady)} at this resistance.</span>
           {:else if result.state === 'timed'}

@@ -1,6 +1,6 @@
 // `node ui/src/lib/displays.check.js`
 import assert from 'node:assert/strict';
-import { FIELDS, KNOWN, STARTERS, actionName, everyAction, fits, free, lamp, lampSays, move, pagesOf, put, readout, regrid, starter, tileFor } from './displays.js';
+import { FIELDS, KNOWN, STARTERS, actionName, everyAction, fits, free, lamp, lampSays, move, pageFor, pagesOf, put, readout, regrid, starter, tileFor } from './displays.js';
 
 const settings = { coupled: { enabled: true, active: false }, esp: { enabled: false, active: false }, g_safe: { enabled: true, active: true } };
 const frame = {
@@ -61,4 +61,31 @@ assert.deepEqual([odd[0].cols, odd[0].rows, odd[0].name, odd[0].tiles.map(({ id,
 const many = everyAction('spaceship_radar', Array.from({ length: 30 }, (_, index) => ({ name: `v_${index}` })));
 assert.deepEqual(many.map(({ name, tiles }) => [name, tiles.length]), [['SPACESHIP RADAR 1', 24], ['SPACESHIP RADAR 2', 6]]);
 assert.deepEqual(pagesOf(many), many);
+
+// Pages that come up by themselves: the most exact one that fits.
+const all = ['FLIGHT', 'COMBAT', 'LANDING', 'MINING', 'ON FOOT', 'POWER'].map((name) => ({ id: name.toLowerCase().replace(' ', ''), name }));
+const seen = (state, vehicle) => ({ actor: { state }, vehicle: vehicle && { state: vehicle } });
+const flying = { type: 1, master_mode: { mode: 2 }, flight: { state: { gear: 1, landed: false } } };
+const down = { ...flying, flight: { state: { gear: 3, landed: false } } };
+assert.equal(pageFor(all, {}, null), null);
+assert.equal(pageFor(all, {}, {}), null);
+assert.equal(pageFor(all, {}, seen({ locomotion: 1 })), 'onfoot');
+assert.equal(pageFor(all, {}, seen({ locomotion: 3, operator_mode: 2 }, flying)), 'flight');
+assert.equal(pageFor(all, {}, seen({ locomotion: 3, operator_mode: 3 }, flying)), 'combat');
+assert.equal(pageFor(all, {}, seen({ locomotion: 3, operator_mode: 3 }, down)), 'landing');
+assert.equal(pageFor(all, {}, seen({ locomotion: 3, operator_mode: 7 }, down), { id: 'grin-roc', role: { name: 'Light Mining' } }), 'mining');
+assert.equal(pageFor(all, {}, seen({ locomotion: 3 })), null); // a passenger
+const [gladius, prospector] = [{ id: 'aegs-gladius', role: { name: 'Light Fighter' } }, { id: 'misc-prospector', role: { name: 'Light Mining' } }];
+const rules = { power: { modes: [], ships: ['aegs-gladius'] }, onfoot: { modes: [], ships: [] }, mining: { modes: ['mining', 'gone'], kinds: ['NONE'], ships: ['misc-prospector'] } };
+assert.equal(pageFor(all, rules, seen({ operator_mode: 2 }, flying), gladius), 'power');
+assert.equal(pageFor(all, rules, seen({ operator_mode: 2 }, flying), prospector), 'flight');
+assert.equal(pageFor(all, rules, seen({ operator_mode: 3 }, flying), gladius), 'combat');
+assert.equal(pageFor(all, rules, seen({ operator_mode: 7 }, flying), prospector), 'mining');
+assert.equal(pageFor(all, rules, seen({ operator_mode: 7 }, flying), gladius), 'power');
+assert.equal(pageFor(all, rules, seen({ locomotion: 1 })), null);
+// By kind of ship: a fighter's own page, also in combat, until the gear is down; a miner's before it mines.
+const kinds = [...all, { id: 'fighter', name: 'FIGHTER' }];
+const turned = (mode, vehicle, ship) => pageFor(kinds, {}, seen({ locomotion: 3, operator_mode: mode }, vehicle), ship);
+assert.deepEqual([turned(2, flying, gladius), turned(3, flying, gladius), turned(2, down, gladius), turned(2, flying, prospector), turned(7, down, prospector), turned(3, flying, prospector), turned(2, flying, null)], ['fighter', 'fighter', 'landing', 'mining', 'mining', 'combat', 'flight']);
+assert.equal(pageFor(kinds, { power: { modes: [], kinds: [], ships: ['aegs-gladius'] } }, seen({ operator_mode: 2 }, flying), gladius), 'power');
 console.log('displays ok');

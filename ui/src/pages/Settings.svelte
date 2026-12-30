@@ -143,7 +143,7 @@
   </label>
   <label>
     <input type="checkbox" checked={settings.remote} onchange={(event) => setSettings({ remote: event.currentTarget.checked })} />
-    Remote access <Hint text="Opens StarWing in the browser of a phone, tablet or laptop on your own network, for as long as it runs here. A device types the code once; switching this off logs them all out. If Windows asks, let StarWing use private networks. Radio, settings and sign-in stay on this PC." />
+    Remote access <Hint text="Opens StarWing in the browser of a phone, tablet or laptop on your own network, for as long as it runs here. A device types the code once; switching this off logs them all out. To lose the browser's bars: on an iPad or iPhone, Share, Add to Home Screen, and open it from there; anywhere else, the full screen button at the top right. If Windows asks, let StarWing use private networks. Radio, settings and sign-in stay on this PC." />
   </label>
   {#if settings.remote && view.remote}
     {#if view.remote.error}
