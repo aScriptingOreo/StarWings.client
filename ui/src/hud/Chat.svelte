@@ -17,7 +17,7 @@
 <script>
   import Panel from './Panel.svelte';
   import Tag from './Tag.svelte';
-  import { app, call, nameOf, recall, keep } from '../lib/store.svelte.js';
+  import { app, remote, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
   import { clock } from '../lib/clock.svelte.js';
   import { calling, opened, pieces, suggest } from '../lib/links.js';
@@ -136,6 +136,7 @@
     // "/mark <name>" keeps where you stand as a note, once you typed /showlocation; "/nav off" ends the way to a goal.
     const named = /^\/mark(?:\s+(.*))?$/i.exec(text);
     if (named && app.view?.activeOrg) {
+      if (remote) return tell('MARK YOUR POSITION ON YOUR PC');
       if (!app.view.settings.exactSpot) return tell('SWITCH EXACT POSITION ON IN THE MAP TAB FIRST');
       marking.start((named[1] ?? '').slice(0, 120));
       draft = '';

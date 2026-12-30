@@ -17,7 +17,7 @@
   import Servers from './Servers.svelte';
   import Stash from './Stash.svelte';
   import Ready from '../hud/Ready.svelte';
-  import { app, call, feedLine } from '../lib/store.svelte.js';
+  import { app, call, feedLine, remote } from '../lib/store.svelte.js';
   import { ROLE_LABELS, GREY, callsReady, chronoSet, commsSource, seesOrg, mode, state as cardState, health, level, fixed, pingColor, shortShard } from '../lib/hud.js';
   import { plain } from '../lib/markup.js';
 
@@ -119,7 +119,7 @@
           {:else}
             <p>Start Star Citizen and load into the universe.</p>
           {/if}
-          {#if view.local.denied || !view.settings.passphrase}
+          {#if !remote && (view.local.denied || !view.settings.passphrase)}
             <button onclick={() => call('open_telemetry_setup')}>Telemetry setup</button>
           {/if}
         {:else if ship}

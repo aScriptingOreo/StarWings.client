@@ -65,7 +65,8 @@ const rgb = (hex) => new THREE.Vector3(...[1, 3, 5].map((start) => parseInt(hex.
 export function meshOf(shape, probe) {
   if (!shape) return null;
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(shape.solid, 6), 3, 0));
+  geometry.setAttribute('position', new THREE.BufferAttribute(shape.points, 3));
+  geometry.setIndex(new THREE.BufferAttribute(shape.faces, 1));
   geometry.computeBoundingSphere();
   const material = (fragmentShader, more) =>
     new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { probe, color: { value: rgb(shape.color) }, band: { value: new THREE.Vector3(WHOLE.low, WHOLE.high, 0) } }, vertexShader: BUILT, fragmentShader, ...more });
@@ -73,6 +74,7 @@ export function meshOf(shape, probe) {
     geometry,
     sizes: shape.sizes,
     edges: null,
+    creases: shape.edges,
     fill: material(FILL, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     line: material(LINE, { transparent: true }),
   };
@@ -81,7 +83,7 @@ export const drop = (mesh) => mesh && [mesh.geometry, mesh.edges, mesh.fill, mes
 
 /** How many corners of a mesh to draw at `scale`: its loose parts big enough to be a shape there, always at least the biggest. */
 export function legible({ geometry, sizes }, scale) {
-  if (!sizes?.length) return geometry.attributes.position.count;
+  if (!sizes?.length) return geometry.index.count;
   let at = sizes.length - 1;
   while (at > 0 && sizes[at][0] * scale < TINY) at--;
   return sizes[at][1];
@@ -108,7 +110,7 @@ function tell(material, { low, high, lift }) {
 export function outline(object, lined) {
   const data = object.userData;
   if (lined && !data.lines) {
-    data.mesh.edges ??= new THREE.EdgesGeometry(data.mesh.geometry, 30);
+    data.mesh.edges ??= new THREE.BufferGeometry().setAttribute('position', data.mesh.geometry.attributes.position).setIndex(new THREE.BufferAttribute(data.mesh.creases(), 1));
     data.lines = new THREE.LineSegments(data.mesh.edges, data.mesh.line);
     data.lines.onBeforeRender = () => tell(data.mesh.line, data.band);
     object.add(data.lines);

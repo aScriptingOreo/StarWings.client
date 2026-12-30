@@ -5,12 +5,26 @@ export const TURN = (Math.PI * 2) / 3;
 /** The camera's tilt to start with; lanes are spaced so that at this tilt no ship hides the lane behind. */
 export const PITCH = 0.45;
 const GAP = 8; // between two ships
-export const RATIO = 0.27; // a name plate's height, as a share of its width
-export const SAID = 0.38; // the same with a second line on it
+/** How deep the painted strip before a ship is (lib/sign.js), as a share of how long. */
+export const SIGN = 0.29;
 
 /** Where a ship's own axes point once parked; `BROAD`: the flagship's, its side to the viewer. */
 export const PARKED = [[Math.cos(TURN), Math.sin(TURN), 0], [-Math.sin(TURN), Math.cos(TURN), 0], [0, 0, 1]];
 export const BROAD = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]];
+
+/** The nearest spot to `x`, `y` that is `room` m beside whatever ship in `places` it is in or under (they stand further apart than that). */
+export function asideOf(places, x, y, room = 2) {
+  for (const { vehicle, broad, x: left, y: front } of places) {
+    const axes = broad ? BROAD : PARKED;
+    const own = [0, 1].map((axis) => (x - left) * axes[axis][0] + (y - front) * axes[axis][1]);
+    const short = own.map((value, axis) => vehicle.size[axis] / 2 + room - Math.abs(value));
+    if (short.some((value) => value <= 0)) continue;
+    const axis = short[0] < short[1] ? 0 : 1;
+    const by = (own[axis] < 0 ? -1 : 1) * short[axis];
+    return [x + axes[axis][0] * by, y + axes[axis][1] * by];
+  }
+  return [x, y];
+}
 
 /**
  * What changed from one floor to the next, ship by ship, each known by its owner (a second one of a kind is a ship of its own): `was` = each
@@ -60,9 +74,12 @@ function formation(ships, flag) {
   const at = flag ? sorted.findLastIndex(({ vehicle }) => vehicle.id === flag) : -1;
   const [lead] = at < 0 ? [] : sorted.splice(at, 1);
   const [cos, sin] = [Math.abs(Math.cos(TURN)), Math.abs(Math.sin(TURN))];
+  // The ship's pad: the ship, and before it (on the side toward the viewer) its sign, as long but for tiny ones.
   const placed = (one, broad) => {
-    const [w, l, high] = one.vehicle.size;
-    return { ...one, broad, high, wide: broad ? l : w * cos + l * sin, deep: broad ? w : w * sin + l * cos };
+    const [width, length, high] = one.vehicle.size;
+    const long = Math.max(length, width * 0.7, 9);
+    const across = width + long * SIGN;
+    return { ...one, broad, high, wide: broad ? long : across * cos + long * sin, deep: broad ? across : across * sin + long * cos, pad: { long, across } };
   };
   const rest = sorted.map((one) => placed(one, false));
   const own = lead && placed(lead, true);
@@ -83,32 +100,31 @@ function formation(ships, flag) {
   const ahead = own && rest.some((one) => long(one.vehicle) > long(own.vehicle));
   if (own) ahead ? rows.unshift([own]) : rows.push([own]);
   const others = rows.length - (own ? 1 : 0);
-  let front = 0;
+  let front = 3;
   const places = [];
   rows.forEach((row, index) => {
     const lone = row[0] === own || others === 1;
     let x = GAP + (wide - across(row)) * (lone ? 0.5 : (index - (ahead ? 1 : 0)) / (others - 1));
     for (const one of row) {
-      one.x = x + one.wide / 2;
+      Object.assign(one.pad, { x: x + one.wide / 2, y: front + one.deep / 2 });
+      const [[right, away]] = one.broad ? BROAD : PARKED;
+      const back = (one.pad.long * SIGN) / 2;
+      Object.assign(one, { x: one.pad.x + right * back, y: one.pad.y + away * back });
       x += one.wide + GAP;
-      const across = one.broad ? Math.min(one.wide * 0.6, 90) : Math.min(one.wide + GAP - 2, Math.max(9, one.wide * 0.6), 60);
-      one.plate = { x: one.x, y: front + 1, wide: across, high: across * (one.owner.shown || one.broad ? SAID : RATIO) };
     }
-    const plates = Math.max(...row.map((one) => one.plate.high)) + 2;
-    for (const one of row) one.y = front + plates + one.deep / 2;
     places.push(...row);
     const high = Math.max(...row.map((one) => one.high));
-    front += plates + Math.max(...row.map((one) => one.deep)) + (index < rows.length - 1 ? shade(high) : 0);
+    front += Math.max(...row.map((one) => one.deep)) + (index < rows.length - 1 ? shade(high) : 0);
   });
   return { wide, deep: front + GAP, high: Math.max(...rows.at(-1).map((one) => one.high)), places };
 }
 
 /**
  * `people`: `[{ id, name, flag, ships: [vehicle or { vehicle, owner }, …] }]`, the first one's lane nearest; `owner` =
- * `{ id, name }` when it isn't the lane's own, shown on the plate. `beside`: small lanes share a row. Gives `{ wide, deep, grid, lanes: [{ id,
- * name, left, front, deep, high, wide, strip, ships: [{ vehicle, owner, broad, x, y, wide, deep, high, plate: { x, y, wide, high } }] }] }`:
- * `x`, `y` = the middle of the ship's place, `wide`, `deep` = what it takes up as parked, the same gap between all in a
- * row, fronts in line. Before each its name plate, and in front of the lane a `strip` for its name. `grid`: how big
+ * `{ id, name }` when it isn't the lane's own, shown on its sign. `beside`: small lanes share a row. Gives `{ wide, deep, grid, lanes: [{ id,
+ * name, left, front, deep, high, wide, strip, ships: [{ vehicle, owner, broad, x, y, wide, deep, high, pad: { x, y, long, across } }] }] }`:
+ * `x`, `y` = the middle of the ship, `pad` = the floor it has, its sign included, turned like the ship; `wide`, `deep` = what that takes up as parked, the same gap between all in a
+ * row, fronts in line. In front of the lane a `strip` for its name. `grid`: how big
  * the floor's squares are.
  */
 export function lineup(people, beside = false) {
@@ -127,8 +143,8 @@ export function lineup(people, beside = false) {
     for (const one of lane.ships) {
       one.x += left;
       one.y += front + strip;
-      one.plate.x += left;
-      one.plate.y += front + strip;
+      one.pad.x += left;
+      one.pad.y += front + strip;
     }
     left += lane.wide + LANE;
     behind = Math.max(behind, front + lane.deep + shade(lane.high));

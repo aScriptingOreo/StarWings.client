@@ -10,11 +10,11 @@
   import Build from './Build.svelte';
   import Compare from './Compare.svelte';
   import Builds from './Builds.svelte';
-  import { mapFile, openUrl, remember, remembered } from '../lib/store.svelte.js';
+  import { openUrl, remember, remembered } from '../lib/store.svelte.js';
   import { jump, openPlace } from '../lib/missions.svelte.js';
   import { garage } from '../lib/garage.svelte.js';
   import { copies, withCopies } from '../lib/garage.js';
-  import { unpack } from '../lib/site.js';
+  import { shipModel } from '../lib/models.js';
   import { HOW, matches } from '../lib/vehicles.js';
   import { owners } from '../lib/marks.js';
   import { shown as figure, slots } from '../lib/loadout.js';
@@ -85,8 +85,8 @@
     const vehicle = chosen;
     model = null;
     if (!vehicle?.model) return;
-    mapFile(...vehicle.model)
-      .then(async (file) => file?.mesh && chosen === vehicle && (model = { id: vehicle.id, packed: file.mesh, mesh: await unpack(file.mesh) }))
+    shipModel(vehicle)
+      .then((found) => found && chosen === vehicle && (model = { id: vehicle.id, packed: found, mesh: found.mesh }))
       .catch((error) => console.error('vehicle model', error));
   });
 

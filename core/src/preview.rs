@@ -183,6 +183,20 @@ impl GameTelemetryService for Loop {
             }),
         )))
     }
+
+    async fn trigger_game_action(
+        &self,
+        request: tonic::Request<TriggerGameActionRequest>,
+    ) -> Result<tonic::Response<TriggerGameActionResponse>, tonic::Status> {
+        Ok(tonic::Response::new(trigger(request.into_inner())))
+    }
+    async fn list_triggerable_actions(
+        &self,
+        request: tonic::Request<ListTriggerableActionsRequest>,
+    ) -> Result<tonic::Response<ListTriggerableActionsResponse>, tonic::Status> {
+        drop(request);
+        Ok(tonic::Response::new(actions()))
+    }
 }
 
 /// Takes the passphrase "right" and then sends nothing, like the main menu. "late" is refused only after the stream opened.
@@ -209,6 +223,61 @@ impl GameTelemetryService for Menu {
         }
         Err(refused())
     }
+
+    async fn trigger_game_action(
+        &self,
+        request: tonic::Request<TriggerGameActionRequest>,
+    ) -> Result<tonic::Response<TriggerGameActionResponse>, tonic::Status> {
+        Ok(tonic::Response::new(trigger(request.into_inner())))
+    }
+    async fn list_triggerable_actions(
+        &self,
+        request: tonic::Request<ListTriggerableActionsRequest>,
+    ) -> Result<tonic::Response<ListTriggerableActionsResponse>, tonic::Status> {
+        if format!("{:?}", request.metadata()).contains("wrong") {
+            return Err(tonic::Status::unauthenticated("wrong passphrase"));
+        }
+        Ok(tonic::Response::new(actions()))
+    }
+}
+
+/// Two actions, only the second of which can be held.
+fn actions() -> ListTriggerableActionsResponse {
+    let action = |name: &str, category: &str, holdable| TriggerableAction {
+        action_name: name.into(),
+        category: category.into(),
+        holdable,
+    };
+    ListTriggerableActionsResponse {
+        actions: vec![
+            action("v_toggle_landing_system", "spaceship_movement", false),
+            action("v_invoke_ping", "spaceship_radar", true),
+        ],
+    }
+}
+
+fn trigger(request: TriggerGameActionRequest) -> TriggerGameActionResponse {
+    let known = actions().actions;
+    let found = known.iter().find(|a| a.action_name == request.action_name);
+    let status = match (found, request.hold_ms) {
+        (None, _) => 2,
+        (Some(action), Some(_)) if !action.holdable => 6,
+        (_, Some(10_001..)) => 5,
+        _ => 1,
+    };
+    TriggerGameActionResponse { status }
+}
+
+/// The `Menu` server on a free port.
+pub(crate) async fn menu() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(GameTelemetryServiceServer::new(Menu))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+    );
+    format!("http://{address}")
 }
 
 #[tokio::test]

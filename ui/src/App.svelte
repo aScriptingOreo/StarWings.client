@@ -1,6 +1,8 @@
 <script>
   import { jump } from './lib/missions.svelte.js';
   import { untrack } from 'svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import WindowButtons from './hud/WindowButtons.svelte';
   import TitleBar from './pages/TitleBar.svelte';
   import SignIn from './pages/SignIn.svelte';
   import Pilot from './pages/Pilot.svelte';
@@ -14,18 +16,21 @@
   import Logistics from './pages/Logistics.svelte';
   import RequestForm from './pages/RequestForm.svelte';
   import Menu from './hud/Menu.svelte';
-  import { dialogs } from './lib/dialogs.svelte.js';
+  import { dialogs, rightClick } from './lib/dialogs.svelte.js';
   import { followOps } from './lib/ops.svelte.js';
   import Fleet from './pages/Fleet.svelte';
+  import Displays from './pages/Displays.svelte';
   import Settings from './pages/Settings.svelte';
   import Tools from './pages/Tools.svelte';
   import Database from './pages/Database.svelte';
   import StarMap from './pages/StarMap.svelte';
   import TelemetrySetup from './pages/TelemetrySetup.svelte';
+  import RemoteCode from './pages/RemoteCode.svelte';
+  import { link } from './lib/remote.svelte.js';
   import Boot from './pages/Boot.svelte';
   import Notice from './hud/Notice.svelte';
   import Scanning from './hud/Scanning.svelte';
-  import { app, call, remembered, remember } from './lib/store.svelte.js';
+  import { app, call, inTauri, popOut, popped, remembered, remember, remote } from './lib/store.svelte.js';
   import { sharing } from './lib/view.js';
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
@@ -47,6 +52,7 @@
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
     ['map', 'MAP'],
+    ['displays', 'DISPLAYS'],
     ['settings', 'SETTINGS'],
   ];
   // Signed in without an org: TOOLS still works (standalone use).
@@ -57,12 +63,13 @@
     ['tools', 'TOOLS'],
     ['database', 'DATABASE'],
     ['map', 'MAP'],
+    ['displays', 'DISPLAYS'],
   ];
   // The window prints in (lib/move.js `show`) once the boot card is done and the saved session is
   // back (`restoring`), so it opens straight on the remembered tab, ORG VIEW included. A slow
   // server gets RESTORE_WAIT after the boot card before the window opens anyway.
   const RESTORE_WAIT = 4000;
-  let booted = $state(false);
+  let booted = $state(Boolean(popped)); // a tab's own window has no boot card
   let live = $state(false);
   let waited = $state(false);
   $effect(() => {
@@ -78,13 +85,16 @@
   });
   let view = $derived(live ? app.view : null);
   // The tab you last picked, remembered across restarts. `?tab=org` opens one directly (previews).
-  let picked = $state(new URLSearchParams(location.search).get('tab') ?? remembered('tab', 'me'));
+  // A tab's own window (`popped`) starts on that tab, and leaves what the main one remembers alone.
+  let picked = $state(popped?.split('_')[0] ?? new URLSearchParams(location.search).get('tab') ?? remembered('tab', 'me'));
   // MISSIONS was a tab of its own until it moved into DATABASE.
   if (untrack(() => picked) === 'missions') {
     picked = 'database';
     jump.page = 'missions';
   }
-  $effect(() => remember('tab', picked));
+  $effect(() => {
+    if (!popped) remember('tab', picked);
+  });
   nav('tab', () => picked, (next) => (show(), (picked = next)));
   // Other pages can send you to a tab (a contract line → its mission, lib/missions.svelte.js).
   $effect(() => {
@@ -93,20 +103,23 @@
     picked = jump.tab;
     jump.tab = null;
   });
-  $effect(followLog);
   $effect(followBoard);
-  $effect(followSpot);
-  $effect(followMarks);
-  $effect(followWings);
-  $effect(followRadio);
-  $effect(followMentions);
-  $effect(followOps);
+  // Once is enough: these act for you, or make a sound, in the main window on the PC StarWing runs on.
+  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, followWings, followRadio, followMentions, followOps]) $effect(follow);
+  // The radio and the settings are about the PC StarWing runs on: other devices don't get them.
+  const here = ([id]) => !remote || (id !== 'radio' && id !== 'settings');
+  // Right-click on a tab: a window of its own, for another screen. Not the radio (its audio runs in the main window) or the settings.
+  const tabMenu = (event, id, label) => (id === 'radio' || id === 'settings' ? event.preventDefault() : rightClick(event, label, [{ text: 'POP OUT', run: () => popOut(id) }]));
   // Requests waiting for you show on the tab.
-  let tabs = $derived(board.waiting ? TABS.map(([id, name]) => [id, id === 'logistics' ? `${name} (${board.waiting})` : name]) : TABS);
+  let tabs = $derived((board.waiting ? TABS.map(([id, name]) => [id, id === 'logistics' ? `${name} (${board.waiting})` : name]) : TABS).filter(here));
   let inOrg = $derived(Boolean(view?.session && view.activeOrg));
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
-  let tab = $derived(inOrg || ['fleet', 'radio', 'tools', 'database', 'map'].includes(picked) ? picked : 'me');
+  let tab = $derived(!here([picked]) ? 'me' : inOrg || ['fleet', 'radio', 'tools', 'database', 'map', 'displays'].includes(picked) ? picked : 'me');
+  // Intel goes where there's room: beside the wings, or under them in a window higher than wide. On a phone it's a drawer.
+  let [width, height] = $state([innerWidth, innerHeight]);
+  let phone = $derived(width < 700);
+  let stacked = $derived(Boolean(view?.settings.intelBottom) || phone || height > width);
   let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
 
   // The org and settings tabs reload the roster.
@@ -117,12 +130,18 @@
     event.preventDefault();
     if (event.type === 'mouseup' && view?.session) go(event.button === 3 ? -1 : 1);
   }
+  // A tab's own window has no title bar: the view's first line is what you drag it by.
+  function drag(event) {
+    if (!popped || !inTauri || event.button || event.clientY > 40 || event.target.closest('button, input, select, textarea, a, label, svg, canvas, [role]')) return;
+    if (event.detail === 2) getCurrentWindow().toggleMaximize();
+    else getCurrentWindow().startDragging();
+  }
   function keydown(event) {
     if (event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && view?.session) {
       event.preventDefault();
       go(event.key === 'ArrowLeft' ? -1 : 1);
     }
-    if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'r') {
+    if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'r' && !remote) {
       event.preventDefault();
       call('sync_data');
     }
@@ -136,15 +155,25 @@
   });
 </script>
 
-<svelte:window onkeydown={keydown} onmousedown={side} onmouseup={side} />
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onkeydown={keydown} onmousedown={(event) => (side(event), drag(event))} onmouseup={side} />
 
 {#if view}
   <div class="window">
-    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} tabs={locked ? [] : inOrg ? tabs : view.session ? SOLO_TABS : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
-    <div class="content" class:stacked={inOrg && tab === 'org' && view.settings.intelBottom}>
+    {#if popped}
+      {#if !remote}<div class="corner"><WindowButtons /></div>{/if}
+    {:else}
+    <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} onmenu={tabMenu} tabs={locked ? [] : inOrg ? tabs : view.session ? SOLO_TABS.filter(here) : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
+    {/if}
+    <div class="content" class:popped class:stacked={inOrg && tab === 'org' && stacked}>
       <main>
+        {#if popped && !remote && tab !== 'displays' && !(tab === 'org' && !stacked && view.settings.intelOpen)}<div class="aside"></div>{/if}
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
-        {#if !view.session}
+        {#if remote && link.at === 'lost'}<Notice text="No answer from your PC. Trying again…" color="var(--red)" />{/if}
+        {#if remote && (!view.session || locked)}
+          <Notice text="Sign in and set up telemetry on the PC StarWing runs on." color="var(--amber)" />
+        {:else if popped && (!view.session || locked)}
+          <Notice text="Sign in and set up telemetry in StarWing's main window." color="var(--amber)" />
+        {:else if !view.session}
           <!-- Closed beta: nothing but this until Discord knows who you are. -->
           <SignIn />
         {:else if locked}
@@ -155,6 +184,8 @@
           <Database />
         {:else if tab === 'map'}
           <StarMap />
+        {:else if tab === 'displays'}
+          <Displays />
         {:else if tab === 'fleet'}
           <Fleet />
         {:else if tab === 'radio'}
@@ -176,19 +207,19 @@
           <Settings />
         {/if}
       </main>
-      {#if inOrg && !locked && tab === 'org'}<Intel />{/if}
+      {#if inOrg && !locked && tab === 'org'}<Intel bottom={stacked} {phone} />{/if}
     </div>
   </div>
   <!-- Windows and right-click menus any page can open (lib/dialogs.svelte.js). -->
   {#if dialogs.request && inOrg}<RequestForm {...dialogs.request} onclose={() => (dialogs.request = null)} />{/if}
   {#if dialogs.menu}<div class="menus"><Menu {...dialogs.menu} width={innerWidth} height={innerHeight} onclose={() => (dialogs.menu = null)} /></div>{/if}
   <!-- Second step of a first start, after Discord. -->
-  {#if view.session && view.telemetrySetup}<TelemetrySetup />{/if}
+  {#if !popped && view.session && view.telemetrySetup}<TelemetrySetup />{/if}
 {:else if booted}
   <!-- Boot card done, saved session still coming back: a status plate instead of a blank window. -->
   <div class="restoring" data-tauri-drag-region><Scanning text="RESTORING" small="復元中" /></div>
 {/if}
-<Boot ondone={() => (booted = true)} />
+{#if remote && link.at === 'code'}<RemoteCode />{:else if !popped}<Boot ondone={() => (booted = true)} />{/if}
 
 <style>
   .menus {
@@ -211,13 +242,33 @@
     flex-direction: column;
     border: 1px solid rgba(255, 153, 0, 0.25);
   }
+  /* A tab's own window: its buttons sit in the corner, and the view's first line stops short of them. */
+  .corner {
+    position: fixed;
+    top: 6px;
+    right: 8px;
+    z-index: 40;
+    background: var(--background);
+  }
+  .aside {
+    float: right;
+    width: 104px;
+    height: 24px;
+  }
+  .content.popped {
+    padding-top: 8px;
+  }
+  .popped:not(.stacked) > :global(aside),
+  .popped:not(.stacked) > :global(.rail) {
+    margin-top: 26px;
+  }
   .content {
     flex: 1;
     min-height: 0;
     display: flex;
     padding: 4px 10px 10px;
   }
-  /* Intel docked under the page instead of on its right (settings.intelBottom). */
+  /* Intel docked under the page instead of on its right (`stacked`). */
   .stacked {
     flex-direction: column;
   }

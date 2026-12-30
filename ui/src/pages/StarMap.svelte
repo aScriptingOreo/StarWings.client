@@ -18,6 +18,7 @@
   import Section from '../hud/Section.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
+  import { pinch } from '../lib/pinch.js';
   import { plain } from '../lib/markup.js';
   import Jump, { load as loadVehicles } from '../hud/Jump.svelte';
   import Menu from '../hud/Menu.svelte';
@@ -36,7 +37,7 @@
   import { blink, plot, typing } from '../lib/mapfx.js';
   import { spotSays } from '../lib/spot.svelte.js';
   import { goal as lead, led, marking, nameOf } from '../lib/goal.svelte.js';
-  import { app, gameData, logShards, mapFile, setExactSpot, remember, remembered } from '../lib/store.svelte.js';
+  import { app, gameData, logShards, mapFile, setExactSpot, remember, remembered, remote } from '../lib/store.svelte.js';
   import { indexed, placesOf, rocksAt } from '../lib/mining.js';
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
   import { MARKS, elsewhere, mark } from '../lib/board.js';
@@ -461,7 +462,8 @@
       drag = null;
     };
     node.addEventListener('wheel', wheel, { passive: false });
-    return () => node.removeEventListener('wheel', wheel);
+    const apart = pinch(node);
+    return () => (apart(), node.removeEventListener('wheel', wheel));
   }
 
   /** Whether `ball` stands between the eye and `spot`. */
@@ -1011,10 +1013,10 @@
         {#if presence.qt}
           <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
         {/if}
-        <button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
-          title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>
-        {#if app.view.settings.exactSpot}<span class="dim hint-spot">{spotSays() || (app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${app.view.settings.hotkeys.locate} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot')}</span>{/if}
-        {#if app.view.settings.exactSpot && app.view.session && app.view.activeOrg}
+        {#if !remote}<button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
+          title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>{/if}
+        {#if app.view.settings.exactSpot && !remote}<span class="dim hint-spot">{spotSays() || (app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${app.view.settings.hotkeys.locate} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot')}</span>{/if}
+        {#if app.view.settings.exactSpot && !remote && app.view.session && app.view.activeOrg}
           {#if marking.waiting}
             <span class="mine"><b>{marking.waiting.text}</b> waits for your /showlocation <button onclick={marking.stop}>CANCEL</button></span>
           {:else}

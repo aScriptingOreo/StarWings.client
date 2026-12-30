@@ -117,4 +117,13 @@
     padding-block: 0;
     font-size: 13px;
   }
+  /* A phone: the place is on the card, one tap away; the name needs the room. */
+  @media (max-width: 700px) {
+    .pilot {
+      grid-template-columns: 22px minmax(0, 1.6fr) minmax(0, 1fr) 60px 56px;
+    }
+    .place {
+      display: none;
+    }
+  }
 </style>

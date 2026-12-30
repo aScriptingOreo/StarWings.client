@@ -1,8 +1,8 @@
 <script>
   import Tag from './Tag.svelte';
 
-  /** The first-launch card: sign in (step 1) and game telemetry (step 2). */
-  let { step, title, id, children } = $props();
+  /** The first-launch card: sign in (step 1) and game telemetry (step 2), or without a `step` the code for remote access. */
+  let { step = 0, title, id, children } = $props();
   const STEPS = ['DISCORD', 'TELEMETRY'];
 </script>
 
@@ -13,13 +13,13 @@
     <div class="rule"></div>
     <div class="sub">WING TELEMETRY LINK <span>CLOSED BETA</span></div>
 
-    <ol class="steps" aria-label="Step {step} of {STEPS.length}">
+    {#if step}<ol class="steps" aria-label="Step {step} of {STEPS.length}">
       {#each STEPS as name, i (name)}
         <li aria-current={i + 1 === step ? 'step' : undefined}>
           <Tag text="{i + 1} {name}" color={i + 1 < step ? 'var(--green)' : i + 1 === step ? 'var(--orange)' : 'var(--grey)'} size={14} />
         </li>
       {/each}
-    </ol>
+    </ol>{/if}
 
     <h2 {id}>{title}</h2>
     {@render children()}

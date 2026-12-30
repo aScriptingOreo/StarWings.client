@@ -3,7 +3,7 @@
   import Hint from '../hud/Hint.svelte';
   import Section from '../hud/Section.svelte';
   import { bindable, bound, buttonOf, changes, find, keyName, keyOf, MODIFIERS, profile, rebind, rebinds } from '../lib/keybinds.js';
-  import { app, mapFile, ownKeybinds, remember, remembered, saveKeybinds } from '../lib/store.svelte.js';
+  import { app, mapFile, ownKeybinds, remember, remembered, remote, saveKeybinds } from '../lib/store.svelte.js';
   import { fold, show } from '../lib/move.js';
 
   // Every bindable action, in the sections the game's own menu lists them in (keybinds.json), with your
@@ -152,7 +152,7 @@
         <button class:on={catching === true} onclick={() => (kind = 'keys', catching = true)}>{catching === true ? 'PRESS IT NOW · ESC CANCELS' : 'FIND BY KEY'}</button>
         {#if key}<button class="on" title="Stop filtering by this key" onclick={() => (key = '')}>{keyName(key)} ✕</button>{/if}
         <button class="chip" aria-pressed={changed} onclick={() => ((changed = !changed), reread())}>MY CHANGES</button>
-        {#if xml}<button class="chip" aria-pressed={editing} onclick={() => ((editing = !editing), (kind = 'keys'))}>EDIT</button>{/if}
+        {#if xml && !remote}<button class="chip" aria-pressed={editing} onclick={() => ((editing = !editing), (kind = 'keys'))}>EDIT</button>{/if}
         <span class="kinds">
           {#each KINDS as [id, label] (id)}<button class="chip" aria-pressed={kind === id} onclick={() => (kind = id)}>{label}</button>{/each}
         </span>
@@ -235,7 +235,7 @@
   }
   .list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
     gap: 0 18px;
   }
   .action {

@@ -135,12 +135,28 @@
   </label>
   <label>
     <input type="checkbox" checked={settings.intelBottom} onchange={(event) => setSettings({ intelBottom: event.currentTarget.checked })} />
-    Intel under the wings <Hint text="In ORG VIEW, instead of in a column on the right." />
+    Intel under the wings <Hint text="In ORG VIEW, instead of in a column on the right. A window higher than wide always has it there." />
   </label>
   <label>
     <input type="checkbox" checked={settings.closeToTray} onchange={(event) => setSettings({ closeToTray: event.currentTarget.checked })} />
     Close to tray <Hint text="The close button hides StarWing; the tray icon's menu quits it." />
   </label>
+  <label>
+    <input type="checkbox" checked={settings.remote} onchange={(event) => setSettings({ remote: event.currentTarget.checked })} />
+    Remote access <Hint text="Opens StarWing in the browser of a phone, tablet or laptop on your own network, for as long as it runs here. A device types the code once; switching this off logs them all out. If Windows asks, let StarWing use private networks. Radio, settings and sign-in stay on this PC." />
+  </label>
+  {#if settings.remote && view.remote}
+    {#if view.remote.error}
+      <Status label="ADDRESS" value={view.remote.error} color="var(--red)" />
+    {:else}
+      {#each view.remote.addresses as address (address)}
+        <div class="open"><Status label="ADDRESS" value={address} color="var(--green)" /></div>
+      {:else}
+        <Status label="ADDRESS" value="NO LOCAL NETWORK" color="var(--red)" />
+      {/each}
+      <div class="open"><Status label="CODE" value={view.remote.code.replace(/(...)/, '$1 ')} color="var(--amber)" /></div>
+    {/if}
+  {/if}
 {/snippet}
 
 {#snippet gameSlide()}
@@ -208,6 +224,10 @@
   }
   .slides > :global(.share) {
     min-width: 280px;
+  }
+  .open {
+    user-select: text;
+    -webkit-user-select: text;
   }
   h4 {
     margin: 10px 0 2px;

@@ -215,6 +215,7 @@ export function mock() {
       blueprints: {},
       flaggedServers: [],
       speakers: '',
+      remote: new URLSearchParams(location.search).has('remote'),
       alerts: new URLSearchParams(location.search).has('alerts') ? { quantum: 95, hydrogen: 95, hull: 95 } : {}, // `#overlay` with `?alerts`
     },
     // `#overlay?mode=layout` previews the overlay's other modes.
@@ -227,6 +228,7 @@ export function mock() {
     dataVersion: 1,
     dataSyncing: false,
     // `?update` (downloading) or `?update=ready`: the title bar's UPDATE pill.
+    remote: { port: 2950, addresses: ['http://192.168.1.20:2950'], code: '042517', error: null },
     update: new URLSearchParams(location.search).has('update')
       ? { version: '9.9.9', ...(new URLSearchParams(location.search).get('update') === 'ready' ? { progress: 1, ready: true } : { progress: 0.6, ready: false }) }
       : null,
@@ -259,4 +261,62 @@ export function mock() {
     view.session.organizations = [waiting];
   }
   return view;
+}
+
+// DISPLAYS: a Gladius under way, whose switches follow the buttons.
+const on = (active) => ({ enabled: true, active });
+const fake = {
+  settings: { coupled: on(true), esp: on(true), g_safe: on(true), cruise: on(false), speed_limiter: on(false), proximity_assist: on(true), proximity_assist_landing: on(true), stability: on(true), core: on(true), gravity_compensation: on(true), wind_compensation: { enabled: false, active: false }, command_behaviour: on(true) },
+  state: { gear: 1, vtol: null, transformation: null, landed: false },
+  power: { powerplants: true, engines: true, weapons: true, coolers: true, life_support: true, gravity_generators: false, sensors: true, shield_generators: true, shield_emitters: true },
+  guns: { gimbals_locked: false, staggered: true, precision_lines: true, lag_pips: false, single_pip: false, fading_pips: true, magnified: false, fallback_convergence: false },
+  mode: 2, lights: true, doors: { open: 2, lock: 2 },
+};
+export function fakeFrame() {
+  if (new URLSearchParams(location.search).has('nogame')) return null;
+  const wave = (slow, from, to) => from + ((Math.sin(Date.now() / slow) + 1) / 2) * (to - from);
+  const gauge = (current) => ({ current, max: 100 });
+  return {
+    vehicle: { state: {
+      name: 'Aegis Gladius', manufacturer: 'Aegis Dynamics', type: 1, lights: fake.lights, doors: fake.doors, health: 0.87, power: fake.power, shields: { level: 0.55, faces: [0.9, 0.18] }, master_mode: { mode: fake.mode, spooled: true },
+      annunciators: { pwr: 1, wpn: 1, thr: 4, shld: 2, cool: 1, qdrv: 1, radr: 1, prox: 1, hit: 6, misl: 1 }, quantum: { state: 4, spool: 1, calibration: 1, destination: { id: 'Stanton1_Lorville', display_name: 'Lorville' }, eta_seconds: 74, remaining_distance_m: 2.1e10 },
+      flight: { state: fake.state, settings: fake.settings, instruments: { speed: wave(3000, 180, 420), hydrogen_fuel: 0.71, quantum_fuel: 0.44, altitude: wave(5000, 2300, 2500), radar_altitude: 412, vertical_speed: wave(2000, -8, 12), atmospheric_density: 1.12, heading: wave(9000, 10, 80), g_meter: { current: wave(1500, 0.8, 7), max: 8.2 }, boost: { engaged: false, output: 0, reserves: wave(4000, 0.3, 1), critical: false } } },
+    } },
+    weapons: { preset_name: 'All Weapons', settings: fake.guns, weapons: [{ ready: true }, { ready: true }, { ready: false }], countermeasures: [{ kind: 1, amount: 42 }, { kind: 2, amount: 3 }] },
+    actor: { vitals: { health: gauge(82), oxygen: gauge(98), hunger: gauge(44), thirst: gauge(18), body_temperature: { current: 36.7, max: 42 }, heart_rate: wave(1200, 88, 96), gravity: 1, pressure: 0.98, intoxication: 0 }, state: { locomotion: 3, crew_role: 1, seat_name: 'Pilot Seat', operator_mode: 2, uec_balance: 4_218_500, crime_stat: 0, player_name: 'zeOreo', location: { hierarchy: [{ display_name: 'Stanton' }, { display_name: 'Hurston' }, { display_name: 'Lorville' }], jurisdiction: { display_name: 'Hurston Dynamics' }, armistice: false } }, environment: { temperature: 31, radiation: 0, breathable: true } },
+    turret: null,
+    game: { state: 3, debug: { fps: 84, frame_time_ms: 11.9, main_thread_ms: 9.4, render_thread_ms: 7.7, gpu_ms: 11.2, vram: { used_mb: 9100, budget_mb: 11300 }, network: { ping_ms: 47, packet_loss_percent: 0 }, server: { fps: 27 }, shard_name: 'PUB US-EAST 110' } },
+  };
+}
+const listed = (category, names, holdable = false) => names.map((name) => ({ name, category, holdable }));
+export const fakeActions = [
+  ...listed('player_emotes', ['emote_greet', 'emote_wave', 'emote_salute', 'emote_bow', 'emote_attention', 'emote_atease', 'emote_agree', 'emote_disagree', 'emote_dance', 'emote_cheer', 'emote_clap', 'emote_laugh', 'emote_flex', 'emote_gloat', 'emote_flirt', 'emote_whistle', 'emote_angry', 'emote_rude', 'emote_taunt', 'emote_threaten', 'emote_chicken', 'emote_blah', 'emote_burp', 'emote_smell', 'emote_cry', 'emote_gasp', 'emote_failure', 'emote_bored', 'emote_sleep', 'emote_sit', 'emote_wait', 'emote_launch', 'emote_cs_forward', 'emote_cs_left', 'emote_cs_right', 'emote_cs_stop', 'emote_cs_yes', 'emote_cs_no', 'emote_come', 'emote_point']),
+  ...listed('player', ['toggleEquipHelmet', 'toggle_flashlight', 'visor_wipe', 'mobiglas', 'v_starmap', 'pc_pit_inventory', 'select_primary_pit', 'select_secondary_pit', 'select_sidearm_pit', 'select_meleeweapon_pit', 'select_gadget_pit', 'selectUnarmedCombat', 'reload', 'ammoRepool', 'weapon_change_firemode', 'holster', 'inspect', 'pc_personal_thought', 'crouch', 'prone', 'thirdperson', 'toggle_contact', 'notification_accept', 'notification_decline']),
+  ...listed('spaceship_mining', ['v_decrease_mining_throttle', 'v_increase_mining_throttle', 'v_jettison_volatile_cargo', 'v_mining_use_consumable1', 'v_mining_use_consumable2', 'v_mining_use_consumable3', 'v_toggle_mining_laser_fire', 'v_toggle_mining_laser_type', 'v_toggle_mining_mode']),
+  ...listed('spaceship_salvage', ['v_salvage_cycle_modifiers_focused', 'v_salvage_decrease_beam_spacing', 'v_salvage_focus_all_heads', 'v_salvage_focus_left', 'v_salvage_focus_right', 'v_salvage_increase_beam_spacing', 'v_salvage_toggle_beam_spacing_axis', 'v_salvage_toggle_fire_disintegrate', 'v_salvage_toggle_fire_focused', 'v_salvage_toggle_fire_fracture', 'v_salvage_toggle_fire_left', 'v_salvage_toggle_fire_right', 'v_salvage_toggle_gimbal_mode', 'v_toggle_salvage_mode']),
+  ...listed('spaceship_engineering', ['v_cooler_throttle_down', 'v_cooler_throttle_up', 'v_engineering_assignment_engine_decrease', 'v_engineering_assignment_engine_increase', 'v_engineering_assignment_reset', 'v_engineering_assignment_shields_decrease', 'v_engineering_assignment_shields_increase', 'v_engineering_assignment_weapons_decrease', 'v_engineering_assignment_weapons_increase']),
+  ...listed('spaceship_other', ['v_atc_loading_area_request', 'v_shield_raise_level_back', 'v_shield_raise_level_forward', 'v_shield_reset_level', 'v_target_cycle_all_fwd', 'v_target_cycle_friendly_fwd', 'v_target_cycle_subitem_fwd', 'v_target_hail', 'v_target_pin_selected', 'v_target_remove_all_pins', 'v_target_toggle_lock_index_1', 'v_target_toggle_lock_index_2', 'v_target_toggle_lock_index_3', 'v_target_under_reticle', 'v_target_unlock', 'v_toggle_missile_mode', 'v_toggle_scan_mode', 'v_weapon_decrease_max_missiles', 'v_weapon_increase_max_missiles']),
+  ...listed('spaceship_movement', ['v_toggle_landing_system', 'v_vtol_toggle', 'v_ifcs_vector_decoupling_toggle', 'v_ifcs_toggle_esp', 'v_ifcs_toggle_gforce_safety', 'v_ifcs_throttle_swap_mode', 'v_ifcs_speed_limiter_toggle', 'v_ifcs_proximity_assist_toggle', 'v_ifcs_stability_toggle', 'v_ifcs_wind_compensation_toggle', 'v_master_mode_set_scm', 'v_master_mode_set_nav', 'v_master_mode_set_stealth', 'v_autoland', 'v_atc_request']),
+  ...listed('spaceship_power', ['v_power_toggle', 'v_power_toggle_thrusters', 'v_power_toggle_weapons', 'v_power_toggle_shields']),
+  ...listed('spaceship_weapons', ['v_weapon_gimbals_state_toggle', 'v_weapon_staggered_fire_toggle', 'v_weapon_countermeasure_decoy_launch', 'v_weapon_countermeasure_noise_launch', 'v_weapon_cycle_missile_fwd']),
+  ...listed('spaceship_targeting', ['v_target_cycle_hostile_fwd', 'v_target_cycle_attacker_fwd', 'v_target_lock_selected']),
+  ...listed('spaceship_radar', ['v_invoke_ping'], true),
+  ...listed('seat_general', ['v_eject', 'v_emergency_exit', 'v_self_destruct', 'v_toggle_all_doors', 'v_toggle_all_doorlocks', 'v_lights', 'v_light_amplification_toggle', 'v_toggle_quantum_mode'], true),
+];
+export function fakePress(name) {
+  const flip = (part, key) => (part[key] = !part[key]);
+  const setting = { v_ifcs_vector_decoupling_toggle: 'coupled', v_ifcs_toggle_esp: 'esp', v_ifcs_toggle_gforce_safety: 'g_safe', v_ifcs_throttle_swap_mode: 'cruise', v_ifcs_speed_limiter_toggle: 'speed_limiter', v_ifcs_proximity_assist_toggle: 'proximity_assist', v_ifcs_stability_toggle: 'stability' }[name];
+  const power = { v_power_toggle_thrusters: 'engines', v_power_toggle_weapons: 'weapons', v_power_toggle_shields: 'shield_generators' }[name];
+  if (setting) flip(fake.settings[setting], 'active');
+  else if (power) flip(fake.power, power);
+  else if (name === 'v_lights') flip(fake, 'lights');
+  else if (name === 'v_toggle_all_doors') fake.doors = { ...fake.doors, open: 3 - fake.doors.open };
+  else if (name.startsWith('v_master_mode_set_')) fake.mode = { nav: 1, scm: 2, stealth: 3 }[name.slice(18)];
+  else if (name === 'v_weapon_gimbals_state_toggle') flip(fake.guns, 'gimbals_locked');
+  else if (name === 'v_toggle_landing_system') {
+    const to = fake.state.gear === 3 ? 1 : 3;
+    fake.state.gear = to === 3 ? 2 : 4;
+    setTimeout(() => (fake.state.gear = to), 2000);
+  } else if (name === 'v_autoland') return 'inactive';
+  return 'ok';
 }

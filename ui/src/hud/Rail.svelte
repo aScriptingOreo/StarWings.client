@@ -40,6 +40,11 @@
     margin: 4px 0 0;
     padding: 0 5px 0 10px;
   }
+  @media (pointer: coarse) {
+    .rail.flat:not(:disabled) {
+      height: 44px;
+    }
+  }
   .rail:hover:not(:disabled) {
     border-color: var(--accent);
   }

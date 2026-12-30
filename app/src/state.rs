@@ -74,14 +74,22 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Where the main window was left, in physical pixels.
     pub main_window: Option<WindowPlace>,
+    /// Tabs with a window of their own, and where it was left; they open again at the next start.
+    pub pop_outs: BTreeMap<String, WindowPlace>,
     /// Vehicles marked as owned (DATABASE > VEHICLES): vehicle id -> how, "pledge" or "auec".
     pub fleet: BTreeMap<String, String>,
     /// Blueprints marked in the app: blueprint id -> "owned" or "want".
     pub blueprints: BTreeMap<String, String>,
     /// Linux: the sound server's name for the speakers StarWing plays on, from the next start (`mic::use_speakers`).
     pub speakers: String,
+    /// The front end for other devices on the player's own network (`remote.rs`).
+    pub remote: bool,
+    /// What devices that were let in are known by; gone when it's switched off, and they with it.
+    pub remote_key: String,
     /// Overlay alert limits the player changed (`DEFAULTS` in ui/src/lib/alerts.js has the rest); 0 = off.
     pub alerts: BTreeMap<String, f64>,
+    /// The DISPLAYS tab's pages, as `ui/src/lib/displays.js` writes and checks them; null until there are any.
+    pub displays: serde_json::Value,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -212,10 +220,14 @@ impl Default for Settings {
             show_overlay: true,
             close_to_tray: true,
             main_window: None,
+            pop_outs: BTreeMap::new(),
             fleet: BTreeMap::new(),
             blueprints: BTreeMap::new(),
             speakers: String::new(),
+            remote: false,
+            remote_key: String::new(),
             alerts: BTreeMap::new(),
+            displays: serde_json::Value::Null,
         }
     }
 }
@@ -319,6 +331,7 @@ pub struct Core {
     stay: Option<(String, String)>,
     /// A newer release being downloaded or waiting for a click (`updates` in main.rs).
     pub update: Option<UpdateView>,
+    pub remote: Option<RemoteView>,
     account_task: Option<JoinHandle<()>>,
     /// The saved session is being restored at startup and its result isn't applied yet: the
     /// window waits for it, so it opens straight on the remembered tab.
@@ -453,6 +466,7 @@ impl Core {
             flagged_reached: None,
             stay: None,
             update: None,
+            remote: None,
             account_task: None,
             restoring: false,
             unreachable: false,
@@ -493,10 +507,17 @@ impl Core {
         settings.clamp();
         // Window spots are tracked here; the front end's copy may be a tick old.
         settings.main_window = self.settings.main_window;
+        settings.pop_outs = std::mem::take(&mut self.settings.pop_outs);
         if settings.chosen_log() != self.settings.chosen_log() {
             self.game_log.send_replace(settings.chosen_log());
         }
         settings.telemetry_proven = self.settings.telemetry_proven;
+        settings.remote_key = std::mem::take(&mut self.settings.remote_key);
+        if !settings.remote {
+            settings.remote_key.clear();
+        } else if settings.remote_key.is_empty() {
+            settings.remote_key = crate::remote::new_key();
+        }
         if settings.passphrase != self.settings.passphrase {
             // A first one counts once the game has taken it; later ones don't lock anybody out again.
             if self.settings.passphrase.is_empty() && settings.telemetry_proven.is_none() {
@@ -558,6 +579,11 @@ impl Core {
     /// The org picked now, for calls that act on it (`org_fleet`).
     pub fn active_org_id(&self) -> Option<String> {
         self.active_org().map(|org| org.org_id.clone())
+    }
+
+    /// Everything the game says right now, for the DISPLAYS tab.
+    pub fn panel(&self) -> Option<game::panel::Frame> {
+        self.game.borrow().panel(tokio::time::Instant::now())
     }
 
     /// The Game.log being read.
@@ -1056,6 +1082,7 @@ impl Core {
             data_version: starwing_core::datapack::version(),
             data_syncing: starwing_core::datapack::syncing(),
             update: self.update.clone(),
+            remote: self.remote.clone(),
         }
     }
 }
@@ -1138,6 +1165,16 @@ pub struct View {
     data_version: u64,
     data_syncing: bool,
     update: Option<UpdateView>,
+    remote: Option<RemoteView>,
+}
+
+/// Remote access while it's on: where, the code that lets a device in, or what went wrong.
+#[derive(Serialize, Clone)]
+pub struct RemoteView {
+    pub port: u16,
+    pub addresses: Vec<String>,
+    pub code: String,
+    pub error: Option<String>,
 }
 
 /// The title bar's UPDATE pill: `progress` runs 0-1 while downloading, then `ready`.

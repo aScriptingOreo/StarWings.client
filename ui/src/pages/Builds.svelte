@@ -2,7 +2,7 @@
   import Section from '../hud/Section.svelte';
   import Tag from '../hud/Tag.svelte';
   import Grip from '../hud/Grip.svelte';
-  import { orgBuilds, remember, remembered } from '../lib/store.svelte.js';
+  import { copyText, orgBuilds, remember, remembered } from '../lib/store.svelte.js';
   import { decode, encode, usable } from '../lib/builds.js';
 
   /**
@@ -56,7 +56,7 @@
     say(dropped ? `Loaded. ${dropped} slot${dropped > 1 ? 's' : ''} no longer exist in this patch and stayed stock.` : `Loaded ${build.name || 'build'}.`);
   };
   const copy = async (build) => {
-    await navigator.clipboard.writeText(build.code ?? (await encode(build)));
+    await copyText(build.code ?? (await encode(build)));
     say('Build string copied. Paste it anywhere; anyone with StarWing can import it.');
   };
   const save = () => {

@@ -2,11 +2,37 @@ syntax = "proto3";
 
 package sc.game.telemetry.v1;
 
-// Wire-compatible subset of the game's local, read-only telemetry RPC (Alpha 5.0; full schema:
+// Wire-compatible subset of the game's local telemetry RPC (Alpha 5.0; full schema:
 // github.com/cig-oss/starcitizen-sdk). Every call sends `authorization: Bearer <passphrase>`.
-// Fields declared here are also the only ones relayed to wingmates: don't add private ones.
+// Fields of the stream declared here are also the only ones relayed to wingmates: don't add private ones.
 service GameTelemetryService {
   rpc TelemetryStream(TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
+  rpc TriggerGameAction(TriggerGameActionRequest) returns (TriggerGameActionResponse);
+  rpc ListTriggerableActions(ListTriggerableActionsRequest) returns (ListTriggerableActionsResponse);
+}
+
+// Only what the player presses (`actions.rs`).
+message TriggerGameActionRequest {
+  string action_name = 1;
+  // Held down this long instead of tapped; at most 10 s, and only when `holdable`.
+  optional uint32 hold_ms = 2;
+}
+
+message TriggerGameActionResponse {
+  // 1 done, 2 unknown action, 3 not available now, 4 too soon after the last, 5 failed, 6 can't be held, 7 blocked by the game.
+  int32 status = 1;
+}
+
+message ListTriggerableActionsRequest {}
+
+message ListTriggerableActionsResponse {
+  repeated TriggerableAction actions = 1;
+}
+
+message TriggerableAction {
+  string action_name = 1;
+  string category = 2;
+  bool holdable = 3;
 }
 
 message TelemetryStreamRequest {}

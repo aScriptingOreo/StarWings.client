@@ -4,23 +4,25 @@
 
 mod hotkeys;
 mod mic;
+mod remote;
 mod spot;
 mod state;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
 use starwing_core::{
+    actions,
     auth::{Api, BoardChange, OpsChange, OrgAction},
-    datapack, gamelog,
+    datapack, game, gamelog,
     live::Command,
     strings,
 };
 use std::{sync::Mutex, time::Duration};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Window,
-    WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::{PermissionKind, PermissionResponse},
+    webview::{Color, PermissionKind, PermissionResponse},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -39,6 +41,10 @@ fn main() {
     #[cfg(target_os = "linux")]
     mic::use_speakers();
     tauri::Builder::default()
+        // First, so a second StarWing ends before it does anything: the one that runs comes to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
         // Speakers only have names for a page that may use the microphone. Recording is `mic`'s job.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone => PermissionResponse::Allow,
@@ -82,6 +88,7 @@ fn main() {
             let settings = core.settings.clone();
             let wayland = core.wayland;
             app.manage(Mutex::new(core));
+            app.manage(Remote::new(&handle));
             if let Some(overlay) = app.get_webview_window("overlay")
                 && wayland
             {
@@ -96,7 +103,14 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 mic::name_speakers(&window);
             }
-            restore_main(&handle, settings.main_window);
+            if let Some(main) = app.get_webview_window("main") {
+                restore(&main, settings.main_window);
+            }
+            for (tab, place) in &settings.pop_outs {
+                if let Err(error) = open_tab(&handle, tab, Some(*place)) {
+                    eprintln!("{tab} window: {error}");
+                }
+            }
             apply_windows(&handle, None, &settings);
             tray(&handle)?;
             // Only tag builds (CI sets this) update themselves, so local builds stay put.
@@ -152,10 +166,19 @@ fn main() {
                 core.settings.show_overlay = false;
                 core.dirty = true;
             }
-            ("main", WindowEvent::Moved(_) | WindowEvent::Resized(_)) => remember_main(window),
+            (_, WindowEvent::Moved(_) | WindowEvent::Resized(_)) => remember(window),
             ("main", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 close_main(window.app_handle());
+            }
+            (label, WindowEvent::CloseRequested { .. }) => {
+                // Closed by the player: it stays closed. Quitting doesn't come by here.
+                if let Some(tab) = label.strip_prefix(TAB_WINDOW) {
+                    let state = window.state::<Shared>();
+                    let mut core = state.lock().expect("core lock");
+                    core.settings.pop_outs.remove(tab);
+                    core.dirty = true;
+                }
             }
             _ => {}
         })
@@ -182,6 +205,9 @@ fn main() {
             open_telemetry_setup,
             open_url,
             game_data,
+            game_frame,
+            game_actions,
+            press_action,
             own_keybinds,
             save_keybinds,
             log_history,
@@ -205,6 +231,7 @@ fn main() {
             sync_data,
             save_local,
             close_window,
+            pop_out,
             quit,
         ])
         .run(tauri::generate_context!())
@@ -329,10 +356,13 @@ fn install_staged(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
         }
         // Not `app.restart()`: it may relaunch the path this process started from, now the `.old`.
         app.cleanup_before_exit();
+        tauri_plugin_single_instance::destroy(app);
         std::process::Command::new(&exe).spawn()?;
         std::process::exit(0);
     }
     update.install(bytes)?;
+    // Or the new one would find this one still running, and leave.
+    tauri_plugin_single_instance::destroy(app);
     app.restart();
 }
 
@@ -386,14 +416,23 @@ fn ticker(app: AppHandle) {
     loop {
         std::thread::sleep(TICK);
         // Asked before the lock: the main thread may be waiting for it.
-        let watched = app.get_webview_window("main").is_some_and(|window| {
-            window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
-        });
+        let watched = app.webview_windows().iter().any(|(label, window)| {
+            label != "overlay"
+                && window.is_visible().unwrap_or(true)
+                && !window.is_minimized().unwrap_or(false)
+        }) || app.state::<Remote>().host.views.receiver_count() > 0;
         let (view, flagged) = {
             let state = app.state::<Shared>();
             let mut core = state.lock().expect("core lock");
             core.tick(watched);
             beats += 1;
+            // The PC may have joined another network since.
+            if beats.is_multiple_of(40)
+                && let Some(remote) = &mut core.remote
+                && remote.error.is_none()
+            {
+                remote.addresses = remote::addresses(remote.port);
+            }
             if beats.is_multiple_of(8) {
                 core.save(&app);
             }
@@ -405,6 +444,7 @@ fn ticker(app: AppHandle) {
         }
         if view != last {
             let _ = app.emit("state", &view);
+            tell(&app, &view);
             last = view;
         }
         follow_game(&app);
@@ -445,18 +485,181 @@ fn announce(app: &AppHandle, title: &str, body: &str) {
 /// Sends the current snapshot right away, so a click shows its effect without waiting.
 fn publish(app: &AppHandle, core: &mut Core) {
     core.tick(false); // polling is the ticker's job
-    let _ = app.emit(
-        "state",
-        serde_json::to_value(core.view()).expect("serialize view"),
-    );
+    let view = serde_json::to_value(core.view()).expect("serialize view");
+    let _ = app.emit("state", &view);
+    tell(app, &view);
+}
+
+/// The snapshot for other devices looking (`remote.rs`).
+fn tell(app: &AppHandle, view: &serde_json::Value) {
+    if let Some(remote) = app.try_state::<Remote>()
+        && remote.host.views.receiver_count() > 0
+    {
+        remote
+            .host
+            .views
+            .send_replace(remote::outside(view.clone()));
+    }
+}
+
+/// The web server for other devices, and what it runs as.
+struct Remote {
+    host: std::sync::Arc<remote::Host>,
+    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+}
+
+impl Remote {
+    fn new(app: &AppHandle) -> Self {
+        let (files, commands) = (app.clone(), app.clone());
+        let host = remote::Host {
+            gate: remote::Gate::default(),
+            views: tokio::sync::watch::Sender::new(serde_json::Value::Null),
+            asset: Box::new(move |path| {
+                let asset = files.asset_resolver().get(path.into())?;
+                Some((asset.bytes, asset.mime_type))
+            }),
+            call: Box::new(move |command, args| {
+                Box::pin(from_outside(commands.clone(), command, args))
+            }),
+        };
+        Self {
+            host: host.into(),
+            task: Mutex::default(),
+        }
+    }
+
+    /// Opens or shuts it, as the settings say.
+    fn follow(&self, app: &AppHandle, settings: &Settings) {
+        let mut task = self.task.lock().expect("remote lock");
+        if let Some(task) = task.take() {
+            task.abort();
+        }
+        let code = self.host.gate.set(&settings.remote_key);
+        with_core(app, |core| core.remote = None);
+        if !settings.remote {
+            return;
+        }
+        let (app, host) = (app.clone(), self.host.clone());
+        *task = Some(tauri::async_runtime::spawn(async move {
+            let opened = remote::open().await;
+            let port = opened.as_ref().ok().and_then(|on| on.local_addr().ok());
+            let port = port.map_or(0, |address| address.port());
+            let view = state::RemoteView {
+                port,
+                addresses: remote::addresses(port),
+                code,
+                error: opened.as_ref().err().map(ToString::to_string),
+            };
+            with_core(&app, |core| core.remote = Some(view));
+            if let Ok(listener) = opened {
+                remote::serve(listener, host).await;
+            }
+        }));
+    }
+}
+
+/// The commands another device may run. Signing in and out, updates, this PC's windows, sound, keys and files are not
+/// among them.
+async fn from_outside(
+    app: AppHandle,
+    command: String,
+    mut args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use serde_json::{Value, to_value};
+    fn take<T: serde::de::DeserializeOwned>(args: &mut Value, key: &str) -> Result<T, String> {
+        let value = args.get_mut(key).map(Value::take).unwrap_or_default();
+        serde_json::from_value(value).map_err(|error| format!("{key}: {error}"))
+    }
+    let args = &mut args;
+    let state = app.state::<Shared>();
+    let failed = |()| "failed".to_owned();
+    let answer = match command.as_str() {
+        "get_state" => return Ok(remote::outside(get_state(state))),
+        "app_version" => to_value(app_version(app.clone())),
+        "refresh_profile" => {
+            refresh_profile(app.clone());
+            Ok(Value::Null)
+        }
+        "refresh_org" => {
+            refresh_org(app.clone());
+            Ok(Value::Null)
+        }
+        "sync_data" => {
+            sync_data(app.clone());
+            Ok(Value::Null)
+        }
+        "connect_here" => {
+            connect_here(app.clone());
+            Ok(Value::Null)
+        }
+        "select_org" => {
+            select_org(app.clone(), take(args, "orgId")?);
+            Ok(Value::Null)
+        }
+        "org_action" => {
+            org_action(app.clone(), take(args, "action")?);
+            Ok(Value::Null)
+        }
+        "comms" => {
+            comms(app.clone(), take(args, "command")?);
+            Ok(Value::Null)
+        }
+        "set_settings" => {
+            let asked: Value = take(args, "settings")?;
+            let own = state.lock().expect("core lock").settings.clone();
+            let mut settings = to_value(own).map_err(|error| error.to_string())?;
+            for key in remote::SETTINGS {
+                if let Some(value) = asked.get(key) {
+                    settings[key] = value.clone();
+                }
+            }
+            let settings = serde_json::from_value(settings).map_err(|error| error.to_string())?;
+            set_settings(app.clone(), settings);
+            Ok(Value::Null)
+        }
+        "game_data" => to_value(game_data(take(args, "file")?).await),
+        "map_file" => {
+            let (file, hash) = (take(args, "file")?, take(args, "hash")?);
+            to_value(map_file(state, file, hash).await.map_err(failed)?)
+        }
+        "live_file" => to_value(
+            live_file(state, take(args, "file")?)
+                .await
+                .map_err(failed)?,
+        ),
+        "game_frame" => to_value(game_frame(state)),
+        "game_actions" => to_value(game_actions(state).await?),
+        "press_action" => {
+            to_value(press_action(state, take(args, "name")?, take(args, "hold")?).await?)
+        }
+        "own_keybinds" => to_value(own_keybinds(state).await.map_err(failed)?),
+        "log_history" => to_value(log_history(state).await.map_err(failed)?),
+        "log_shards" => to_value(log_shards(app.clone(), state).await.map_err(failed)?),
+        "log_stash" => to_value(log_stash(app.clone(), state).await.map_err(failed)?),
+        "org_board" => to_value(org_board(state, take(args, "change")?).await?),
+        "org_ops" => to_value(org_ops(state, take(args, "change")?).await?),
+        "org_fleet" => to_value(org_fleet(state, take(args, "share")?).await?),
+        "org_blueprints" => to_value(org_blueprints(state, take(args, "share")?).await?),
+        "org_builds" => {
+            let (publish, remove) = (take(args, "publish")?, take(args, "remove")?);
+            to_value(org_builds(state, publish, remove).await?)
+        }
+        _ => return Err("This works on the PC StarWing runs on only.".into()),
+    };
+    answer.map_err(|error| error.to_string())
 }
 
 /// Window side effects of a settings change (`before` is None at startup).
 fn apply_windows(app: &AppHandle, before: Option<&Settings>, after: &Settings) {
-    if before.is_none_or(|before| before.ui_zoom != after.ui_zoom)
-        && let Some(main) = app.get_webview_window("main")
-    {
-        let _ = main.set_zoom(after.ui_zoom);
+    if before.is_none_or(|before| before.remote != after.remote) {
+        app.state::<Remote>().follow(app, after);
+    }
+    if before.is_none_or(|before| before.ui_zoom != after.ui_zoom) {
+        for (label, window) in app.webview_windows() {
+            if label != "overlay" {
+                let _ = window.set_zoom(after.ui_zoom);
+            }
+        }
     }
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
@@ -737,14 +940,85 @@ mod foreground {
     pub fn restore() {}
 }
 
-/// Puts the main window back where it was left, then shows it (it starts hidden so it
-/// doesn't flash at the default spot). A spot no monitor covers any more is skipped.
-fn restore_main(app: &AppHandle, place: Option<WindowPlace>) {
-    let Some(main) = app.get_webview_window("main") else {
-        return;
+/// The label of a tab's own window, before the tab's name.
+const TAB_WINDOW: &str = "tab-";
+/// Tabs that can have one. Not RADIO: its audio runs in the main window.
+const TABS: [&str; 9] = [
+    "me",
+    "org",
+    "ops",
+    "logistics",
+    "fleet",
+    "tools",
+    "database",
+    "map",
+    "displays",
+];
+
+/// Whether `tab` can have a window: one of `TABS`, or one page of DISPLAYS (`displays_<page id>`).
+fn has_window(tab: &str) -> bool {
+    let page = tab.strip_prefix("displays_");
+    TABS.contains(&tab)
+        || page.is_some_and(|id| {
+            (1..=40).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+#[test]
+fn only_tabs_and_displays_pages_get_windows() {
+    assert!(has_window("map") && has_window("displays_ab12cd34"));
+    for wrong in ["radio", "displays_", "displays_../x", "displays_a b"] {
+        assert!(!has_window(wrong), "{wrong}");
+    }
+}
+
+/// Opens a tab in a window of its own (right-click on it), or brings that window up.
+fn open_tab(app: &AppHandle, tab: &str, place: Option<WindowPlace>) -> tauri::Result<()> {
+    let label = format!("{TAB_WINDOW}{tab}");
+    if let Some(window) = app.get_webview_window(&label) {
+        window.unminimize()?;
+        return window.set_focus();
+    }
+    if !has_window(tab) {
+        return Ok(());
+    }
+    let page = WebviewUrl::App(format!("index.html#tab={tab}").into());
+    let window = WebviewWindowBuilder::new(app, label, page)
+        .title(format!("StarWing {}", tab.to_uppercase()))
+        .inner_size(900., 640.)
+        .min_inner_size(380., 340.)
+        .decorations(false)
+        .visible(false)
+        .background_color(Color(6, 6, 6, 255))
+        .build()?;
+    restore(&window, place.filter(|place| place.width > 0));
+    Ok(())
+}
+
+/// Async: building a window from a command that blocks the main thread hangs on Windows.
+#[tauri::command]
+async fn pop_out(app: AppHandle, tab: String) -> Result<(), String> {
+    open_tab(&app, &tab, None).map_err(|error| error.to_string())?;
+    let state = app.state::<Shared>();
+    let zoom = {
+        let mut core = state.lock().expect("core lock");
+        if has_window(&tab) {
+            core.settings.pop_outs.entry(tab.clone()).or_default();
+            core.dirty = true;
+        }
+        core.settings.ui_zoom
     };
+    if let Some(window) = app.get_webview_window(&format!("{TAB_WINDOW}{tab}")) {
+        let _ = window.set_zoom(zoom);
+        remember(&window.as_ref().window()); // also if it's never moved
+    }
+    Ok(())
+}
+
+/// Puts a window back where it was left, then shows it (it starts hidden so it
+/// doesn't flash at the default spot). A spot no monitor covers any more is skipped.
+fn restore(main: &WebviewWindow, place: Option<WindowPlace>) {
     if let Some(place) = place {
-        let _ = main.set_size(PhysicalSize::new(place.width, place.height));
         // The title bar's left end must land on some monitor, or the window can't be dragged back.
         let (x, y) = (place.x + 60, place.y + 20);
         let visible = main.available_monitors().is_ok_and(|monitors| {
@@ -757,6 +1031,8 @@ fn restore_main(app: &AppHandle, place: Option<WindowPlace>) {
         if visible {
             let _ = main.set_position(PhysicalPosition::new(place.x, place.y));
         }
+        // After the move: landing on a screen with another scale resizes it.
+        let _ = main.set_size(PhysicalSize::new(place.width, place.height));
         if place.maximized {
             let _ = main.maximize();
         }
@@ -764,24 +1040,35 @@ fn restore_main(app: &AppHandle, place: Option<WindowPlace>) {
     let _ = main.show();
 }
 
-/// Records the main window's spot as it moves or resizes.
-fn remember_main(window: &Window) {
-    if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
+/// Records the spot of the main window or a tab's as it moves or resizes.
+fn remember(window: &Window) {
+    let tab = window.label().strip_prefix(TAB_WINDOW);
+    if (tab.is_none() && window.label() != "main")
+        || window.is_minimized().unwrap_or(true)
+        || !window.is_visible().unwrap_or(false)
+    {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
     let (position, size) = (window.outer_position(), window.inner_size());
     let state = window.state::<Shared>();
     let mut core = state.lock().expect("core lock");
-    let mut place = core.settings.main_window.unwrap_or_default();
+    let known = match tab {
+        Some(tab) => core.settings.pop_outs.get(tab).copied(),
+        None => core.settings.main_window,
+    };
+    let mut place = known.unwrap_or_default();
     place.maximized = maximized;
     // Keep the restored size and spot while maximized, so un-maximizing goes back there.
     if !maximized && let (Ok(position), Ok(size)) = (position, size) {
         (place.x, place.y) = (position.x, position.y);
         (place.width, place.height) = (size.width, size.height);
     }
-    if core.settings.main_window != Some(place) {
-        core.settings.main_window = Some(place);
+    if known != Some(place) {
+        match tab {
+            Some(tab) => _ = core.settings.pop_outs.insert(tab.into(), place),
+            None => core.settings.main_window = Some(place),
+        }
         core.dirty = true;
     }
 }
@@ -993,6 +1280,30 @@ async fn save_keybinds(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// All the game says right now, for the DISPLAYS tab: it asks while it shows. Null without the game.
+#[tauri::command]
+fn game_frame(state: tauri::State<'_, Shared>) -> Option<game::panel::Frame> {
+    state.lock().expect("core lock").panel()
+}
+
+/// What `press_action` can press.
+#[tauri::command]
+async fn game_actions(state: tauri::State<'_, Shared>) -> Result<Vec<actions::Action>, String> {
+    let passphrase = state.lock().expect("core lock").settings.passphrase.clone();
+    actions::list(&game::endpoint(), passphrase.trim()).await
+}
+
+/// Presses one of the game's own actions, or holds it for `hold` ms. Only ever for a press of the player's own.
+#[tauri::command]
+async fn press_action(
+    state: tauri::State<'_, Shared>,
+    name: String,
+    hold: Option<u32>,
+) -> Result<&'static str, String> {
+    let passphrase = state.lock().expect("core lock").settings.passphrase.clone();
+    actions::press(&game::endpoint(), passphrase.trim(), name, hold).await
 }
 
 /// The player's own rebinds, as the game saved them; null without a game install.
@@ -1242,8 +1553,12 @@ fn app_version(app: AppHandle) -> String {
 
 /// The title bar's close button.
 #[tauri::command]
-fn close_window(app: AppHandle) {
-    close_main(&app);
+fn close_window(app: AppHandle, window: WebviewWindow) {
+    if window.label() == "main" {
+        close_main(&app);
+    } else {
+        let _ = window.close();
+    }
 }
 
 #[tauri::command]

@@ -87,7 +87,9 @@ export function tiles(rows) {
 
 /** Deflated base64 → bytes. */
 export async function inflate(data) {
-  const packed = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+  const letters = atob(data);
+  const packed = new Uint8Array(letters.length);
+  for (let at = 0; at < packed.length; at++) packed[at] = letters.charCodeAt(at);
   return new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
 }
 
@@ -125,20 +127,21 @@ export const KINDS = {
   rock: ['ROCKS', '#6b5a43'],
 };
 
-/** What the graphics card draws of a mesh: triangles (x, y, z and the face's direction per corner). */
-export function drawable({ points, faces }) {
-  const { order, sizes } = bySize(points, faces);
-  faces = order;
-  const solid = new Float32Array(faces.length * 6);
-  const sides = facings(points, faces);
-  for (let corner = 0; corner < faces.length; corner++) {
-    const [from, side] = [faces[corner] * 3, Math.floor(corner / 3) * 3];
-    for (let axis = 0; axis < 3; axis++) {
-      solid[corner * 6 + axis] = points[from + axis];
-      solid[corner * 6 + 3 + axis] = sides[side + axis];
-    }
+const drawn = new WeakMap();
+/**
+ * What the graphics card draws of a mesh: its corners, the faces' order (`bySize`), and `edges()`, the lines (`creases`),
+ * worked out when first asked for. Made once per mesh.
+ */
+export function drawable(mesh) {
+  if (!drawn.has(mesh)) {
+    const points = mesh.points instanceof Float32Array ? mesh.points : Float32Array.from(mesh.points);
+    const { order, sizes } = bySize(points, mesh.faces);
+    // 65535 itself means "start over" to the graphics card.
+    const kind = points.length / 3 < 65535 ? Uint16Array : Uint32Array;
+    let lines;
+    drawn.set(mesh, { points, faces: kind.from(order), sizes, edges: () => (lines ??= kind.from(creases(points, order))) });
   }
-  return { solid, sizes };
+  return drawn.get(mesh);
 }
 
 /**
@@ -184,55 +187,72 @@ export function bySize(points, faces) {
   return { order, sizes };
 }
 
-const SMOOTH = Math.cos((28 * Math.PI) / 180);
+const CREASE = Math.cos((30 * Math.PI) / 180);
 /**
- * Where each face looks, evened out with the faces around it that look nearly the same way (bigger ones count more).
- * Simplified meshes have panels in slivers a few degrees apart: each its own tone and crease, they read as noise.
+ * The edges to draw as lines, two corners each: where two faces meet at 30° or more, or one ends. The same ones as three.js'
+ * EdgesGeometry finds, about five times as fast: that one names every corner and edge with a string.
  */
-export function facings(points, faces, rounds = 3) {
-  const count = faces.length / 3;
-  let now = new Float32Array(count * 3);
-  const area = new Float32Array(count);
-  for (let face = 0; face < count; face++) {
-    const [a, b, c] = [faces[face * 3] * 3, faces[face * 3 + 1] * 3, faces[face * 3 + 2] * 3];
-    const [ux, uy, uz] = [points[b] - points[a], points[b + 1] - points[a + 1], points[b + 2] - points[a + 2]];
-    const [vx, vy, vz] = [points[c] - points[a], points[c + 1] - points[a + 1], points[c + 2] - points[a + 2]];
+export function creases(points, faces) {
+  const spots = new Int32Array(points.length).map((_, index) => Math.round(points[index] * 1e4));
+  let mask = 1;
+  while (mask < faces.length * 2) mask *= 2;
+  const table = new Int32Array(mask--);
+  // Corners in the same spot count as one: loose parts often touch.
+  const same = new Uint32Array(points.length / 3);
+  for (let corner = 0; corner < same.length; corner++) {
+    const [x, y, z] = [spots[corner * 3], spots[corner * 3 + 1], spots[corner * 3 + 2]];
+    let slot = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    for (; table[slot]; slot = (slot + 1) & mask) {
+      const other = (table[slot] - 1) * 3;
+      if (spots[other] === x && spots[other + 1] === y && spots[other + 2] === z) break;
+    }
+    table[slot] ||= corner + 1;
+    same[corner] = table[slot] - 1;
+  }
+  table.fill(0);
+  const end = (side) => faces[side % 3 === 2 ? side - 2 : side + 1];
+  /** Where the side from one corner to another is in the table, or would go. */
+  const seek = (from, to) => {
+    let slot = (Math.imul(from, 73856093) ^ Math.imul(to, 19349663)) & mask;
+    for (; table[slot]; slot = (slot + 1) & mask) {
+      const side = table[slot] - 1;
+      if (same[faces[side]] === from && same[end(side)] === to) break;
+    }
+    return slot;
+  };
+  const met = new Uint8Array(faces.length); // sides that found their neighbour
+  const looks = new Float32Array(faces.length);
+  const out = [];
+  for (let face = 0; face < faces.length; face += 3) {
+    const [a, b, c] = [faces[face], faces[face + 1], faces[face + 2]];
+    if (same[a] === same[b] || same[b] === same[c] || same[c] === same[a]) {
+      met.fill(1, face, face + 3);
+      continue;
+    }
+    const [i, j, k] = [a * 3, b * 3, c * 3];
+    const [ux, uy, uz] = [points[j] - points[i], points[j + 1] - points[i + 1], points[j + 2] - points[i + 2]];
+    const [vx, vy, vz] = [points[k] - points[i], points[k + 1] - points[i + 1], points[k + 2] - points[i + 2]];
     const [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
     const length = Math.sqrt(x * x + y * y + z * z) || 1;
-    now.set([x / length, y / length, z / length], face * 3);
-    area[face] = length;
-  }
-  // The faces at each corner, one list after the other.
-  const starts = new Uint32Array(points.length / 3 + 1);
-  for (const corner of faces) starts[corner + 1]++;
-  for (let corner = 1; corner < starts.length; corner++) starts[corner] += starts[corner - 1];
-  const next = starts.slice();
-  const around = new Uint32Array(faces.length);
-  faces.forEach((corner, index) => (around[next[corner]++] = Math.floor(index / 3)));
-  const own = now;
-  for (let round = 0; round < rounds; round++) {
-    const out = new Float32Array(now.length);
-    for (let face = 0; face < count; face++) {
-      const [ox, oy, oz] = [own[face * 3], own[face * 3 + 1], own[face * 3 + 2]];
-      let [x, y, z] = [0, 0, 0];
-      for (let corner = 0; corner < 3; corner++) {
-        const spot = faces[face * 3 + corner];
-        for (let at = starts[spot]; at < starts[spot + 1]; at++) {
-          const other = around[at] * 3;
-          const same = ox * now[other] + oy * now[other + 1] + oz * now[other + 2];
-          if (Math.abs(same) < SMOOTH) continue;
-          const weight = Math.sign(same) * area[around[at]]; // wound the other way round: turned
-          x += now[other] * weight;
-          y += now[other + 1] * weight;
-          z += now[other + 2] * weight;
-        }
+    looks[face] = x / length;
+    looks[face + 1] = y / length;
+    looks[face + 2] = z / length;
+    for (let side = face; side < face + 3; side++) {
+      const [from, to] = [same[faces[side]], same[end(side)]];
+      const other = table[seek(to, from)] - 1;
+      if (other >= 0 && !met[other]) {
+        const its = other - (other % 3);
+        if (looks[face] * looks[its] + looks[face + 1] * looks[its + 1] + looks[face + 2] * looks[its + 2] <= CREASE) out.push(faces[side], end(side));
+        met[other] = met[side] = 1;
+        continue;
       }
-      const length = Math.sqrt(x * x + y * y + z * z);
-      out.set(length ? [x / length, y / length, z / length] : [ox, oy, oz], face * 3);
+      const slot = seek(from, to);
+      if (table[slot]) met[side] = 1; // a third face on this edge
+      else table[slot] = side + 1;
     }
-    now = out;
   }
-  return now;
+  for (let side = 0; side < faces.length; side++) if (!met[side]) out.push(faces[side], end(side));
+  return out;
 }
 
 /** The box around a part: `low` and `high` corners on the map. */

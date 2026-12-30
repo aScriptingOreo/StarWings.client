@@ -1,8 +1,8 @@
 // Small pictures of ships for the MAP, from the models VEHICLES shows. One hidden WebGL canvas draws them all, one
 // after another, and each is copied to its own: a page may only have a few WebGL canvases.
 import { scene } from './scene.js';
-import { drawable, unpack } from './site.js';
-import { mapFile } from './store.svelte.js';
+import { shipModel } from './models.js';
+import { drawable } from './site.js';
 
 export const SIZE = 48; // px
 let canvas;
@@ -15,13 +15,13 @@ export function modelOf(vehicle) {
   return parts.get(vehicle.id);
 }
 async function load(vehicle) {
-  const file = vehicle.model && (await mapFile(...vehicle.model));
-  if (!file?.mesh) return null;
+  const model = await shipModel(vehicle);
+  if (!model) return parts.delete(vehicle.id), null; // the next one to ask tries again
   canvas ??= document.createElement('canvas');
   stage ??= scene(canvas, { drawn: [], shapes: [] });
   if (!stage) return null;
-  const { low, size } = file.mesh;
-  const shape = stage.add({ ...drawable(await unpack(file.mesh)), color: '#e8fcff' });
+  const { mesh, low, size } = model;
+  const shape = stage.add({ ...drawable(mesh), color: '#e8fcff' });
   return { shape, base: 0, width: Math.max(...size), middle: low.map((value, axis) => value + size[axis] / 2) };
 }
 

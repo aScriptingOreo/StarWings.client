@@ -18,6 +18,8 @@ export function copies(fleet, id) {
   for (let key = id; fleet[key]; key = `${id}--${out.length + 1}`) out.push(fleet[key]);
   return out;
 }
+/** How the next one of a kind was most likely got: another way than the one you have; pledged, when you have none or both. */
+export const nextHow = (fleet, id) => (copies(fleet, id).length && !copies(fleet, id).includes('auec') ? 'auec' : 'pledge');
 /** The fleet with `hows` as all there is of `id`. */
 export function withCopies(fleet, id, hows) {
   const rest = Object.fromEntries(Object.entries(fleet).filter(([key]) => base(key) !== id));
@@ -236,7 +238,7 @@ export const colorOf = (vehicle) => JOBS.find(([name]) => name === jobsOf(vehicl
 
 const YARDSTICK = 'aegs-gladius';
 /**
- * What each vehicle brings, stock or as built (`builds`: id -> picks): id -> `{ dps, hp, cargo, crew, power }`.
+ * What each vehicle brings, stock or as built (`builds`: id -> picks): id -> `{ dps, hp, hull, shield, scm, cargo, crew, power }`.
  * `power` counts in stock Gladiuses: the root of firepower times durability, so twice the guns on twice the hull
  * is worth two. It knows nothing of speed, range or the pilot. Null for ships without numbers in the game files.
  */
@@ -245,7 +247,7 @@ export function strengths(list, parts, builds = {}) {
     if (!vehicle?.ports) return null;
     const sum = totals(vehicle, slots(vehicle, parts, picks));
     const [dps, hp] = [sum.pilotDps + sum.crewDps, (sum.hull ?? 0) + sum.shieldHp];
-    return { dps, hp, cargo: sum.cargo, crew: vehicle.crew ?? 1, power: Math.sqrt(dps * hp) };
+    return { dps, hp, hull: sum.hull ?? 0, shield: sum.shieldHp, scm: sum.flight?.scm ?? null, cargo: sum.cargo, crew: vehicle.crew ?? 1, power: Math.sqrt(dps * hp) };
   };
   const one = raw(list.find(({ id }) => id === YARDSTICK))?.power || 1;
   const known = new Map();

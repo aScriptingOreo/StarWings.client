@@ -1,6 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import Tag from '../hud/Tag.svelte';
+  import { pinch } from '../lib/pinch.js';
   import { anchored, declutter, project, unproject } from '../lib/map.js';
   import { plain } from '../lib/markup.js';
   import { blink, typing } from '../lib/mapfx.js';
@@ -178,7 +179,8 @@
       drag = null;
     };
     node.addEventListener('wheel', wheel, { passive: false });
-    return () => node.removeEventListener('wheel', wheel);
+    const apart = pinch(node);
+    return () => (apart(), node.removeEventListener('wheel', wheel));
   }
 </script>
 

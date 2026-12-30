@@ -1,6 +1,6 @@
 use prost::{
     Message,
-    bytes::Bytes,
+    bytes::{Buf, Bytes},
     encoding::{decode_key, skip_field},
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,11 @@ use tokio::{
 
 pub mod wire {
     tonic::include_proto!("sc.game.telemetry.v1");
+}
+
+/// All the game sends, for the player's own eyes (the DISPLAYS tab); `wire` is what others may get.
+pub mod panel {
+    tonic::include_proto!("starwing.panel");
 }
 
 use wire::{
@@ -708,6 +713,8 @@ pub struct GameState {
     actor: Option<(ActorFrame, Instant)>,
     vehicle: Option<(VehicleState, Instant)>,
     sections: BTreeMap<u32, (Bytes, Instant)>,
+    /// The newest frame as it came, only ever read by `panel`.
+    raw: Option<(Bytes, Instant)>,
     /// Last DOWNED/DEAD event and the health it happened at. Events fire once, so this sticks.
     life: Option<(i32, Option<f32>)>,
     /// The game refused the passphrase.
@@ -785,6 +792,12 @@ impl GameState {
             // shortcut: fall back to the display reading if a future game update exceeds the snapshot cap.
             self.sections.clear();
         }
+    }
+
+    /// Everything in the newest frame. Stays on this PC and the player's own devices.
+    pub fn panel(&self, now: Instant) -> Option<panel::Frame> {
+        let (raw, _) = self.raw.as_ref().filter(|(_, at)| now - *at < STALE)?;
+        panel::Frame::decode(raw.clone()).ok()
     }
 
     /// The snapshot split by top-level field, so a sender can relay only what changed.
@@ -893,6 +906,11 @@ fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
         .then(|| (gauge.current / gauge.max * 100.).clamp(0., 100.).round())
 }
 
+/// Where the game listens. The override is for a preview server beside a live game.
+pub fn endpoint() -> String {
+    std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into())
+}
+
 /// Reads the game's feed with the passphrase from the game's options, reconnecting when it changes.
 /// `anchors`: exact places the player found out by hand; positions are worked out from the newest.
 pub async fn collect(
@@ -900,8 +918,7 @@ pub async fn collect(
     mut passphrase: watch::Receiver<String>,
     mut anchors: watch::Receiver<String>,
 ) {
-    // Dev override so the preview server can run beside a live game.
-    let endpoint = std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into());
+    let endpoint = endpoint();
     loop {
         let key = passphrase.borrow_and_update().trim().to_owned();
         // The game refuses everything without one, and bursts of wrong ones lock out other tools.
@@ -935,13 +952,14 @@ pub(crate) async fn follow(
                         state.accepted = true;
                         output.send_replace(state.clone());
                     }
-                    Ok(Ok(Some(frame))) => {
+                    Ok(Ok(Some(Both(frame, raw)))) => {
                         state.accepted = true;
                         retry = Duration::from_secs(1);
                         if anchors.has_changed().unwrap_or(false) {
                             state.track.anchor(anchors.borrow_and_update().clone());
                         }
                         state.apply(frame, Instant::now());
+                        state.raw = Some((raw, Instant::now()));
                         output.send_replace(state.clone());
                     }
                     Ok(Err(status)) => break Some(status),
@@ -960,19 +978,66 @@ pub(crate) async fn follow(
     }
 }
 
-async fn game_stream(
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+pub(crate) async fn connect(
     endpoint: &str,
-    passphrase: &str,
-) -> Result<tonic::Streaming<TelemetryStreamResponse>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<tonic::client::Grpc<tonic::transport::Channel>, Failure> {
     let channel = tonic::transport::Endpoint::from_shared(endpoint.to_owned())?
         .connect_timeout(Duration::from_secs(3))
         .connect()
         .await?;
-    let mut client = tonic::client::Grpc::new(channel).max_decoding_message_size(MAX_SNAPSHOT);
-    let mut request = tonic::Request::new(TelemetryStreamRequest {});
+    Ok(tonic::client::Grpc::new(channel).max_decoding_message_size(MAX_SNAPSHOT))
+}
+
+/// `message` with the passphrase every call has to carry.
+pub(crate) fn request<T>(passphrase: &str, message: T) -> Result<tonic::Request<T>, Failure> {
+    let mut request = tonic::Request::new(message);
     request
         .metadata_mut()
         .insert("authorization", format!("Bearer {passphrase}").parse()?);
+    Ok(request)
+}
+
+/// One frame twice: the part others may get, and the bytes it came as.
+pub(crate) struct Both(pub TelemetryStreamResponse, pub Bytes);
+
+#[derive(Default)]
+struct BothCodec;
+
+impl tonic::codec::Codec for BothCodec {
+    type Encode = TelemetryStreamRequest;
+    type Decode = Both;
+    type Encoder = tonic_prost::ProstEncoder<TelemetryStreamRequest>;
+    type Decoder = Self;
+
+    fn encoder(&mut self) -> Self::Encoder {
+        Default::default()
+    }
+
+    fn decoder(&mut self) -> Self {
+        Self
+    }
+}
+
+impl tonic::codec::Decoder for BothCodec {
+    type Item = Both;
+    type Error = tonic::Status;
+
+    fn decode(
+        &mut self,
+        buffer: &mut tonic::codec::DecodeBuf<'_>,
+    ) -> Result<Option<Both>, tonic::Status> {
+        let raw = buffer.copy_to_bytes(buffer.remaining());
+        let frame = TelemetryStreamResponse::decode(raw.clone())
+            .map_err(|error| tonic::Status::internal(error.to_string()))?;
+        Ok(Some(Both(frame, raw)))
+    }
+}
+
+async fn game_stream(endpoint: &str, passphrase: &str) -> Result<tonic::Streaming<Both>, Failure> {
+    let mut client = connect(endpoint).await?;
+    let request = request(passphrase, TelemetryStreamRequest {})?;
     let response = timeout(Duration::from_secs(5), async {
         client
             .ready()
@@ -984,8 +1049,7 @@ async fn game_stream(
                 tonic::codegen::http::uri::PathAndQuery::from_static(
                     "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream",
                 ),
-                tonic_prost::ProstCodec::<TelemetryStreamRequest, TelemetryStreamResponse>::default(
-                ),
+                BothCodec,
             )
             .await
     })
@@ -1067,7 +1131,7 @@ pub(crate) mod tests {
             .await
             .expect("game telemetry on :2942");
         for _ in 0..20 {
-            let Ok(Some(frame)) = stream.message().await else {
+            let Ok(Some(Both(frame, _))) = stream.message().await else {
                 break;
             };
             if let Some(state) = frame.vehicle.and_then(|vehicle| vehicle.state) {
@@ -1090,7 +1154,7 @@ pub(crate) mod tests {
             .expect("game telemetry on :2942");
         let mut last = String::new();
         for _ in 0..100 {
-            let Ok(Some(frame)) = stream.message().await else {
+            let Ok(Some(Both(frame, _))) = stream.message().await else {
                 break;
             };
             let mut situation = Situation::default();
@@ -1247,11 +1311,42 @@ pub(crate) mod tests {
                 }),
             ])))
         }
+
+        async fn trigger_game_action(
+            &self,
+            _: tonic::Request<wire::TriggerGameActionRequest>,
+        ) -> Result<tonic::Response<wire::TriggerGameActionResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("not here"))
+        }
+
+        async fn list_triggerable_actions(
+            &self,
+            _: tonic::Request<wire::ListTriggerableActionsRequest>,
+        ) -> Result<tonic::Response<wire::ListTriggerableActionsResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("not here"))
+        }
+    }
+
+    /// aUEC (4) is private: `panel` reads it, what goes to wingmates doesn't have it.
+    #[test]
+    fn the_panel_sees_what_wingmates_do_not() {
+        let state = [&[8, 1, 32][..], &[0xD2, 9]].concat();
+        let actor = [&[18, state.len() as u8][..], &state].concat();
+        let raw = Bytes::from([&[50, actor.len() as u8][..], &actor].concat());
+        let now = Instant::now();
+        let mut game = GameState::default();
+        game.apply(TelemetryStreamResponse::decode(raw.clone()).unwrap(), now);
+        game.raw = Some((raw, now));
+        let own = game.panel(now).unwrap().actor.unwrap().state.unwrap();
+        assert_eq!((own.locomotion, own.uec_balance), (1, 1234));
+        assert!(game.panel(now + STALE).is_none());
+        let sent = panel::Frame::decode(game.raw_snapshot(now).unwrap()).unwrap();
+        assert_eq!(sent.actor.unwrap().state.unwrap().uec_balance, 0);
     }
 
     pub(crate) async fn fixture() -> (
         tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
-        tonic::Streaming<TelemetryStreamResponse>,
+        tonic::Streaming<Both>,
     ) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1388,9 +1483,9 @@ pub(crate) mod tests {
         let (server, mut stream) = fixture().await;
         let mut state = GameState::default();
         let now = Instant::now();
-        state.apply(stream.message().await.unwrap().unwrap(), now);
+        state.apply(stream.message().await.unwrap().unwrap().0, now);
         state.apply(
-            stream.message().await.unwrap().unwrap(),
+            stream.message().await.unwrap().unwrap().0,
             now + Duration::from_secs(1),
         );
         let reading = state.snapshot(now + Duration::from_secs(2)).unwrap();
@@ -1409,7 +1504,7 @@ pub(crate) mod tests {
         assert_eq!(ship.noise, Some(5));
         assert_eq!(ship.shield_faces, vec![100., 50., 0., 25.]);
         assert_eq!(state.snapshot(now + STALE).unwrap().health_pct, None);
-        state.apply(stream.message().await.unwrap().unwrap(), now + STALE);
+        state.apply(stream.message().await.unwrap().unwrap().0, now + STALE);
         assert_eq!(state.snapshot(now + STALE), None);
         assert_eq!(state.snapshot(now + Duration::from_secs(4)), None);
         let Some(HudTelemetry::Actor(actor)) = state.hud(now + STALE) else {

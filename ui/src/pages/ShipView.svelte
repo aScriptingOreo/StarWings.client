@@ -1,5 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte';
+  import { pinch } from '../lib/pinch.js';
   import { anchored, project, unproject } from '../lib/map.js';
   import { boxOf, drawable, nice } from '../lib/site.js';
   import { scene } from '../lib/scene.js';
@@ -89,7 +90,8 @@
       drag = null;
     };
     node.addEventListener('wheel', wheel, { passive: false });
-    return () => node.removeEventListener('wheel', wheel);
+    const apart = pinch(node);
+    return () => (apart(), node.removeEventListener('wheel', wheel));
   }
 </script>
 

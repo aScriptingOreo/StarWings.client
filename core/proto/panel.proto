@@ -1,0 +1,266 @@
+syntax = "proto3";
+
+package starwing.panel;
+
+// The same frames as in game.proto with everything the DISPLAYS tab can show (`GameState::panel` in game.rs). Read
+// from the raw bytes on the player's own PC and never relayed, so the private ones (aUEC, handle, place) may be here.
+message Frame {
+  Vehicle vehicle = 3;
+  Weapons weapons = 4;
+  Actor actor = 6;
+  Turret turret = 8;
+  Game game = 9;
+}
+
+message Setting {
+  bool enabled = 1;
+  bool active = 2;
+}
+
+message Gauge {
+  float current = 1;
+  float max = 2;
+}
+
+message Name {
+  string id = 1;
+  string display_name = 2;
+}
+
+message Vehicle {
+  VehicleState state = 2;
+}
+
+message VehicleState {
+  string name = 1;
+  string class_name = 2;
+  string manufacturer = 3;
+  int32 type = 4;
+  bool lights = 5;
+  optional Doors doors = 6;
+  optional Annunciators annunciators = 7;
+  optional Flight flight = 8;
+  optional Power power = 9;
+  optional Shields shields = 10;
+  optional float health = 11;
+  optional MasterMode master_mode = 12;
+  optional Quantum quantum = 13;
+}
+
+message Doors {
+  int32 open = 1;
+  int32 lock = 2;
+}
+
+message Annunciators {
+  int32 pwr = 1;
+  int32 wpn = 2;
+  int32 thr = 3;
+  int32 shld = 4;
+  int32 cool = 5;
+  int32 qdrv = 6;
+  int32 radr = 7;
+  int32 prox = 8;
+  int32 hit = 9;
+  int32 misl = 10;
+}
+
+message Flight {
+  FlightState state = 1;
+  FlightSettings settings = 2;
+  Instruments instruments = 3;
+}
+
+message FlightState {
+  bool landed = 1;
+  optional int32 gear = 2;
+  optional int32 vtol = 3;
+  optional int32 transformation = 4;
+}
+
+message FlightSettings {
+  Setting coupled = 1;
+  Setting esp = 2;
+  Setting gravity_compensation = 3;
+  Setting g_safe = 4;
+  Setting cruise = 5;
+  bool brake_boosts = 6;
+  Setting speed_limiter = 7;
+  Setting proximity_assist = 8;
+  Setting proximity_assist_landing = 9;
+  Setting stability = 10;
+  Setting core = 11;
+  bool advanced_hud_scm = 12;
+  bool advanced_hud_nav = 13;
+  bool hud_labels = 14;
+  bool course_prediction = 15;
+  Setting wind_compensation = 16;
+  bool boost_drops_g_safe = 17;
+  Setting command_behaviour = 18;
+  bool light_amplification = 19;
+}
+
+message Instruments {
+  float speed = 1;
+  float hydrogen_fuel = 2;
+  optional float quantum_fuel = 3;
+  optional Gauge g_meter = 4;
+  Boost boost = 5;
+  optional float altitude = 6;
+  float radar_altitude = 7;
+  float vertical_speed = 8;
+  float atmospheric_density = 9;
+  float heading = 10;
+}
+
+message Boost {
+  bool engaged = 1;
+  float output = 2;
+  float reserves = 3;
+  bool critical = 4;
+}
+
+message Power {
+  bool powerplants = 1;
+  bool engines = 2;
+  bool weapons = 3;
+  bool coolers = 4;
+  bool life_support = 5;
+  bool gravity_generators = 6;
+  bool sensors = 7;
+  bool shield_generators = 8;
+  bool shield_emitters = 9;
+}
+
+message Shields {
+  float level = 1;
+  repeated float faces = 2;
+}
+
+message MasterMode {
+  int32 mode = 1;
+  bool spooled = 2;
+}
+
+message Quantum {
+  int32 state = 1;
+  float spool = 2;
+  float calibration = 3;
+  optional Name destination = 4;
+  optional float eta_seconds = 5;
+  optional double remaining_distance_m = 6;
+}
+
+message Weapons {
+  WeaponSettings settings = 1;
+  uint32 preset_index = 2;
+  string preset_name = 3;
+  repeated Weapon weapons = 4;
+  repeated Countermeasure countermeasures = 5;
+}
+
+message WeaponSettings {
+  bool fallback_convergence = 1;
+  bool magnified = 2;
+  bool precision_lines = 3;
+  bool staggered = 4;
+  bool lag_pips = 5;
+  bool single_pip = 6;
+  bool fading_pips = 7;
+  bool gimbals_locked = 8;
+}
+
+message Weapon {
+  string name = 1;
+  bool powered = 2;
+  bool ready = 3;
+  bool in_preset = 4;
+}
+
+message Countermeasure {
+  int32 kind = 1;
+  uint32 amount = 2;
+}
+
+message Actor {
+  Vitals vitals = 1;
+  ActorState state = 2;
+  Environment environment = 3;
+}
+
+message Vitals {
+  Gauge health = 1;
+  Gauge oxygen = 2;
+  Gauge hunger = 3;
+  Gauge thirst = 4;
+  Gauge body_temperature = 5;
+  float heart_rate = 7;
+  float gravity = 8;
+  float pressure = 9;
+  int32 intoxication = 10;
+}
+
+message ActorState {
+  int32 locomotion = 1;
+  int32 crew_role = 2;
+  string seat_name = 3;
+  int64 uec_balance = 4;
+  optional int32 operator_mode = 5;
+  optional Location location = 6;
+  uint32 crime_stat = 8;
+  string player_name = 9;
+}
+
+message Location {
+  repeated Name hierarchy = 1;
+  optional Name jurisdiction = 2;
+  bool armistice = 3;
+}
+
+message Environment {
+  float temperature = 1;
+  float radiation = 2;
+  bool breathable = 3;
+}
+
+message Turret {
+  bool light_amplification = 1;
+}
+
+message Game {
+  int32 state = 1;
+  bool menu_open = 2;
+  string mode = 3;
+  optional Debug debug = 5;
+}
+
+// Only with the game's "Game Telemetry Debug Info" on.
+message Debug {
+  float fps = 1;
+  float frame_time_ms = 2;
+  float main_thread_ms = 3;
+  float render_thread_ms = 4;
+  optional float gpu_ms = 5;
+  optional VideoMemory vram = 6;
+  optional Network network = 7;
+  optional Server server = 8;
+  optional string shard_name = 11;
+}
+
+message VideoMemory {
+  uint32 used_mb = 1;
+  uint32 budget_mb = 2;
+}
+
+message Network {
+  float ping_ms = 1;
+  float packet_loss_percent = 2;
+  uint32 bits_in = 3;
+  uint32 bits_out = 4;
+}
+
+message Server {
+  float fps = 1;
+  float max_frame_time_ms = 3;
+  uint32 hitches = 4;
+}

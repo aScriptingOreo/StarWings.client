@@ -1,12 +1,12 @@
 <script>
-  /** Slanted tab strip (title bar, TOOLS): `tabs` is `[id, label]` pairs, `tab` the selected id. */
-  let { tabs, tab = $bindable(), size = 15, onselect } = $props();
+  /** Slanted tab strip (title bar, TOOLS): `tabs` is `[id, label]` pairs, `tab` the selected id, `onmenu(event, id, label)` a right-click. */
+  let { tabs, tab = $bindable(), size = 15, onselect, onmenu } = $props();
 </script>
 
 <!-- Slanted edges interlock, so neighbours share a diagonal 2 px apart. -->
 <div class="tabs" style:font-size="{size}px">
   {#each tabs as [id, label] (id)}
-    <button class="tab" class:selected={tab === id} onclick={() => (onselect ? onselect(id) : (tab = id))}>{label}</button>
+    <button class="tab" class:selected={tab === id} oncontextmenu={(event) => onmenu?.(event, id, label)} onclick={() => (onselect ? onselect(id) : (tab = id))}>{label}</button>
   {/each}
 </div>
 
@@ -14,6 +14,12 @@
   .tabs {
     display: flex;
     margin-left: 2px;
+  }
+  @media (max-width: 1180px) {
+    .tabs {
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
   }
   .tab + .tab {
     margin-left: -6px;

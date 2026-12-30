@@ -8,8 +8,9 @@
   import Lineup from './Lineup.svelte';
   import { remembered, remember, saveFleet, told } from '../lib/store.svelte.js';
   import { garage } from '../lib/garage.svelte.js';
-  import { JOBS, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies, withFlag } from '../lib/garage.js';
+  import { JOBS, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, nextHow, short, strengths, summed, withCopies, withFlag } from '../lib/garage.js';
   import { shown as figure } from '../lib/loadout.js';
+  import { plain } from '../lib/markup.js';
   import { HOW, matches } from '../lib/vehicles.js';
   import { openVehicle } from '../lib/missions.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
@@ -96,7 +97,7 @@
           // A card for those pledged and one for those bought in game.
           .flatMap(({ id, vehicle }) => {
             const hows = copies(fleet, id);
-            return Object.keys(HOW).filter((how) => hows.includes(how)).map((how, at) => ({ id, vehicle, how, first: !at, both: new Set(hows).size > 1, owned: hows.filter((one) => one === how).length }));
+            return Object.keys(HOW).filter((how) => hows.includes(how)).map((how, at) => ({ id, vehicle, how, first: !at, owned: hows.filter((one) => one === how).length }));
           })
       : [],
   );
@@ -161,6 +162,21 @@
   }
   const write = () => saveFleet(fleetYards(all.fleet, list)).then((where) => say(`Saved ${where}. FleetYards reads it under Hangar > Import.`)).catch((error) => say(told(error), true));
 
+  /** What a ship's sign in the hall says. */
+  const facts = (vehicle) => {
+    const one = stock(vehicle.id);
+    const name = short(vehicle.text.name);
+    const metres = (value) => `${figure(value)} m`;
+    return {
+      name,
+      maker: plain(vehicle.text.name).trim().slice(0, -name.length).trim(),
+      role: vehicle.role?.name ?? '',
+      power: one ? `${times(one.power)}×` : '',
+      stats: one
+        ? [['DPS', figure(one.dps)], ['SHIELD', figure(one.shield)], ['HULL', figure(one.hull)], ['CREW', String(one.crew)], one.scm ? ['SCM', `${figure(one.scm)} m/s`] : ['LENGTH', metres(vehicle.size[1])], one.cargo ? ['SCU', figure(one.cargo)] : null].filter(Boolean)
+        : [['LENGTH', metres(vehicle.size[1])], ['WIDTH', metres(vehicle.size[0])], ['HEIGHT', metres(vehicle.size[2])], ...(vehicle.crew ? [['CREW', String(vehicle.crew)]] : [])],
+    };
+  };
   const FACING = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const LOOK = { yaw: -Math.PI * 0.8, pitch: 0.42 };
   const times = (value) => (value >= 100 ? Math.round(value).toLocaleString('en-US') : value.toFixed(1));
@@ -196,7 +212,7 @@
   {:else}
     {#if whose === 'org' && sum.ships}
       {#if people.some(({ ships }) => ships.length)}
-        <Lineup people={lanes} {info} {lows} filter="{member}|{job}|{query}" sort={stands} beside={stands === 'count'} onperson={(id) => id && (member = member === id ? null : id)} />
+        <Lineup people={lanes} {info} {facts} {lows} filter="{member}|{job}|{query}" sort={stands} beside={stands === 'count'} onperson={(id) => id && (member = member === id ? null : id)} />
       {:else}<p class="dim">Nothing matches.</p>{/if}
     {/if}
     {#if sum.ships}
@@ -239,7 +255,7 @@
       <p class="dim">Your hangar is empty here. Add your ships above, or IMPORT a hangar export: FleetYards, Star Citizen Hangar XPLORer and the SC Hangar Extension all work.</p>
     {/if}
     <div class="tile-grid">
-      {#each ships.slice(0, limit) as { id, vehicle, how, first, both, owned } (`${id} ${how}`)}
+      {#each ships.slice(0, limit) as { id, vehicle, how, first, owned } (`${id} ${how}`)}
         {@const one = strengthOf(id)}
         <article class="tile" style:border-left-color={colorOf(vehicle)} in:printed|global>
           <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} color={colorOf(vehicle)} />{/if}</div>
@@ -256,7 +272,7 @@
             <div class="steps">
               <span class="ways">
                 {#each Object.entries(HOW) as [way, label] (way)}
-                  <button aria-pressed={way === how} disabled={way !== how && both} title={way === how ? 'How you got this one' : both ? 'Has a card of its own' : `You have one ${way === 'auec' ? 'bought in game' : 'pledged'} too: adds a card for it`} onclick={() => way !== how && step(id, way, 1)}>{label}</button>
+                  <button aria-pressed={way === how} title="How you got it. Have one of each? Add the ship again." onclick={() => way !== how && all.set(withCopies(all.fleet, id, copies(all.fleet, id).map((one) => (one === how ? way : one))))}>{label}</button>
                 {/each}
               </span>
               <span class="step"><button aria-label="One less" title={owned > 1 ? 'One less' : 'Take it out of your hangar'} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button></span>
@@ -273,7 +289,7 @@
 
 {#snippet tools()}
     {#if whose === 'mine'}
-      <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, 'pledge', 1)} /></div>
+      <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, nextHow(all.fleet, item.id), 1)} /></div>
     {/if}
     {#if sum.ships}
       <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />

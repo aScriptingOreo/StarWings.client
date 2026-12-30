@@ -137,6 +137,31 @@
     </div>
   </Section>
 
+  {#if radio.org?.wings.length}
+    <Section title="WING FREQUENCIES" hint={"Give a wing a frequency and its pilots are on it by themselves, as long as they are in that wing. Wings with the same code hear each other. Someone who left a wing may have written its code down. NEW CODE shuts them out."}>
+      {#each radio.org.wings as wing (wing.id)}
+        {@const heard = wing.code && radio.channels.some((one) => readCode(one.code) === wing.code)}
+        <div class="wrap wing">
+          <b>{wing.name}</b>
+          <span class:dim={!wing.code}>{wing.code ? spoken(wing.code) : 'NONE'}</span>
+          <button onclick={() => radio.give(wing.id, newCode())}>{wing.code ? 'NEW CODE' : 'GIVE IT ONE'}</button>
+          <select aria-label="Use one of your frequencies for {wing.name}" value="" onchange={(event) => {
+            if (event.currentTarget.value) radio.give(wing.id, event.currentTarget.value);
+            event.currentTarget.value = '';
+          }}>
+            <option value="">USE ONE OF YOURS…</option>
+            {#each radio.channels.filter((one) => readCode(one.code) !== wing.code) as one (one.id)}<option value={one.code}>{one.name}</option>{/each}
+          </select>
+          {#if wing.code}
+            <button disabled={heard || radio.full} title={heard ? 'You are on it' : 'Listen in on this wing'} onclick={() => radio.add(wing.name, spoken(wing.code))}>{heard ? 'TUNED IN' : 'TUNE IN'}</button>
+            <button onclick={() => radio.give(wing.id, null)}>TAKE AWAY</button>
+          {/if}
+        </div>
+      {/each}
+      {#if radio.orgError}<p class="notice">{radio.orgError}</p>{/if}
+    </Section>
+  {/if}
+
   <div class="cards">
     {#each radio.channels as channel (channel.id)}
       {@const link = radio.links[channel.id]}
@@ -185,31 +210,6 @@
       </article>
     {/each}
   </div>
-
-  {#if radio.org?.wings.length}
-    <Section title="WING FREQUENCIES" hint={"Give a wing a frequency and its pilots are on it by themselves, as long as they are in that wing. Wings with the same code hear each other. Someone who left a wing may have written its code down. NEW CODE shuts them out."}>
-      {#each radio.org.wings as wing (wing.id)}
-        {@const heard = wing.code && radio.channels.some((one) => readCode(one.code) === wing.code)}
-        <div class="wrap wing">
-          <b>{wing.name}</b>
-          <span class:dim={!wing.code}>{wing.code ? spoken(wing.code) : 'NONE'}</span>
-          <button onclick={() => radio.give(wing.id, newCode())}>{wing.code ? 'NEW CODE' : 'GIVE IT ONE'}</button>
-          <select aria-label="Use one of your frequencies for {wing.name}" value="" onchange={(event) => {
-            if (event.currentTarget.value) radio.give(wing.id, event.currentTarget.value);
-            event.currentTarget.value = '';
-          }}>
-            <option value="">USE ONE OF YOURS…</option>
-            {#each radio.channels.filter((one) => readCode(one.code) !== wing.code) as one (one.id)}<option value={one.code}>{one.name}</option>{/each}
-          </select>
-          {#if wing.code}
-            <button disabled={heard || radio.full} title={heard ? 'You are on it' : 'Listen in on this wing'} onclick={() => radio.add(wing.name, spoken(wing.code))}>{heard ? 'TUNED IN' : 'TUNE IN'}</button>
-            <button onclick={() => radio.give(wing.id, null)}>TAKE AWAY</button>
-          {/if}
-        </div>
-      {/each}
-      {#if radio.orgError}<p class="notice">{radio.orgError}</p>{/if}
-    </Section>
-  {/if}
 {/if}
 
 <style>

@@ -1,12 +1,12 @@
 <script>
   import Tabs from '../hud/Tabs.svelte';
-  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import WindowButtons from '../hud/WindowButtons.svelte';
   import Tag from '../hud/Tag.svelte';
   import { steps, go } from '../lib/nav.svelte.js';
-  import { app, call, inTauri } from '../lib/store.svelte.js';
+  import { app, call, remote } from '../lib/store.svelte.js';
 
   /** The header is the title bar: drag anything but the buttons to move, double-click to maximize. */
-  let { title, linked = null, tabs = [], tab = $bindable() } = $props();
+  let { title, linked = null, tabs = [], tab = $bindable(), onmenu } = $props();
 
   // Local time, same clock as the intel feed's timestamps.
   let now = $state(new Date());
@@ -19,13 +19,6 @@
   // A newer release: amber stripes fill while it downloads, then READY installs it.
   let update = $derived(app.view?.update);
 
-  let maximized = $state(false);
-  const win = inTauri ? getCurrentWindow() : null;
-  if (win) {
-    const sync = async () => (maximized = await win.isMaximized());
-    sync();
-    win.onResized(sync);
-  }
 </script>
 
 <!-- Tauri only drags when the pressed element itself carries the attribute, so the brand lets clicks through to the header. -->
@@ -40,7 +33,7 @@
         </button>
       {/each}
     </div>
-    <Tabs {tabs} bind:tab />
+    <Tabs {tabs} bind:tab {onmenu} />
   {/if}
   <div class="drag" data-tauri-drag-region>
     <span class="line" data-tauri-drag-region></span>
@@ -80,23 +73,8 @@
       <b>{update.ready ? 'READY' : 'UPDATE'}</b>
     </button>
   {/if}
-  <div class="buttons">
-    <button title="Minimize" onclick={() => win?.minimize()}>
-      <svg viewBox="-6 -6 12 12"><line x1="-5" y1="4" x2="5" y2="4" /></svg>
-    </button>
-    <button title={maximized ? 'Restore' : 'Maximize'} onclick={() => win?.toggleMaximize()}>
-      <svg viewBox="-6 -6 12 12">
-        {#if maximized}
-          <rect x="-2" y="-6" width="8" height="8" /><rect x="-5" y="-3" width="8" height="8" class="front" />
-        {:else}
-          <rect x="-5" y="-5" width="10" height="10" />
-        {/if}
-      </svg>
-    </button>
-    <button class="close" title="Close" onclick={() => call('close_window')}>
-      <svg viewBox="-6 -6 12 12"><line x1="-5" y1="-5" x2="5" y2="5" /><line x1="-5" y1="5" x2="5" y2="-5" /></svg>
-    </button>
-  </div>
+
+  {#if !remote}<WindowButtons />{/if}
 </header>
 
 <style>
@@ -156,10 +134,6 @@
     font-size: 14px;
     letter-spacing: 0.08em;
     font-variant-numeric: tabular-nums;
-  }
-  .buttons {
-    display: flex;
-    flex: none;
   }
   /* Too narrow for one line: the tabs get their own under the rest. */
   @media (max-width: 1180px) {
@@ -248,38 +222,6 @@
       background: var(--background);
       color: var(--c);
     }
-  }
-  .buttons button {
-    width: 34px;
-    height: 24px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    display: grid;
-    place-items: center;
-  }
-  .buttons button:hover {
-    background: rgba(255, 153, 0, 0.25);
-  }
-  .buttons .close:hover {
-    background: var(--red);
-  }
-  .buttons svg {
-    width: 12px;
-    height: 12px;
-    stroke: var(--orange);
-    stroke-width: 1.4;
-    fill: none;
-    overflow: visible;
-  }
-  .buttons .close:hover svg {
-    stroke: var(--white);
-  }
-  .front {
-    fill: var(--background);
-  }
-  button:hover .front {
-    fill: #2a1a00;
   }
   .steps {
     display: flex;

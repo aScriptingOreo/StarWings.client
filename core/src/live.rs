@@ -1590,7 +1590,7 @@ mod tests {
         let (fixture, mut stream) = crate::game::tests::fixture().await;
         let mut game = GameState::default();
         for _ in 0..2 {
-            game.apply(stream.message().await.unwrap().unwrap(), Instant::now());
+            game.apply(stream.message().await.unwrap().unwrap().0, Instant::now());
         }
         let expected = game.raw_snapshot(Instant::now()).unwrap();
         let (_game_source, readings) = watch::channel(game);
