@@ -6,7 +6,7 @@
   import { showroom } from '../lib/showroom.js';
   import { unpack } from '../lib/site.js';
   import { short } from '../lib/garage.js';
-  import { readyModel, roughShips, shipModel } from '../lib/models.js';
+  import { roughShips, shipModel } from '../lib/models.js';
   import { remember, remembered } from '../lib/store.svelte.js';
   import { openVehicle } from '../lib/missions.svelte.js';
   import { lasting } from '../lib/calm.svelte.js';
@@ -15,8 +15,8 @@
    * The org's ships in a 3D hall (lib/showroom.js), a lane per member or one for all, to one scale. `people`: `[{ id, name, note,
    * flag, ships }]` as `lineup` takes them, `beside`: small lanes share a row; `info` is drawn for the ship under the pointer, `facts(vehicle)` is what its sign on the floor says (lib/sign.js); `onperson` when a member's name on the
    * floor is pressed. A ship without any model stands there as a box its size. While `filter` stays the same, a change is
-   * someone's hangar changing: ships fly in and out, and a line says whose. `lows` links the file of rough copies, drawn until a
-   * ship's model is there.
+   * someone's hangar changing: ships fly in and out, and a line says whose. `lows` links the file of rough copies, drawn of
+   * every ship but the few that are big on screen: only those fetch their model.
    */
   let { people, info, facts, lows, filter, sort, beside = false, onperson } = $props();
 
@@ -38,12 +38,12 @@
     failed = !own;
     let gone = false;
     const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-    // Models come a few at a time, nearest lane first. The server allows 60 files a minute: a refused one waits.
+    // Models come a few at a time, the biggest on screen first. The server allows 60 files a minute: a refused one waits.
     async function fetchModels() {
       while (!gone) {
-        const next = floor.lanes.flatMap(({ ships }) => ships).find(({ vehicle }) => vehicle.model && !tried.has(vehicle.id))?.vehicle;
+        const next = own.wanted().find((vehicle) => vehicle.model && !tried.has(vehicle.id));
         if (!next) {
-          await pause(500); // another filter may ask for more
+          await pause(200);
           continue;
         }
         tried.add(next.id);
@@ -64,17 +64,9 @@
     if (lows) roughShips(lows).then((ships) => (rough = ships), (error) => console.error('rough ships', error));
   });
   const sketched = new Set();
-  // What is in memory already stands there at once; rough copies for the rest.
   $effect(() => {
     for (const { vehicle } of floor.lanes.flatMap(({ ships }) => ships)) {
-      if (!hall || tried.has(vehicle.id)) continue;
-      const model = readyModel(vehicle);
-      if (model) {
-        tried.add(vehicle.id);
-        hall.model(vehicle, model.mesh, model);
-        continue;
-      }
-      if (!rough[vehicle.id] || sketched.has(vehicle.id)) continue;
+      if (!hall || !rough[vehicle.id] || sketched.has(vehicle.id)) continue;
       sketched.add(vehicle.id);
       const shape = rough[vehicle.id];
       unpack(shape).then((mesh) => hall.model(vehicle, mesh, shape, true));
@@ -107,7 +99,7 @@
 <div class="view" class:hit={point} style:height="{high}px" bind:clientWidth={width} bind:clientHeight={tall} {@attach still}>
   <canvas bind:this={canvas} aria-label="The org's ships in 3D"></canvas>
   {#if point?.ship}<div class="info">{@render info(point.ship, point.lane)}</div>{/if}
-  <div class="corner"><Hint text={`All to one scale; the floor's squares are ${floor.grid} m. Drag turns, right-drag moves, the wheel zooms, down to the floor: there you walk (W A S D, Shift runs, drag to look, wheel out to take off). A double-click starts over. Click a ship to open it, a name for only theirs. Colours are the classes above; the numbers on the floor are of stock ships, power counted in Gladiuses. Rough ones: the model is still loading. Plain boxes: no model, true size.`} /></div>
+  <div class="corner"><Hint text={`All to one scale; the floor's squares are ${floor.grid} m. Drag turns, right-drag moves, the wheel zooms, down to the floor: there you walk (W A S D, Shift runs, drag to look, wheel out to take off). A double-click starts over. Click a ship to open it, a name for only theirs. Colours are the classes above; the numbers on the floor are of stock ships, power counted in Gladiuses. Far off they're rough copies, up close the full model. Plain boxes: no model, true size.`} /></div>
   <div class="news" role="status">{#each news as { key, name, text, came } (key)}<span class:came><b>{came ? '+' : '−'}</b> {name}: {text}</span>{/each}</div>
   {#if walking}<div class="walking">W A S D WALK · SHIFT RUN · DRAG LOOK · WHEEL OUT TO TAKE OFF</div>{/if}
   {#if failed}<p class="dim">No WebGL 2 here: the fleet can't be drawn.</p>{/if}

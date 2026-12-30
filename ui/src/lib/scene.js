@@ -23,14 +23,22 @@ export function unpacked(pixel) {
 // band: the levels drawn, from and to, and how far up they're moved (the object stands that much higher).
 const BUILT = `${DEPTHS}
 uniform vec3 band;
+uniform float upto; // of a crowd: what stands further off isn't drawn
 out vec3 seen;
 out float level;
 void main() {
-  level = (modelMatrix * vec4(position, 1.0)).z - band.z;
-  vec4 spot = modelViewMatrix * vec4(position, 1.0);
+  vec4 own = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+  own = instanceMatrix * own;
+  #endif
+  level = (modelMatrix * own).z - band.z;
+  vec4 spot = modelViewMatrix * own;
   seen = spot.xyz;
   gl_Position = projectionMatrix * spot;
   #include <logdepthbuf_vertex>
+  #ifdef USE_INSTANCING
+  if (distance(cameraPosition, instanceMatrix[3].xyz) > upto) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  #endif
 }`;
 // One lamp over the viewer's left shoulder. Where it's cut open (band), what's cut shows bright.
 const FILL = `#include <logdepthbuf_pars_fragment>
@@ -116,6 +124,24 @@ export function outline(object, lined) {
     object.add(data.lines);
   }
   if (data.lines) data.lines.visible = lined;
+}
+
+/**
+ * `count` drawings of a mesh from `meshOf` at once, however many: `[solids, lines, place]`, `place` holding their matrices.
+ * Its buffers are its own, so it can go while the mesh stays.
+ */
+export function crowdOf({ geometry, creases, fill, line }, count) {
+  const place = new THREE.InstancedBufferAttribute(new Float32Array(count * 16), 16);
+  const made = [[THREE.Mesh, geometry.index.array, fill], [THREE.LineSegments, creases(), line]].map(([Kind, index, like]) => {
+    const own = new THREE.InstancedBufferGeometry().setIndex(new THREE.BufferAttribute(index, 1));
+    own.setAttribute('position', new THREE.BufferAttribute(geometry.attributes.position.array, 3)).setAttribute('instanceMatrix', place);
+    own.instanceCount = count;
+    const material = like.clone();
+    material.defines = { USE_INSTANCING: '' };
+    material.uniforms.upto = { value: 1e30 };
+    return Object.assign(new Kind(own, material), { frustumCulled: false });
+  });
+  return [...made, place];
 }
 
 /** Puts the meshes on the graphics card; `draw` paints a view, `pick` finds what it shows, `end` frees it all. Null without WebGL. */

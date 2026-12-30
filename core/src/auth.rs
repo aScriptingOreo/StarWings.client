@@ -16,6 +16,9 @@ pub struct Profile {
     pub display_name: String,
     /// Includes orgs of linked Discord servers you're in: the server joins you on sign-in.
     pub organizations: Vec<Organization>,
+    /// One of this account's devices has shared its telemetry lately (`profile_sharing`).
+    #[serde(default)]
+    pub sharing: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -608,6 +611,24 @@ impl Api {
 
     pub async fn profile(&self, token: &str) -> Result<Profile, ApiError> {
         self.json(Method::GET, "/api/desktop/me", Some(token)).await
+    }
+
+    /// The profile, and whether any device of the account shares telemetry; `own`: this one does.
+    pub async fn profile_sharing(&self, token: &str, own: bool) -> Result<Profile, ApiError> {
+        let url = self
+            .origin
+            .join("/api/desktop/me")
+            .expect("absolute API path");
+        let request = self
+            .client
+            .get(url)
+            .bearer_auth(token)
+            .header("StarWing-Sharing", if own { "own" } else { "1" });
+        Self::checked(request)
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an invalid response."))
     }
 
     pub async fn sign_out(&self, token: &str) -> Result<(), ApiError> {

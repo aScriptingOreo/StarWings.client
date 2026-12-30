@@ -10,7 +10,7 @@
   let { pages, auto, page, ships, ship, here, onchange, onclose } = $props();
   // svelte-ignore state_referenced_locally
   let open = $state(page);
-  let now = $derived(game.frame ? Object.entries(WHEN).filter(([, [, , is]]) => is(game.frame)).map(([, [name]]) => name) : []);
+  let now = $derived(game.frame ? Object.entries(WHEN).filter(([, [, , is]]) => is(game.frame, ship)).map(([, [name]]) => name) : []);
   let due = $derived(pageFor(pages, auto.pages, game.frame, ship));
   let items = $derived((ships ?? []).map(({ id, text }) => ({ id, name: text.name })));
   const named = (id) => plain(items.find((item) => item.id === id)?.name ?? id);

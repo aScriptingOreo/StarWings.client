@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject, within } from './map.js';
+import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, stand, systemOf, touch, unproject, within } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -59,7 +59,6 @@ close(project(top, [0, 0, 1]), 0, 0, 2);
 const level = { ...top, pitch: 0 };
 close(project(level, [0, 0, 1]), 0, -2, 0);
 close(project(level, [0, 1, 0]), 0, 0, -2);
-assert.ok(sphere(top, [0, 0, 0], 5).front.startsWith('M'));
 
 // Faced spots come out on the near side, in the middle.
 for (const spot of [[3, 4, 0], [-5, 2, 0], [0, -1, 0]]) {

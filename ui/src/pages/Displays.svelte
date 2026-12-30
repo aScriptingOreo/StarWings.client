@@ -64,7 +64,7 @@
   });
 
   // Turns the page once what you do has changed for a moment; after that your own pick stays until it changes again.
-  const SETTLE = 400; // ms
+  const SETTLE = 800; // ms: climbing in or out passes through more than one
   const REST = 600; // ms without buttons after a turn, or a press meant for the old page lands on the new one
   let wanted = $derived(auto.on ? pageFor(pages, auto.pages, game.frame, ship) : null);
   let busy = $derived(editing || making || ruling || Boolean(adding));

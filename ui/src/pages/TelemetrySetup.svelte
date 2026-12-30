@@ -1,15 +1,14 @@
 <script>
   import Intro from '../hud/Intro.svelte';
   import { app, call, setSettings } from '../lib/store.svelte.js';
-  import { sharing } from '../lib/view.js';
 
   /**
    * Step 2 of a first start, and "Telemetry setup" later on. Nobody gets past it before the game has taken their
-   * passphrase once (`Settings::sharing` in app/src/state.rs), because everyone in here sees everyone else's telemetry.
+   * passphrase once, here or on another device of theirs (`Core::sharing` in app/src/state.rs), because everyone in here sees everyone else's telemetry.
    */
   let view = $derived(app.view);
   let settings = $derived(view.settings);
-  let ready = $derived(sharing(settings));
+  let ready = $derived(view.sharing);
   let passphrase = $state(app.view.settings.passphrase ?? '');
   // The game's own limits: up to 128 printable ASCII characters, no space at either end.
   let valid = $derived(/^[\x20-\x7e]{0,128}$/.test(passphrase.trim()));
@@ -26,7 +25,7 @@
       <p>You see your wing because they share their telemetry. To come in, share yours: it takes a minute, once.</p>
       <p class="shares"><b>Your org sees</b> your ship, health, shields, fuel, place and contracts. <b>Stays on this PC:</b> your aUEC and this passphrase.</p>
       <ol>
-        <li><b>Start Star Citizen</b> and wait for the main menu.</li>
+        <li><b>Start Star Citizen</b> on this PC and wait for the main menu.</li>
         <li>Open <b>Options</b>, then the tab <b>Comms, FOIP, VR &amp; Head Tracking</b>.</li>
         <li>Scroll to the <b>very bottom</b>. Set the two switches to <b>Yes</b>, as below.</li>
         <li>Click the button beside <b>Game Telemetry Passphrase</b>. That copies it.</li>
@@ -61,6 +60,8 @@
           <p class="warn">The game refused this passphrase. Click its button in the game again and paste the new copy.</p>
         {:else if view.local.receiving || (ready && settings.telemetryProven)}
           <p class="ok">{view.local.receiving ? 'Connected: your telemetry is coming in.' : 'The game took your passphrase. You are set.'}</p>
+        {:else if ready && !settings.passphrase}
+          <p class="ok">You share from another device. Only set this up if you play on this one too.</p>
         {:else if settings.passphrase}
           <p class="warn">No answer from the game yet. Is it running, with Game Telemetry on Yes? This goes green on its own.</p>
         {:else}

@@ -283,56 +283,6 @@ export function stand(map, hud, presence, context = {}) {
 /** The yaw that turns a spot `offset` from its body's middle to the viewer. */
 export const facing = (offset) => Math.atan2(-offset[0], -offset[1]);
 
-const TURN = Math.PI * 2;
-const RING = 64;
-/** Circle of `radius` metres around `center` in the system's plane, as an SVG path. */
-export function orbit(camera, center, radius) {
-  let path = '';
-  let broken = true; // behind the eye there's no line
-  for (let i = 0; i <= RING; i++) {
-    const turn = (i / RING) * TURN;
-    const { x, y } = project(camera, add(center, [Math.cos(turn) * radius, Math.sin(turn) * radius, 0]));
-    if (x === GONE) broken = true;
-    else {
-      path += `${broken ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
-      broken = false;
-    }
-  }
-  return path;
-}
-
-/** Wireframe sphere: `{ front, back }` SVG paths of its meridians and parallels. */
-export function sphere(camera, center, radius) {
-  const lines = [];
-  for (let lon = 0; lon < 180; lon += 30) {
-    const turn = (lon / 360) * TURN;
-    lines.push((t) => [Math.cos(t) * Math.cos(turn), Math.cos(t) * Math.sin(turn), Math.sin(t)]);
-  }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const tilt = (lat / 360) * TURN;
-    lines.push((t) => [Math.cos(tilt) * Math.cos(t), Math.cos(tilt) * Math.sin(t), Math.sin(tilt)]);
-  }
-  const middle = project(camera, center).depth;
-  const out = { front: '', back: '' };
-  for (const line of lines) {
-    let last = null;
-    for (let i = 0; i <= RING; i++) {
-      const spot = project(camera, add(center, line((i / RING) * TURN).map((part) => part * radius)));
-      if (spot.x === GONE) {
-        last = null;
-        continue;
-      }
-      const here = `${spot.x.toFixed(1)} ${spot.y.toFixed(1)}`;
-      if (last) {
-        const side = spot.depth >= middle ? 'front' : 'back';
-        out[side] += last.side === side ? `L${here}` : `M${last.here}L${here}`;
-        last = { here, side };
-      } else last = { here };
-    }
-  }
-  return out;
-}
-
 /** `830 m`, `12.4 km`, `54,321 km`, `12.85 Gm` (a Gm is a million km). */
 export function length(metres) {
   if (metres < 1000) return `${Math.round(metres)} m`;

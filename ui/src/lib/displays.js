@@ -428,14 +428,17 @@ export function pagesOf(saved) {
 }
 
 const seated = (frame) => frame.actor?.state?.locomotion;
-const doing = (...modes) => ({ actor }) => modes.includes(actor?.state?.operator_mode);
+const doing = (mode) => (frame) => seated(frame) === 3 && frame.actor.state.operator_mode === mode;
+// While you climb in or out the game names modes the ship doesn't have (mining, in a fighter): only what its ports are made for counts.
+const made = (mode, tool) => (frame, vehicle) => doing(mode)(frame) && Boolean(frame.vehicle?.state) && (!vehicle?.ports || tool.test(JSON.stringify(vehicle.ports)));
 const master = (mode) => ({ vehicle }) => vehicle?.state?.master_mode?.mode === mode;
-const wheels = ({ vehicle }) => vehicle?.state?.type === 2 || vehicle?.state?.type === 3;
-/** What a page can come up by itself for: id -> [name, how exact it is (the most exact page wins), whether it's so]. */
+const aboard = (frame) => Boolean(frame.vehicle?.state) && ![1, 2].includes(seated(frame));
+const wheels = (frame) => aboard(frame) && [2, 3].includes(frame.vehicle.state.type);
+/** What a page can come up by itself for: id -> [name, how exact it is (the most exact page wins), whether it's so `(frame, vehicle)`]. */
 export const WHEN = {
   foot: ['ON FOOT', 1, (frame) => seated(frame) === 1],
   eva: ['EVA', 1, (frame) => seated(frame) === 2],
-  ship: ['IN A SHIP', 1, (frame) => Boolean(frame.vehicle?.state) && !wheels(frame)],
+  ship: ['IN A SHIP', 1, (frame) => aboard(frame) && !wheels(frame)],
   ground: ['GROUND VEHICLE', 1, wheels],
   gunner: ['GUNNER', 2, (frame) => frame.actor?.state?.crew_role === 2 || doing(4)(frame)],
   scm: ['SCM', 2, master(2)],
@@ -446,9 +449,9 @@ export const WHEN = {
   landed: ['LANDED', 5, ({ vehicle }) => Boolean(vehicle?.state?.flight?.state?.landed)],
   missile: ['MISSILES', 6, doing(5)],
   scan: ['SCANNING', 6, doing(6)],
-  mining: ['MINING', 6, doing(7)],
-  salvage: ['SALVAGE', 6, doing(11)],
-  refuel: ['REFUELING', 6, doing(9)],
+  mining: ['MINING', 6, made(7, /mining/i)],
+  salvage: ['SALVAGE', 6, made(11, /salvage/i)],
+  refuel: ['REFUELING', 6, made(9, /refuel/i)],
   quantum: ['QUANTUM', 6, (frame) => doing(8)(frame) || frame.vehicle?.state?.quantum?.state === 4],
 };
 // A page for the vehicle you're in goes before one for any, by name before by kind; what you're doing in it still counts for more.
@@ -475,7 +478,7 @@ export function pageFor(pages, rules, frame, vehicle) {
     const any = !ships.length && !kinds.length;
     if (any && !modes.length) continue;
     const fit = any ? 0 : ships.includes(vehicle?.id) ? SHIP : kinds.some((name) => jobs.includes(name)) ? KIND : null;
-    const exact = modes.length ? Math.max(0, ...modes.filter((id) => WHEN[id][2](frame)).map((id) => WHEN[id][1])) : 1;
+    const exact = modes.length ? Math.max(0, ...modes.filter((id) => WHEN[id][2](frame, vehicle)).map((id) => WHEN[id][1])) : 1;
     if (fit != null && exact && exact + fit > best.score) best = { id: page.id, score: exact + fit };
   }
   return best.id;

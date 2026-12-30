@@ -163,7 +163,8 @@ export function mock() {
     local: {
       // `?foot` on foot, `?nogame` without the game.
       hud: new URLSearchParams(location.search).has('nogame') ? null : new URLSearchParams(location.search).has('foot') ? actor({ activity: 'On foot', health: 64 }) : ship({ crewHealth: 100, ...fly(12_000, 30_000, { altitude: 2400 }), ...(new URLSearchParams(location.search).get('jump') === 'own' && { jump: { to: 'Stanton1_Lorville', eta: 64, left: 2e10 } }) }),
-      receiving: true,
+      receiving: !new URLSearchParams(location.search).has('elsewhere'),
+      elsewhere: new URLSearchParams(location.search).has('elsewhere'), // `?elsewhere`: playing on another device
       // `?at=Stanton1_Lorville&qt=GrimHEX_OC` place you on the map.
       presence: presence('Crusader', {
         qt: 'Mission beacon',
@@ -226,6 +227,7 @@ export function mock() {
       { id: 'f', name: 'Hauling', on: true, state: 'on', people: [] },
     ] },
     telemetrySetup: new URLSearchParams(location.search).has('setup'),
+    sharing: !new URLSearchParams(location.search).has('setup'),
     wayland: false,
     linux: false,
     dataBuild: 'sc-alpha-4.10.0.13220821',

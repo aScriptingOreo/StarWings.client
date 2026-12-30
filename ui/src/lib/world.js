@@ -209,6 +209,50 @@ void main() {
   // Snow must not outshine the names over it.
   fill = vec4(color / (1.0 + 0.85 * color), 1.0);
 }`;
+
+// Planets and moons as nets of lines, and the orbits: thin air, but what stands before them covers them. `share` of every
+// line is drawn so far; `strength`: how strong the near half and the far one are.
+const NET = `#include <common>
+#include <logdepthbuf_pars_vertex>
+in float part;
+uniform vec3 toward;
+out float side, drawn;
+void main() {
+  drawn = part;
+  side = dot(mat3(modelMatrix) * position, toward);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+const THREAD = `#include <logdepthbuf_pars_fragment>
+uniform vec3 color;
+uniform vec2 strength;
+uniform float share;
+in float side, drawn;
+out vec4 fill;
+void main() {
+  #include <logdepthbuf_fragment>
+  if (drawn > share) discard;
+  fill = vec4(color, side < 0.0 ? strength.y : strength.x);
+}`;
+/** Circles as pairs of points; each is `(turn) => [x, y, z]`. */
+function circles(lines, steps) {
+  const [points, parts] = [[], []];
+  for (const line of lines) {
+    for (let i = 0; i < steps * 2; i++) {
+      const part = ((i + 1) >> 1) / steps;
+      points.push(...line(part * 2 * Math.PI));
+      parts.push(part);
+    }
+  }
+  const made = new THREE.BufferGeometry();
+  made.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  made.setAttribute('part', new THREE.Float32BufferAttribute(parts, 1));
+  return made;
+}
+const flatCircle = (t) => [Math.cos(t), Math.sin(t), 0];
+const MERIDIANS = [0, 30, 60, 90, 120, 150].map((lon) => (lon * Math.PI) / 180).map((lon) => (t) => [Math.cos(t) * Math.cos(lon), Math.cos(t) * Math.sin(lon), Math.sin(t)]);
+const PARALLELS = [-60, -30, 0, 30, 60].map((lat) => (lat * Math.PI) / 180).map((lat) => (t) => [Math.cos(lat) * Math.cos(t), Math.cos(lat) * Math.sin(t), Math.sin(lat)]);
+
 const range = (metres) => {
   let [low, high] = [Infinity, -Infinity];
   for (const value of metres) [low, high] = [Math.min(low, value), Math.max(high, value)];
@@ -226,6 +270,27 @@ export function world(canvas) {
   const built = new THREE.Scene();
   const probe = { value: 0 };
   const shared = { probe, eye: { value: new THREE.Vector3() }, rightward: { value: new THREE.Vector3() }, upward: { value: new THREE.Vector3() }, toward: { value: new THREE.Vector3() }, lens: { value: new THREE.Vector2() }, focal: { value: 1 } };
+
+  const nets = new THREE.Scene();
+  const [net, circle] = [circles([...MERIDIANS, ...PARALLELS], 96), circles([flatCircle], 256)];
+  const thread = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, vertexShader: NET, fragmentShader: THREAD,
+    uniforms: { toward: shared.toward, color: { value: new THREE.Color() }, strength: { value: new THREE.Vector2() }, share: { value: 1 } },
+  });
+  /** `geometry` as lines, placed by `matrix`. They share a material: each tells it its own just before it's drawn. */
+  function spin(geometry, matrix, color, strength, share) {
+    const lines = new THREE.LineSegments(geometry, thread);
+    lines.matrixAutoUpdate = false;
+    lines.matrix.copy(matrix);
+    lines.frustumCulled = false;
+    lines.onBeforeRender = () => {
+      thread.uniforms.color.value.setRGB(...[1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16) / 255), THREE.LinearSRGBColorSpace);
+      thread.uniforms.strength.value.set(...strength);
+      thread.uniforms.share.value = share;
+      thread.uniformsNeedUpdate = true;
+    };
+    nets.add(lines);
+  }
 
   const own = () => ({
     ...shared,
@@ -346,9 +411,10 @@ export function world(canvas) {
   /**
    * `view` is the camera of lib/map.js, `width` and `tall` px. `balls` (`skin`, `radius`, `at`, `base`: about how high the ground
    * is in the middle of the view, `every` m between contours) and `sites` (`place`, `parts` with `at`, `axes` and `width`,
-   * `at`, `axes`, `patch`, `ball` it stands on, `share` drawn so far). Every `at` counts from what the camera looks at.
+   * `at`, `axes`, `patch`, `ball` it stands on, `share` drawn so far). `wires` are bodies as nets of lines and `rings` orbits
+   * (`at`, `radius`, `color`), `share` of them drawn. Every `at` counts from what the camera looks at.
    */
-  function draw({ view, width, tall, balls, sites }) {
+  function draw({ view, width, tall, balls, sites, wires, rings, share: plotted }) {
     renderer.setSize(width, tall, false);
     const [cos, sin, up, along] = [Math.cos(view.yaw), Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch)];
     const toward = new THREE.Vector3(-sin * along, -cos * along, up);
@@ -362,7 +428,7 @@ export function world(canvas) {
 
     // Far enough for any of it: the depth buffer counts in logarithms, so near things keep their precision.
     let far = distance * 4;
-    for (const ball of balls) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...ball.at)) + ball.radius);
+    for (const ball of [...balls, ...wires, ...rings]) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...ball.at)) + ball.radius);
     for (const site of sites) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...site.at)) + 20_000);
     camera.fov = (2 * Math.atan(tall / 2 / view.focal) * 180) / Math.PI;
     camera.aspect = width / tall;
@@ -484,6 +550,22 @@ export function world(canvas) {
       place.objects = [];
       kept.delete(place);
     }
+    nets.clear();
+    const placed = new THREE.Matrix4();
+    for (const { at, radius, color } of rings) spin(circle, placed.makeScale(radius, radius, radius).setPosition(...at), color, [0.22, 0.22], plotted);
+    for (const { at, radius, color } of wires) {
+      spin(net, placed.makeScale(radius, radius, radius).setPosition(...at), color, [0.45, 0.12], plotted);
+      // Its outline: the circle where the eye's lines touch the ball.
+      const heart = new THREE.Vector3(...at);
+      const out = eye.clone().sub(heart);
+      const gap = out.length();
+      if (gap <= radius) continue;
+      out.divideScalar(gap);
+      const reach = radius * Math.sqrt(1 - (radius / gap) ** 2);
+      const right = new THREE.Vector3().crossVectors(upward, out).normalize();
+      placed.makeBasis(right, new THREE.Vector3().crossVectors(out, right), out).scale(new THREE.Vector3(reach, reach, reach)).setPosition(heart.addScaledVector(out, radius ** 2 / gap));
+      spin(circle, placed, color, [0.8, 0.8], plotted);
+    }
     look = { width, tall, toward, focal: view.focal, distance };
     paint();
   }
@@ -493,6 +575,7 @@ export function world(canvas) {
     renderer.clear();
     renderer.render(planets, camera);
     renderer.render(built, camera);
+    if (!probe.value) renderer.render(nets, camera); // no hold for the pointer
   }
 
   const single = new THREE.WebGLRenderTarget(1, 1);
@@ -526,6 +609,6 @@ export function world(canvas) {
     skin,
     place,
     pick,
-    end: () => (renderer.dispose(), renderer.forceContextLoss()),
+    end: () => (net.dispose(), circle.dispose(), thread.dispose(), renderer.dispose(), renderer.forceContextLoss()),
   };
 }

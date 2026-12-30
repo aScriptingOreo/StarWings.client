@@ -411,10 +411,13 @@
   .job b {
     color: var(--white);
   }
-  .job[aria-pressed='true'],
-  .job[aria-pressed='true'] b {
+  .job[aria-pressed='true']:not(:disabled) {
+    border-color: var(--c);
     background: var(--c);
     color: #0b0b0b;
+  }
+  .job[aria-pressed='true'] b {
+    color: inherit;
   }
   .track {
     grid-column: 1 / -1;

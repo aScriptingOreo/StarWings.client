@@ -11,10 +11,10 @@
   /**
    * What the MAP shows for real, under its markers: planets and moons with their ground, and from closer up what stands on
    * them and floats between them. Everything comes in as you get near and goes once you're off, the nearest first; nothing
-   * waits for it. `closeUp` loads a place's survey file. `skinned`: the bodies drawn here, `near`: the places, for the map to
+   * waits for it. `closeUp` loads a place's survey file. `wires` (bodies without a picture, as nets of lines) and `rings` (orbits): `at`, `radius`, `color`; they plot themselves from `since` on (ms, 0 = there already). `skinned`: the bodies drawn here, `near`: the places, for the map to
    * leave out its wireframes and list their insides. `pick(spot)`: the point drawn at a spot of the view, or null. `rise(place)`: a spot of open ground, `place`, lifted onto it.
    */
-  let { camera, width, height, map, drawn, version, closeUp, skinned = $bindable([]), near = $bindable([]), pick = $bindable(null), rise = $bindable(null) } = $props();
+  let { camera, width, height, map, drawn, version, closeUp, wires, rings, since, skinned = $bindable([]), near = $bindable([]), pick = $bindable(null), rise = $bindable(null) } = $props();
 
   const DETAIL = 150; // px from its middle to its edge: from here on its full ground loads
   const FROM = { city: 1 / 500, station: 1 / 100 }; // px a metre: from here on places are drawn, big ones from further
@@ -193,6 +193,7 @@
   });
 
   const PRINT = 900; // ms a place takes to print in
+  const PLOT = 600; // the lines
   let now = $state(0);
   $effect(() => {
     arrived;
@@ -211,14 +212,15 @@
       // Never smaller than its dot: from across the system it is still its picture.
       return { id: place.id, skin, radius: Math.max(radius, (dot * gap) / camera.focal), at, base: high ?? 0, every: round && whole.relief ? lined(1 / camera.scale) : 0 };
     });
-    let printing = false;
+    const plotted = calm() ? 1 : Math.min(1, (performance.now() - since) / PLOT);
+    let printing = plotted < 1;
     const standing = places.filter(({ place }) => sites.has(place.site[0])).map(({ place, body }) => {
       const { place: held, set, own, since } = sites.get(place.site[0]);
       const share = calm() ? 1 : Math.min(1, (performance.now() - since) / PRINT);
       printing ||= share < 1;
       return { place: own, parts: set.parts, at: off(held.at), axes: set.axes, patch: set.patch, ball: balls.find(({ id }) => id === body?.id), share };
     });
-    stage.world({ view: camera, width, tall: height, balls, sites: standing });
+    stage.world({ view: camera, width, tall: height, balls, sites: standing, wires: wires.map((wire) => ({ ...wire, at: off(wire.at) })), rings: rings.map((ring) => ({ ...ring, at: off(ring.at) })), share: plotted });
     if (printing) {
       const frame = requestAnimationFrame((time) => (now = time));
       return () => cancelAnimationFrame(frame);

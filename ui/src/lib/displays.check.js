@@ -64,7 +64,7 @@ assert.deepEqual(pagesOf(many), many);
 
 // Pages that come up by themselves: the most exact one that fits.
 const all = ['FLIGHT', 'COMBAT', 'LANDING', 'MINING', 'ON FOOT', 'POWER'].map((name) => ({ id: name.toLowerCase().replace(' ', ''), name }));
-const seen = (state, vehicle) => ({ actor: { state }, vehicle: vehicle && { state: vehicle } });
+const seen = (state, vehicle) => ({ actor: { state: { locomotion: 3, ...state } }, vehicle: vehicle && { state: vehicle } });
 const flying = { type: 1, master_mode: { mode: 2 }, flight: { state: { gear: 1, landed: false } } };
 const down = { ...flying, flight: { state: { gear: 3, landed: false } } };
 assert.equal(pageFor(all, {}, null), null);
@@ -88,4 +88,10 @@ const kinds = [...all, { id: 'fighter', name: 'FIGHTER' }];
 const turned = (mode, vehicle, ship) => pageFor(kinds, {}, seen({ locomotion: 3, operator_mode: mode }, vehicle), ship);
 assert.deepEqual([turned(2, flying, gladius), turned(3, flying, gladius), turned(2, down, gladius), turned(2, flying, prospector), turned(7, down, prospector), turned(3, flying, prospector), turned(2, flying, null)], ['fighter', 'fighter', 'landing', 'mining', 'mining', 'combat', 'flight']);
 assert.equal(pageFor(kinds, { power: { modes: [], kinds: [], ships: ['aegs-gladius'] } }, seen({ operator_mode: 2 }, flying), gladius), 'power');
+// Climbing in or out the game says mining for a moment, also in ships that can't.
+const armed = { ...prospector, ports: [{ n: 'hardpoint_mining_arm' }] };
+assert.equal(turned(7, flying, { ...gladius, ports: [{ n: 'hardpoint_gun' }] }), 'fighter');
+assert.equal(turned(7, flying, armed), 'mining');
+assert.equal(pageFor(all, {}, seen({ locomotion: 1, operator_mode: 7 }, flying)), 'onfoot');
+assert.equal(pageFor(all, {}, seen({ operator_mode: 7 })), null);
 console.log('displays ok');

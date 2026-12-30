@@ -1176,6 +1176,7 @@ mod tests {
     fn profile(ids: &[&str]) -> Profile {
         Profile {
             display_name: "Pilot".into(),
+            sharing: false,
             organizations: ids
                 .iter()
                 .map(|id| crate::auth::Organization {

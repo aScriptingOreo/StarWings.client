@@ -31,7 +31,6 @@
   import Notice from './hud/Notice.svelte';
   import Scanning from './hud/Scanning.svelte';
   import { app, call, inTauri, popOut, popped, remembered, remember, remote } from './lib/store.svelte.js';
-  import { sharing } from './lib/view.js';
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
@@ -146,8 +145,8 @@
       call('sync_data');
     }
   }
-  // Signed in, but not sharing telemetry yet (`Settings::sharing` in app/src/state.rs is the rule).
-  let locked = $derived(Boolean(view?.session) && !sharing(view.settings));
+  // Signed in, but not sharing telemetry yet (`Core::sharing` in app/src/state.rs is the rule).
+  let locked = $derived(Boolean(view?.session) && !view.sharing);
   let lastTab = untrack(() => tab);
   $effect(() => {
     if (tab !== lastTab && (tab === 'org' || tab === 'settings')) call('refresh_org');

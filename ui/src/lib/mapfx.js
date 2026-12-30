@@ -19,10 +19,3 @@ export function typing(node, { on = true, delay = 0 }) {
     tick: (t) => (node.firstChild.data = t < 1 ? `${text.slice(0, Math.ceil(t * text.length))}_` : text),
   };
 }
-
-/** A wireframe plotting itself: every line of the path starts at once. `length` in px of the longest. */
-export function plot(node, { on = true, length, duration = 600 }) {
-  if (!on) return { duration: 0 };
-  const total = length ?? node.getTotalLength();
-  return { duration, css: (t) => `stroke-dasharray: ${t * total} ${total}` };
-}

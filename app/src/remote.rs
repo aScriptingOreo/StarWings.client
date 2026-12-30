@@ -442,11 +442,23 @@ mod tests {
             events.chunk().await.unwrap().unwrap(),
             "data: {\"at\":1}\n\n"
         );
-        host.views.send(json!({ "at": 2 })).unwrap();
+        // A second device, with the same code, beside the first.
+        let again = post("/enter", json!({ "code": code }));
+        let again = again.send().await.unwrap();
+        let other = again.headers()["set-cookie"].to_str().unwrap().to_owned();
+        let other = web.get(format!("{base}/events")).header("Cookie", other);
+        let mut second = other.send().await.unwrap();
         assert_eq!(
-            events.chunk().await.unwrap().unwrap(),
-            "data: {\"at\":2}\n\n"
+            second.chunk().await.unwrap().unwrap(),
+            "data: {\"at\":1}\n\n"
         );
+        host.views.send(json!({ "at": 2 })).unwrap();
+        for device in [&mut events, &mut second] {
+            assert_eq!(
+                device.chunk().await.unwrap().unwrap(),
+                "data: {\"at\":2}\n\n"
+            );
+        }
         host.gate.set("");
         assert!(events.chunk().await.unwrap().is_none());
         assert_eq!(status(inside(post("/call/echo", json!({})))).await, 401);

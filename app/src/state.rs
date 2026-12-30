@@ -538,7 +538,7 @@ impl Core {
         };
         self.api = Some(api.clone());
         self.restoring = true;
-        let notify = self.notify.clone();
+        let (notify, own) = (self.notify.clone(), self.settings.sharing());
         self.account_task = Some(self.runtime.spawn(async move {
             let reader = api.clone();
             let token = tokio::task::spawn_blocking(move || reader.load_token())
@@ -551,7 +551,7 @@ impl Core {
             };
             // Game data at startup, next to (not after) the profile and Discord joins.
             tokio::spawn(sync_data(api.clone(), token.clone()));
-            let event = match api.profile(&token).await {
+            let event = match api.profile_sharing(&token, own).await {
                 Ok(profile) => AccountEvent::SignedIn(token, profile),
                 Err(error) => match profile_error(error) {
                     AccountEvent::Error(message) => AccountEvent::Unreachable(message),
@@ -574,9 +574,19 @@ impl Core {
         });
     }
 
+    /// The player shares their telemetry, from here or from another device of theirs: a laptop beside the gaming PC
+    /// has no game to take a passphrase.
+    pub fn sharing(&self) -> bool {
+        self.settings.sharing()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.profile.sharing)
+    }
+
     /// Signed in with Discord and sharing telemetry. The app does nothing without both (closed beta).
     pub fn signed_in(&self) -> bool {
-        self.session.is_some() && self.settings.sharing()
+        self.session.is_some() && self.sharing()
     }
 
     /// The org picked now, for calls that act on it (`org_fleet`).
@@ -618,9 +628,9 @@ impl Core {
         self.api = Some(api.clone());
         self.message = None;
         self.unreachable = false;
-        let notify = self.notify.clone();
+        let (notify, own) = (self.notify.clone(), self.settings.sharing());
         self.account_task = Some(self.runtime.spawn(async move {
-            if let Err(error) = link_desktop(api, &notify).await {
+            if let Err(error) = link_desktop(api, &notify, own).await {
                 let _ = notify.send(AccountEvent::Error(error.to_string()));
             }
         }));
@@ -634,8 +644,9 @@ impl Core {
             return;
         }
         let (api, token, notify) = (api.clone(), session.token.clone(), self.notify.clone());
+        let own = self.settings.sharing();
         self.account_task = Some(self.runtime.spawn(async move {
-            let event = match api.profile(&token).await {
+            let event = match api.profile_sharing(&token, own).await {
                 Ok(profile) => AccountEvent::Profile(profile),
                 Err(error) => profile_error(error),
             };
@@ -688,6 +699,7 @@ impl Core {
             self.settings.telemetry_proven = Some(true);
             self.dirty = true;
             self.start_live();
+            self.refresh_profile(); // tells the server, so other devices of theirs get in
         }
         let presence = self.intel.borrow().presence.clone();
         if reached(&mut self.stay, &presence, &self.settings.flagged_servers) && self.signed_in() {
@@ -719,6 +731,7 @@ impl Core {
                         profile,
                         active_org_id: None,
                     });
+                    self.telemetry_setup = !self.sharing();
                     if only.is_some() {
                         self.select_org(only);
                     }
@@ -793,6 +806,7 @@ impl Core {
     fn apply_profile(&mut self, profile: Profile) {
         let access = |core: &Self| core.active_org().map(|org| (org.wing_id.clone(), org.role));
         let previous = access(self);
+        let locked = !self.sharing();
         let mut first_org = None;
         if let Some(session) = &mut self.session {
             // Your first org just showed up (Discord join went through, or an invite): open it.
@@ -803,6 +817,9 @@ impl Core {
                 first_org = Some(org.org_id.clone());
             }
             session.replace_profile(profile);
+        }
+        if locked && self.sharing() {
+            self.telemetry_setup = false;
         }
         self.message = None;
         if first_org.is_some() {
@@ -873,7 +890,7 @@ impl Core {
         else {
             return;
         };
-        if !self.settings.sharing() {
+        if !self.sharing() {
             return;
         }
         if org.wing_id.is_none() && !org.role.sees_org() {
@@ -1010,8 +1027,11 @@ impl Core {
             (None, Some(held)) => Some(held.clone()),
             (fresh, _) => fresh,
         };
+        // Playing on another device of theirs: that one's reading is what this one shows as theirs too.
+        let mut away = None;
         let wing = wing.map(|view| {
             let view = view.with_own(own_id.as_deref(), game_hud(&self.game), &intel);
+            away = view.elsewhere(own_id.as_deref()).cloned();
             let mut state = WingState::from(&view);
             let mut kept = self
                 .steady
@@ -1056,12 +1076,22 @@ impl Core {
             org,
             org_loading: self.org_loading(),
             wing,
+            sharing: self.sharing(),
             local: LocalView {
-                hud,
+                hud: away
+                    .as_ref()
+                    .map_or_else(|| hud.map(Into::into), |row| row.hud()),
+                elsewhere: away.is_some(),
                 receiving,
                 denied,
-                presence: PresenceView::from(&intel.presence),
-                missions: intel.missions.clone(),
+                presence: PresenceView::from(
+                    away.as_ref()
+                        .and_then(|row| row.presence.as_ref())
+                        .unwrap_or(&intel.presence),
+                ),
+                missions: away
+                    .as_ref()
+                    .map_or_else(|| intel.missions.clone(), |row| row.missions().to_vec()),
                 log_source: intel.source.as_ref().map(|path| path.display().to_string()),
                 tally: intel.tally.clone(),
                 spot: self.spot,
@@ -1095,7 +1125,11 @@ fn game_hud(game: &watch::Receiver<game::GameState>) -> Option<HudTelemetry> {
     game.borrow().hud(tokio::time::Instant::now())
 }
 
-async fn link_desktop(api: Api, notify: &mpsc::Sender<AccountEvent>) -> Result<(), ApiError> {
+async fn link_desktop(
+    api: Api,
+    notify: &mpsc::Sender<AccountEvent>,
+    own: bool,
+) -> Result<(), ApiError> {
     let link = api.start_pairing().await?;
     let _ = open::that_detached(link.verification_url.as_str());
     let _ = notify.send(AccountEvent::Pairing(
@@ -1103,7 +1137,7 @@ async fn link_desktop(api: Api, notify: &mpsc::Sender<AccountEvent>) -> Result<(
         link.verification_url.clone(),
     ));
     let token = api.wait_for_pairing(link).await?;
-    let profile = api.profile(&token).await?;
+    let profile = api.profile_sharing(&token, own).await?;
     let (credentials, saved) = (api.clone(), token.clone());
     let _ = tokio::task::spawn_blocking(move || credentials.save_token(&saved)).await;
     // A first sign-in has no game data yet: fetch it now rather than at the next start.
@@ -1153,6 +1187,8 @@ pub struct View {
     org: Option<OrgDetails>,
     org_loading: bool,
     wing: Option<WingState>,
+    /// `Core::sharing`: without it there is only the telemetry setup.
+    sharing: bool,
     local: LocalView,
     settings: Settings,
     overlay_mode: OverlayMode,
@@ -1212,7 +1248,9 @@ struct SessionView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalView {
-    hud: Option<HudTelemetry>,
+    hud: Option<std::sync::Arc<HudTelemetry>>,
+    /// `hud`, `presence` and `missions` are what another device of theirs sends.
+    elsewhere: bool,
     receiving: bool,
     denied: bool,
     presence: PresenceView,

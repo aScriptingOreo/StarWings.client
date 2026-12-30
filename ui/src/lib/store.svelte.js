@@ -111,10 +111,11 @@ export async function orgFleet(share = null) {
     { discordId: '2', name: 'Rook', vehicles: { 'aegs-gladius': 'pledge', 'drak-cutlass-black': 'auec', 'aegs-reclaimer': 'pledge', 'aegs-gladius--2': 'pledge' } },
     { discordId: '3', name: 'Vex', vehicles: { 'drak-cutlass-black': 'pledge', 'anvl-carrack': 'pledge' } },
   ];
-  // `?crowd`: a dozen more, nine ships each, unreleased ones and capitals among them.
-  if (new URLSearchParams(location.search).has('crowd')) {
+  // `?crowd` (or `?crowd=110`): a dozen more, nine ships each, unreleased ones and capitals among them.
+  const crowd = new URLSearchParams(location.search).get('crowd');
+  if (crowd !== null) {
     const every = (await sample('vehicles')).vehicles;
-    for (let at = 0; at < 12; at++) others.push({ discordId: `c${at}`, name: `Pilot ${at + 1}`, vehicles: Object.fromEntries(every.filter((_, i) => i % 34 === at * 2).map(({ id }) => [id, 'pledge'])) });
+    for (let at = 0; at < (Number(crowd) || 12); at++) others.push({ discordId: `c${at}`, name: `Pilot ${at + 1}`, vehicles: Object.fromEntries(every.filter((_, i) => i % 34 === (at * 2) % 33).map(({ id }) => [id, 'pledge'])) });
   }
   const mine = share ?? fakeShare;
   fakeShare = mine;

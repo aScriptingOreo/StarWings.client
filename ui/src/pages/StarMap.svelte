@@ -31,10 +31,10 @@
   import HangarClock from '../hud/HangarClock.svelte';
   import { PLACE as EXEC } from '../lib/hangar.js';
   import { askHangar } from '../lib/hangar.svelte.js';
-  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, orbit, project, resolve, sphere, stand, systemOf, touch, unproject, within } from '../lib/map.js';
+  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, project, resolve, stand, systemOf, touch, unproject, within } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { calm, lasting } from '../lib/calm.svelte.js';
-  import { blink, plot, typing } from '../lib/mapfx.js';
+  import { blink, typing } from '../lib/mapfx.js';
   import { spotSays } from '../lib/spot.svelte.js';
   import { goal as lead, led, marking, nameOf, whereabouts } from '../lib/goal.svelte.js';
   import { plotted } from '../lib/route.js';
@@ -196,22 +196,17 @@
   // Print-in: wireframes and orbits plot first (`wires`), then markers blink on and names type
   // out one by one (`points`), then things just appear as they come into view (`idle`).
   let phase = $state('wires');
-  let plotting = $state(true); // wires draw themselves; not while flying, they're already there
-  // Part of the wires' keys, so a print-in makes them anew. Not a {#key} around their {#each}: Svelte
-  // 5.59 loses track of the items when both change at once.
-  let round = $state(0);
+  let since = $state(0); // when the wires began to draw themselves (ms); 0 while flying, they're already there
   let clock;
   function points() {
     clearTimeout(clock);
-    plotting = false;
     phase = 'points';
     clock = setTimeout(() => (phase = 'idle'), lasting(3000));
   }
   function printIn() {
     clearTimeout(clock);
     phase = 'wires';
-    plotting = true;
-    round++;
+    since = performance.now();
     clock = setTimeout(points, lasting(700));
   }
   $effect(() => () => clearTimeout(clock));
@@ -231,7 +226,7 @@
     cancelAnimationFrame(flight);
     clearTimeout(clock);
     phase = 'wires';
-    plotting = false;
+    since = 0;
     const from = camera;
     // Too far to see both ends: out first, then in.
     const far = distance(from.target, way[0].target);
@@ -525,14 +520,14 @@
   const turnOf = (index) => Math.min(1400, index * 45);
   const WIRE = 8; // px: smaller bodies are dots
   // Bodies whose ground is drawn need none; a gas giant's goes once the view is inside it.
-  let wires = $derived(drawn.filter(({ place, size }) => size >= WIRE && !skinned.includes(place.id) && !(GAS.has(place.id) && size > Math.max(width, height))).map((spot) => ({ ...spot, key: `${round}:${spot.place.id}`, ...sphere(camera, spot.place.at, spot.place.radius) })));
+  let wires = $derived(drawn.filter(({ place, size }) => size >= WIRE && !skinned.includes(place.id) && !(GAS.has(place.id) && size > Math.max(width, height))).map(({ place }) => ({ at: place.at, radius: place.radius, color: place.kind === 'star' ? '#ffc400' : '#ff9900' })));
   // Orbits: planets around the star, moons around their planet, while they fit the view.
-  let orbits = $derived(
+  let rings = $derived(
     spots
       .filter((place) => place.kind === 'planet' || place.kind === 'moon')
       .map((place) => ({ place, center: map.byId.get(place.parent)?.at ?? [0, 0, 0], radius: Math.hypot(place.pos[0], place.pos[1]) }))
       .filter(({ radius }) => radius * camera.scale > 20 && radius * camera.scale < 4000)
-      .map(({ place, center, radius }) => ({ key: `${round}:${place.id}`, path: orbit(camera, add(center, [0, 0, place.pos[2]]), radius) })),
+      .map(({ place, center, radius }) => ({ at: add(center, [0, 0, place.pos[2]]), radius, color: '#ff9900' })),
   );
   // Off the system's plane (jump points): a line down to it shows how far.
   let stalks = $derived(
@@ -902,7 +897,7 @@
   </div>
   <Section title="STAR MAP">
     <div class="view" class:narrow bind:clientWidth={width} bind:clientHeight={height}>
-      <MapScene {camera} {width} {height} {map} {drawn} {version} {closeUp} bind:skinned bind:near bind:pick bind:rise />
+      <MapScene {camera} {width} {height} {map} {drawn} {version} {closeUp} {wires} {rings} {since} bind:skinned bind:near bind:pick bind:rise />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <svg
         {@attach zooms}
@@ -913,14 +908,8 @@
         onpointercancel={up}
         oncontextmenu={ask}
       >
-        {#each orbits as ring (ring.key)}<path class="orbit" d={ring.path} in:plot|global={{ on: plotting }} />{/each}
         {#each stalks as { place, x, y, foot } (place.id)}
           <line class="stalk" x1={x} y1={y} x2={foot.x} y2={foot.y} />
-        {/each}
-        {#each wires as { key, place, front, back, x, y, size } (key)}
-          <path class="wire back" d={back} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
-          <path class="wire" d={front} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
-          <circle class="rim" cx={x} cy={y} r={size} stroke={COLORS[place.kind]} in:plot|global={{ on: plotting, length: size * 6.3 }} />
         {/each}
         {#if phase !== 'wires'}
           {#each course as leg (leg.id)}
@@ -1239,31 +1228,15 @@
   svg:active {
     cursor: grabbing;
   }
-  .orbit,
-  .wire,
-  .rim,
   .stalk,
   .route {
     fill: none;
     pointer-events: none;
   }
-  .orbit {
-    stroke: var(--orange);
-    stroke-opacity: 0.22;
-  }
   .stalk {
     stroke: var(--cyan);
     stroke-opacity: 0.35;
     stroke-dasharray: 2 4;
-  }
-  .wire {
-    stroke-opacity: 0.45;
-  }
-  .wire.back {
-    stroke-opacity: 0.12;
-  }
-  .rim {
-    stroke-opacity: 0.8;
   }
   .route {
     stroke: var(--cyan);

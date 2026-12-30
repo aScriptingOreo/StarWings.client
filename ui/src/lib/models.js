@@ -5,9 +5,6 @@ import { mapFile } from './store.svelte.js';
 // shortcut: kept until the app closes, about 1 MB a ship; drop the longest unused if someone looks at hundreds.
 const models = new Map(); // SHA-256 → { mesh, low, size }, or the promise of it
 
-/** The vehicle's model if it's in memory already, else null. */
-export const readyModel = (vehicle) => (models.get(vehicle.model?.[1])?.mesh ? models.get(vehicle.model[1]) : null);
-
 /** The vehicle's model: `mesh` for `drawable`, `low` corner and `size` in metres. Null when it has none or it can't be had now: ask again later. */
 export function shipModel(vehicle) {
   if (!vehicle.model) return Promise.resolve(null);

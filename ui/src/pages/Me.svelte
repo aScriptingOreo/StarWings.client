@@ -110,6 +110,7 @@
       </div>
       <div class="what">
         <Tag text={label} color={accent} size={15} />
+        {#if view.local.elsewhere}<Tag text="ON ANOTHER DEVICE" color="var(--cyan)" size={12} />{/if}
         {#if ship?.model}<span class="model">{plain(ship.model).toUpperCase()}</span>{/if}
         {#if !hud}
           {#if view.local.denied}

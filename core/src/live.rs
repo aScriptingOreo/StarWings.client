@@ -78,6 +78,9 @@ pub struct Member {
     /// The last full snapshot, by section, that partial ones merge into.
     #[serde(skip)]
     sections: Option<Arc<Sections>>,
+    /// Came in while this device had no game data of its own. In your own row: you're playing on another device.
+    #[serde(skip)]
+    elsewhere: bool,
 }
 
 impl Member {
@@ -370,7 +373,7 @@ impl WingView {
 
 impl WingView {
     /// The server never echoes your own reading, and you send none while alone,
-    /// so fill your own row from local data.
+    /// so fill your own row from local data; unless you're playing on another device: then it's what that one sent.
     pub fn with_own(
         mut self,
         own_id: Option<&str>,
@@ -382,11 +385,22 @@ impl WingView {
             own_id.and_then(|id| self.members.iter_mut().find(|row| row.member_id == id))
         {
             own.connected |= linked;
+            if hud.is_none() && own.elsewhere && own.hud().is_some() {
+                return self;
+            }
+            own.elsewhere = false;
             own.hud = hud.map(Arc::new);
             own.presence = Some(log.presence.clone());
             own.missions = Some(log.missions.clone());
         }
         self
+    }
+
+    /// Your own row, when it's another device of yours that is in the game (after `with_own`).
+    pub fn elsewhere(&self, own_id: Option<&str>) -> Option<&Member> {
+        self.members
+            .iter()
+            .find(|row| row.elsewhere && Some(row.member_id.as_str()) == own_id)
     }
 
     /// The other members of one wing; an org view carries every wing.
@@ -521,6 +535,8 @@ struct Report {
     events: VecDeque<String>,
     /// What wingmates last saw, rounded to display precision.
     hud: Option<HudTelemetry>,
+    /// When the game last said anything on this device.
+    played: Option<Instant>,
 }
 
 #[derive(Default, PartialEq)]
@@ -761,6 +777,9 @@ async fn drive(
                         snapshot: if snapshots { game.raw_sections(now) } else { Sections::new() },
                     }
                 };
+                if update != Update::default() {
+                    report.played = Some(Instant::now());
+                }
                 let log = intel.borrow().clone();
                 if let Err(state) = publish(&mut socket, &mut report, update, &log).await {
                     return state;
@@ -958,12 +977,19 @@ fn receive(
         }
         _ => return Err(Connection::Offline),
     };
+    // Our own readings come back too, right after they went out.
+    let quiet = report
+        .played
+        .is_none_or(|at| at.elapsed() > Duration::from_secs(2));
     let incoming = incoming.map_err(|_| Connection::Offline)?;
     if incoming.v != VERSION {
         return Err(Connection::Offline);
     }
     match incoming.message {
         ServerMessage::Roster { mut members } => {
+            for member in &mut members {
+                member.elsewhere = quiet;
+            }
             for member in members.iter_mut().filter(|member| member.connected) {
                 let previous = view
                     .members
@@ -975,6 +1001,7 @@ fn receive(
                 if let Some(row) = previous.filter(|row| row.updated_at == member.updated_at) {
                     member.hud.clone_from(&row.hud);
                     member.sections.clone_from(&row.sections);
+                    member.elsewhere = row.elsewhere;
                 }
                 if previous.is_none_or(|row| !row.connected) {
                     // Someone new is watching: give them the whole picture, not deltas.
@@ -1008,6 +1035,7 @@ fn receive(
                     .and_then(|sections| HudTelemetry::from_snapshot(&game::join(sections)))
                     .map(Arc::new);
                 member.keep_intel(row);
+                member.elsewhere = quiet;
                 *row = member;
             }
         }
@@ -1123,6 +1151,31 @@ mod tests {
         let view = view.with_own(Some("self"), Some(local), &LogIntel::default());
         assert!(view.members[0].hud().is_some());
         assert!(view.members[1].hud().is_none());
+    }
+
+    #[test]
+    fn own_row_is_the_other_devices_while_this_one_has_no_game() {
+        let own = |elsewhere| {
+            let mut row: Member = serde_json::from_value(json!({
+                "memberId": "self", "displayName": "Pilot", "connected": true
+            }))
+            .unwrap();
+            row.hud = Some(Arc::new(HudTelemetry::Actor(Default::default())));
+            row.elsewhere = elsewhere;
+            WingView {
+                members: vec![row],
+                ..Default::default()
+            }
+        };
+        let quiet = LogIntel::default();
+        let tablet = own(true).with_own(Some("self"), None, &quiet);
+        assert!(tablet.elsewhere(Some("self")).is_some());
+        // Its own last reading, come back from the server after the game closed.
+        let closed = own(false).with_own(Some("self"), None, &quiet);
+        assert!(closed.members[0].hud().is_none() && closed.elsewhere(Some("self")).is_none());
+        let playing = HudTelemetry::Actor(Default::default());
+        let here = own(true).with_own(Some("self"), Some(playing), &quiet);
+        assert!(here.elsewhere(Some("self")).is_none());
     }
 
     #[test]
