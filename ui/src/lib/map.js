@@ -207,9 +207,9 @@ export function within(camera, spot, point, structures, view) {
 }
 
 /** A spot on a body as text, for org marks: `stanton1@12.3456,-67.8901` (latitude, longitude; about 10 m on a planet). */
-export function groundCode(place, [x, y, z]) {
+export function groundCode(place, [x, y, z], high = null) {
   const [lat, lon] = [Math.asin(z / Math.hypot(x, y, z)), Math.atan2(y, x)].map((angle) => (angle / RADIAN).toFixed(4));
-  return `${place.id}@${lat},${lon}`;
+  return `${place.id}@${lat},${lon}${high == null ? '' : `,${Math.round(high)}`}`;
 }
 
 /** A spot in open space as text: `stanton~x,y,z` (km). */
@@ -222,14 +222,21 @@ export function locate(map, id) {
     const at = km.map((value) => value * 1000);
     return at.every(Number.isFinite) ? { id, kind: 'poi', system, parent: null, pos: at, at, text: { name: 'Open space' } } : null;
   }
-  const [, body, lat, lon] = /^([^@]+)@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(id ?? '') ?? [];
+  const [, body, lat, lon, high] = /^([^@]+)@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)(?:,(-?\d{1,6}))?$/.exec(id ?? '') ?? [];
   if (!body) return map.byId.get(id) ?? null;
   const place = map.byId.get(body);
   if (!place?.radius || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
-  const across = Math.cos(lat * RADIAN) * place.radius;
-  const pos = [across * Math.cos(lon * RADIAN), across * Math.sin(lon * RADIAN), Math.sin(lat * RADIAN) * place.radius];
+  const radius = place.radius + Number(high ?? 0);
+  const across = Math.cos(lat * RADIAN) * radius;
+  const pos = [across * Math.cos(lon * RADIAN), across * Math.sin(lon * RADIAN), Math.sin(lat * RADIAN) * radius];
   const side = (value, plus, minus) => `${Math.abs(value).toFixed(2)}° ${value < 0 ? minus : plus}`;
-  return { id, kind: 'poi', ground: true, system: place.system, parent: body, pos, at: add(place.at, pos), text: { name: `${side(lat, 'N', 'S')} ${side(lon, 'E', 'W')}` } };
+  return { id, kind: 'poi', ground: true, high: high == null ? null : Number(high), system: place.system, parent: body, pos, at: add(place.at, pos), text: { name: `${side(lat, 'N', 'S')} ${side(lon, 'E', 'W')}` } };
+}
+
+/** What to call the place an id stands for: its name, for a spot of open ground with the body it is on. Null when unknown. */
+export function called(map, id) {
+  const place = locate(map, id);
+  return place && (place.ground ? `${map.byId.get(place.parent).text.name} ${place.text.name}` : place.text.name);
 }
 
 /** The planet or moon a place is on or around, itself included; null in open space. */

@@ -1,6 +1,7 @@
 // Commodity trading (TOOLS > TRADE): trade.json (server/src/trade.ts, prices players reported to UEX) made readable,
 // and the runs worth flying with a hold, a budget and a ship. Checked by `node ui/src/lib/trade.check.js [trade.json]`.
 import { distance } from './map.js';
+import { crossing, gate } from './route.js';
 import { trip } from './quantum.js';
 
 /** `trade` in uex.js with its rows as objects: `goods` with `sells` (shops you buy from) and `buys` (shops you sell to), best first. */
@@ -31,22 +32,12 @@ export function ago(at, now = Date.now()) {
   return hours < 1 ? 'just now' : hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 }
 
-/** The same system pair either way round: `jumppoint_stanton_pyro` is in Stanton's file, `jumppoint_pyro_stanton` in Pyro's. */
-const gate = (map, from, to) => map.byId.get(`jumppoint_${from}_${to}`) ?? map.byId.get(`rr_jp_${from}${to}`);
-
 /** The straight quantum jumps from one shop to another, in metres, one per system crossed; null where the map can't say. */
 export function legs(map, from, to) {
   if (from.spot === to.spot) return [];
   const [a, b] = [from, to].map((shop) => map?.byId.get(shop.mapId));
   if (!a || !b) return null;
-  const [start, end] = [from.system.toLowerCase(), to.system.toLowerCase()];
-  // Breadth first through the jump points the map has.
-  let paths = [[start]];
-  const seen = new Set([start]);
-  while (paths.length && !paths.some((path) => path.at(-1) === end)) {
-    paths = paths.flatMap((path) => ['stanton', 'pyro', 'nyx'].filter((next) => !seen.has(next) && gate(map, path.at(-1), next) && gate(map, next, path.at(-1))).map((next) => (seen.add(next), [...path, next])));
-  }
-  const path = paths.find((one) => one.at(-1) === end);
+  const path = crossing(map, from.system.toLowerCase(), to.system.toLowerCase());
   if (!path) return null;
   return path.map((system, at) => distance(at ? gate(map, system, path[at - 1]).at : a.at, at < path.length - 1 ? gate(map, system, path[at + 1]).at : b.at));
 }

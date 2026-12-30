@@ -105,7 +105,7 @@
     overflow-y: auto;
     padding: 5px 8px;
     background: var(--background);
-    border-left: 3px solid var(--amber);
+    border-right: 3px solid var(--amber);
     font-size: 14px;
   }
   .head {
@@ -120,8 +120,13 @@
     padding: 0 6px;
     font-size: 12px;
   }
+  /* Mirrored like the panel: the title at the right edge, its button at the left. */
+  .head > :global(:first-child) {
+    order: 1;
+  }
   .head button:last-child {
-    margin-left: auto;
+    order: -1;
+    margin-right: auto;
   }
   .mode {
     border-color: transparent;

@@ -25,8 +25,8 @@ async function load(vehicle) {
   return { shape, base: 0, width: Math.max(...size), middle: low.map((value, axis) => value + size[axis] / 2) };
 }
 
-/** Draws `part` on `target`, turned by `axes` (`heading` in lib/pilots.js), as a camera with this `yaw` and `pitch` sees it, `size` px a side. */
-export function paint(target, part, axes, { yaw, pitch }, size = SIZE) {
+/** Draws `part` on `target`, turned by `axes` (`heading` in lib/pilots.js), as a camera with this `yaw` and `pitch` sees it, `size` px a side, tinted with `color`. */
+export function paint(target, part, axes, { yaw, pitch }, size = SIZE, color = null) {
   const [x, y, z] = [0, 1, 2].map((axis) => -part.middle.reduce((sum, value, own) => sum + value * axes[own][axis], 0));
   const placed = { ...part, x, y, z, axes: axes.flat() };
   stage.draw({
@@ -39,5 +39,9 @@ export function paint(target, part, axes, { yaw, pitch }, size = SIZE) {
   // Takes the scene's near-black ground (0.016) off, or it shows as a square over the map's black.
   flat.globalCompositeOperation = 'difference';
   flat.fillStyle = '#040404';
+  flat.fillRect(0, 0, target.width, target.height);
+  if (!color) return;
+  flat.globalCompositeOperation = 'multiply';
+  flat.fillStyle = color;
   flat.fillRect(0, 0, target.width, target.height);
 }

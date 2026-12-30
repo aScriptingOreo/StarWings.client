@@ -41,4 +41,16 @@ const wanted = (title) => (title === 'Ambush' ? ['SonicLite 20%'] : []);
 const missions = [{ id: 'm1', title: 'Haul' }, { id: 'm2', title: 'Ambush' }];
 assert.deepEqual(texts(look(view({}, { local: { missions } }), T + 90_000, { wanted })), ['CAN DROP SONICLITE 20%']);
 assert.deepEqual(watcher()(view({}, { local: { missions } }), T, { wanted }), [], 'already running at start');
+
+const orders = watcher();
+const rally = { id: 'o1', kind: 'RALLY', color: 'green', text: '', author: 'Kilo', at: T, where: 'Lorville' };
+const give = (list, now) => texts(orders(view({}), now, { orders: list }));
+assert.deepEqual([give(null, T), give([rally], T)].flat(), [], 'already up at start');
+const second = { ...rally, id: 'o2', kind: 'HOSTILE', text: '2 Cutlasses', at: T + 1000 };
+assert.deepEqual(give([rally, { ...second, where: undefined }], T + 1000), [], 'waits for the map');
+assert.deepEqual(give([rally, second], T + 2000), ['[Kilo] Hostile at Lorville: 2 Cutlasses']);
+assert.equal(give([rally, second], T + 2000 + SHOWN).length, 1, 'stays longer than a warning');
+assert.deepEqual(give([rally, second], T + 30_000), [], 'once');
+assert.deepEqual(give([rally, second, { ...rally, id: 'o3' }], T + 600_000), [], 'too old: the link was down');
+assert.deepEqual([give(null, T + 600_000), give([second], T + 600_000)].flat(), [], 'another org');
 console.log('alerts ok');

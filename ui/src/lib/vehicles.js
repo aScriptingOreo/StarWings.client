@@ -2,7 +2,7 @@
 import { plain } from './markup.js';
 
 /** How a vehicle is owned, as settings store it, and how it reads. */
-export const HOW = { pledge: 'PLEDGE', auec: 'aUEC' };
+export const HOW = { pledge: 'PLEDGE', auec: 'IN-GAME' };
 
 /** The marks in settings (`fleet`: id -> how), only the known kinds. */
 export const fleetOf = (settings) => Object.fromEntries(Object.entries(settings?.fleet ?? {}).filter(([, how]) => how in HOW));

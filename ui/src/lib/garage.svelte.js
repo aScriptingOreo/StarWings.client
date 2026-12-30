@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { app, liveFile, mapFile, orgFleet, remember, remembered, setSettings, told } from './store.svelte.js';
 import { index } from './finder.js';
 import { dollarsFor, fleetOf, shopsFor } from './vehicles.js';
@@ -14,6 +15,7 @@ let sending;
 export function garage() {
   let list = $state.raw(null);
   let parts = $state.raw(null);
+  let lows = $state.raw(null);
   let loading = $state(true);
   let version = $derived(app.view.dataVersion);
   $effect(() => {
@@ -23,6 +25,7 @@ export function garage() {
       .then((file) => {
         if (now !== version) return;
         list = file?.vehicles ?? null;
+        lows = file?.lows ?? null;
         // Packs from before loadouts name no parts file: nothing to wait for.
         if (file?.parts) mapFile(...file.parts).then((pack) => now === version && (parts = pack?.parts ?? null));
         else if (file) parts = {};
@@ -41,25 +44,40 @@ export function garage() {
   let dollars = $derived(dollarsFor(finder, list));
 
   let fleet = $derived(fleetOf(app.view?.settings));
-  // Read when the page opens and after each share; members of this org only.
+  // Read when the page opens, after each share, and when the live link says something of the org's changed (the board's
+  // nudge); members of this org only.
   let org = $derived(app.view?.session && app.view?.activeOrg ? app.view.activeOrg : null);
   // Its id alone: `org` is a new object with every view, several a second.
   let orgId = $derived(org?.orgId);
   let shared = $state.raw(null);
   let shareError = $state('');
-  const share = (next) =>
-    orgFleet(next)
-      .then((answer) => ((shared = answer), (shareError = '')))
-      .catch((error) => (shareError = told(error)));
+  let asked = 0; // answers may overtake each other: only the last one counts
+  const share = (next) => {
+    const mine = ++asked;
+    return orgFleet(next)
+      .then((answer) => {
+        if (mine !== asked) return;
+        // The same again would lay the hall out anew.
+        if (JSON.stringify(answer) !== JSON.stringify(shared)) shared = answer;
+        shareError = '';
+      })
+      .catch((error) => mine === asked && (shareError = told(error)));
+  };
+  let nudged = $derived(app.view?.wing?.board);
+  let read = null;
   $effect(() => {
-    shared = null;
-    if (orgId) share(null);
+    void nudged;
+    if (orgId !== read) shared = null;
+    read = orgId;
+    if (orgId) untrack(() => share(null));
   });
   let sharingNow = $derived(sharing(shared));
 
   return {
     get list() { return list; },
     get parts() { return parts; },
+    /** `[name, SHA-256]` of the file with a rough copy of every ship. */
+    get lows() { return lows; },
     get loading() { return loading; },
     get finder() { return finder; },
     get shops() { return shops; },

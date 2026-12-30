@@ -21,13 +21,24 @@ export function copies(fleet, id) {
 /** The fleet with `hows` as all there is of `id`. */
 export function withCopies(fleet, id, hows) {
   const rest = Object.fromEntries(Object.entries(fleet).filter(([key]) => base(key) !== id));
+  if (!hows.length) delete rest[id + FLAG];
   hows.forEach((how, at) => (rest[at ? `${id}--${at + 1}` : id] = how));
   return rest;
 }
+/*
+ * The flagship is one more such entry, `<id>--flag`: it reaches the org with the rest, and whoever doesn't know it
+ * takes it for another unknown vehicle.
+ */
+const FLAG = '--flag';
+/** The vehicle its owner made their flagship, or null. */
+export const flagOf = (fleet) => Object.keys(fleet).find((key) => key.endsWith(FLAG) && fleet[key.slice(0, -FLAG.length)])?.slice(0, -FLAG.length) ?? null;
+/** The fleet with `id` as its flagship (null: none). */
+export const withFlag = (fleet, id) => ({ ...Object.fromEntries(Object.entries(fleet).filter(([key]) => !key.endsWith(FLAG))), ...(id && { [id + FLAG]: 'pledge' }) });
+
 /** Vehicle id -> how many. */
 export function counts(fleet) {
   const out = new Map();
-  for (const key of Object.keys(fleet)) out.set(base(key), (out.get(base(key)) ?? 0) + 1);
+  for (const key of Object.keys(fleet)) if (!key.endsWith(FLAG)) out.set(base(key), (out.get(base(key)) ?? 0) + 1);
   return out;
 }
 
@@ -195,31 +206,33 @@ export function fleetYards(fleet, list) {
     return {
       name, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), shipCode: vehicle.id.startsWith('matrix-') ? null : vehicle.id.replaceAll('-', '_'),
       manufacturerName: maker, wanted: false, boughtVia: how === 'auec' ? 'ingame' : 'pledge_store',
-      flagship: false, public: false, nameVisible: false, saleNotify: false, groups: [], modules: [], upgrades: [],
+      flagship: key === flagOf(fleet), public: false, nameVisible: false, saleNotify: false, groups: [], modules: [], upgrades: [],
     };
   });
   return JSON.stringify(out, null, 2);
 }
 
-/** What a fleet can do: `[name, words in a vehicle's role]`. A vehicle can count for several. */
+/** What a fleet can do: `[name, words in a vehicle's role, colour]`. A vehicle can count for several; the first is its class, which colours it. */
 export const JOBS = [
-  ['FIGHTERS', /fighter|interceptor/i],
-  ['BOMBERS', /bomber/i],
-  ['GUNSHIPS', /gun ?ship|interdiction|anti-?air/i],
-  ['CAPITALS', /frigate|destroyer|corvette|cruiser|minelayer|(?<!snub )carrier/i],
-  ['TROOPS', /dropship|boarding/i],
-  ['ARMOR', /tank|anti-vehicle/i],
-  ['CARGO', /freight|^transport$/i],
-  ['MINING', /mining|refinery/i],
-  ['SALVAGE', /salvage/i],
-  ['MEDICAL', /medical/i],
-  ['REFUEL', /refuel/i],
-  ['REPAIR', /repair/i],
-  ['EXPLORATION', /pathfinder|expedition/i],
-  ['PASSENGERS', /passenger|touring/i],
-  ['RACING', /racing/i],
+  ['FIGHTERS', /fighter|interceptor/i, '#ff4a3d'],
+  ['BOMBERS', /bomber/i, '#ff3d9a'],
+  ['GUNSHIPS', /gun ?ship|interdiction|anti-?air/i, '#ff8a1f'],
+  ['CAPITALS', /frigate|destroyer|corvette|cruiser|minelayer|(?<!snub )carrier/i, '#ffd21f'],
+  ['TROOPS', /dropship|boarding/i, '#c77dff'],
+  ['ARMOR', /tank|anti-vehicle/i, '#c2a36b'],
+  ['CARGO', /freight|^transport$/i, '#4da3ff'],
+  ['MINING', /mining|refinery/i, '#c6ff3d'],
+  ['SALVAGE', /salvage/i, '#2fd18a'],
+  ['MEDICAL', /medical/i, '#f2f6ff'],
+  ['REFUEL', /refuel/i, '#00c8b4'],
+  ['REPAIR', /repair/i, '#7c86ff'],
+  ['EXPLORATION', /pathfinder|expedition/i, '#3fe0ff'],
+  ['PASSENGERS', /passenger|touring/i, '#ffb3d1'],
+  ['RACING', /racing/i, '#39ff14'],
 ];
 export const jobsOf = (vehicle) => JOBS.filter(([, words]) => words.test(plain(vehicle.role?.name ?? ''))).map(([name]) => name);
+/** The colour of a vehicle's class; grey for the few of none. */
+export const colorOf = (vehicle) => JOBS.find(([name]) => name === jobsOf(vehicle)[0])?.[2] ?? '#a39a8c';
 
 const YARDSTICK = 'aegs-gladius';
 /**

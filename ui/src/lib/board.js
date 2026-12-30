@@ -103,9 +103,13 @@ export function hauls(members) {
   return [...stops.values()].map((stop) => ({ ...stop, carriers: carriers(stop) })).sort((a, b) => !a.to - !b.to || b.carriers - a.carriers || b.runs.length - a.runs.length);
 }
 
-/** Map marks: the note's first word says which. */
+/** Map marks: the note's first word says which. A `note` (kept until deleted) is all text; its `place` is the server it's about. */
 export const MARKS = { RALLY: 'var(--green)', HOSTILE: 'var(--red)', LOOT: 'var(--amber)' };
-export function mark({ note }) {
+export function mark({ kind: entry, note }) {
+  if (entry === 'note') return { kind: 'NOTE', text: note, color: 'var(--white)' };
   const [, kind, text] = /^(\S*)\s*(.*)$/.exec(note ?? '');
   return Object.hasOwn(MARKS, kind) ? { kind, text, color: MARKS[kind] } : { kind: 'MARK', text: note ?? '', color: 'var(--white)' };
 }
+
+/** Whether a note is about another server than `shard`, the one you're on (none: not in game). Without a server it counts everywhere. */
+export const elsewhere = ({ kind, place }, shard) => kind === 'note' && Boolean(place) && place !== shard;

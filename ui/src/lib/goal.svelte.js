@@ -1,0 +1,76 @@
+// Where you're being led (MAP's NAVIGATE, drawn by the overlay's compass), and marking where you stand as a note.
+// Both are kept in localStorage, which both windows share: `storage` fires in the other one.
+import { app, call, logShards, remember, remembered } from './store.svelte.js';
+import { board } from './board.svelte.js';
+import { called, locate, resolve, stand, systemOf } from './map.js';
+import { plain } from './markup.js';
+import { guide, told } from './route.js';
+import { over } from './spot.js';
+
+const STALE = 600_000; // ms a `/showlocation` in open space, or a mark waiting for one, stays good
+const JUST = 120_000; // one typed just before pressing MARK counts too
+
+let target = $state.raw(remembered('goal', null)); // { id, name }
+let waiting = $state.raw(remembered('marking', null)); // { text, at, everywhere }
+let latest = $state.raw(null); // { code, at }: your last `/showlocation`, with its height
+addEventListener('storage', ({ key }) => {
+  if (key === 'goal') target = remembered('goal', null);
+  if (key === 'marking') waiting = remembered('marking', null);
+});
+
+export const goal = {
+  get target() {
+    return target;
+  },
+  /** `id`: a place's, or a spot's (`locate` in lib/map.js). */
+  set: (id, name) => remember('goal', (target = { id, name })),
+  stop: () => remember('goal', (target = null)),
+};
+
+export const marking = {
+  get waiting() {
+    return waiting;
+  },
+  start: (text, everywhere = false) => remember('marking', (waiting = { text: text.trim() || 'Marked position', at: Date.now(), everywhere })),
+  stop: () => remember('marking', (waiting = null)),
+};
+export const spotted = (code, at) => (latest = { code, at });
+
+/** Posts the note once its `/showlocation` is in (called in an effect by App.svelte). Its spot is what the player typed, its server what their own Game.log says: nothing from telemetry is stored. */
+export function followMarks() {
+  if (!waiting || !latest) return;
+  const { text, at, everywhere } = waiting;
+  if (Date.now() - at > STALE) return marking.stop();
+  if (latest.at < at - JUST) return;
+  const { code } = latest;
+  marking.stop();
+  latest = null;
+  (async () => {
+    const server = everywhere ? null : ((await logShards()).find((stay) => !stay.left)?.shard ?? null);
+    const kept = await board.post({ kind: 'note', item: code, note: text, place: server });
+    call('say_spot', { text: kept ? `Marked: ${text}` : `Not marked: ${board.error || 'the server refused it'}` });
+  })();
+}
+
+let jumped = 0;
+/** Where you are for finding the way: `stand`, or in open space, where nothing keeps count of your way, your last `/showlocation` since you jumped. */
+export function whereabouts(map, { hud, presence, spot }) {
+  if (hud?.jump) jumped = Date.now();
+  const me = stand(map, hud, presence);
+  const fresh = spot && spot.at > jumped && Date.now() - spot.at < STALE;
+  const system = fresh && (me?.system ?? resolve(map, presence.placeCode)?.system ?? systemOf(presence.placeCode));
+  if (!system || over(map, system, spot.point)) return me;
+  return { id: 'you~', kind: 'poi', system, parent: null, pos: spot.point, at: spot.point, text: { name: 'Open space' } };
+}
+
+/** The way to your goal: `{ id, name, place, ...guide, what, more }`, `more` with how to say where you are when that's needed; null without a goal or a map. */
+export function led(map, local) {
+  const place = map && target && locate(map, target.id);
+  if (!place) return null;
+  const way = guide(map, whereabouts(map, local), place, local.hud?.altitude ?? null);
+  const [what, more] = told(way);
+  const { exactSpot, hotkeys } = app.view.settings;
+  const how = !exactSpot ? 'switch EXACT POSITION on in the MAP tab' : hotkeys.locate ? `press ${hotkeys.locate}, paste in chat, Enter` : 'type /showlocation in chat';
+  return { ...target, place, ...way, what, more, how: way.ask ? `To pin your position: ${how}` : '' };
+}
+export const nameOf = (map, id) => plain(called(map, id) ?? '');

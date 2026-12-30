@@ -112,7 +112,7 @@
             onchange={(event) => setLimit(key, Math.max(0, Math.min(95, Math.round(+event.currentTarget.value) || 0)))} />
         </label>
       {/each}
-      {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['blueprint', 'Contract drops a wanted blueprint']] as [key, label] (key)}
+      {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['blueprint', 'Contract drops a wanted blueprint'], ['order', 'Order on the map']] as [key, label] (key)}
         <label><input type="checkbox" checked={Boolean(limits[key])} onchange={(event) => setLimit(key, +event.currentTarget.checked)} /> {label}</label>
       {/each}
   {/if}

@@ -2,7 +2,7 @@
   import { SIZE, modelOf, paint } from '../lib/shipicons.js';
 
   /** A vehicle's own model, small: nose along `axes`, seen like the map around it. Nothing while there's no model. */
-  let { vehicle, axes, yaw, pitch, roll = 0, size = SIZE } = $props();
+  let { vehicle, axes, yaw, pitch, roll = 0, size = SIZE, color = null } = $props();
   let canvas = $state();
   let part = $state.raw(null);
   $effect(() => {
@@ -11,7 +11,7 @@
     return () => (current = false);
   });
   $effect(() => {
-    if (part) paint(canvas, part, axes, { yaw, pitch }, size);
+    if (part) paint(canvas, part, axes, { yaw, pitch }, size, color);
   });
 </script>
 

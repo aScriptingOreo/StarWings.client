@@ -183,6 +183,10 @@ export async function orgBoard(change = null) {
       from('Kilo', { kind: 'job', item: 'Beryl', qty: 64, place: 'CRU-L1', ends: Date.now() - 100_000 }),
       from('Kilo', { kind: 'route', item: 'Gold', qty: 96, place: '[["Gold","HDMS-Norgaard","TDD - Trade and Development Division - Area 18"]]' }, 90),
       from('Kilo', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
+      from('Remlco', { kind: 'marker', item: 'stanton1@12.5,-30', note: 'RALLY' }, 2),
+      from('Kilo', { kind: 'note', item: 'stanton1_lorville', place: 'pub_use1b_13165946_110', note: 'Gate 3 is stuck shut, land at Teasa' }, 3000),
+      from('Remlco', { kind: 'note', item: 'stanton1@14,-34', place: 'pub_euw1b_13165946_052', note: 'Wrecked Caterpillar, still full of Titanium' }, 900),
+      { ...from('Kilo', { kind: 'note', item: 'stanton1@4,-22', note: 'Good spot for Hadanite by foot' }, 20_000), authorId: '1', author: 'zeOreo' },
     ];
   }
   if (change) fakeBoard = boardAfter({ you: '1', manage: true, entries: fakeBoard }, change, 'zeOreo').entries;

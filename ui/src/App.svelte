@@ -31,6 +31,7 @@
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
   import { followSpot } from './lib/spot.svelte.js';
+  import { followMarks } from './lib/goal.svelte.js';
   import { followRadio, followWings } from './lib/radio.svelte.js';
   import { followMentions } from './lib/mentions.svelte.js';
   import Radio from './pages/Radio.svelte';
@@ -95,6 +96,7 @@
   $effect(followLog);
   $effect(followBoard);
   $effect(followSpot);
+  $effect(followMarks);
   $effect(followWings);
   $effect(followRadio);
   $effect(followMentions);

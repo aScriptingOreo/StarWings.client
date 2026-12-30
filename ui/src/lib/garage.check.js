@@ -1,6 +1,6 @@
 // node ui/src/lib/garage.check.js
 import assert from 'node:assert/strict';
-import { base, copies, counts, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies } from './garage.js';
+import { JOBS, base, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies, withFlag } from './garage.js';
 import { owners } from './marks.js';
 
 const game = [
@@ -58,4 +58,9 @@ assert.equal(power('paper'), null);
 assert.deepEqual(jobsOf(list[1]), ['GUNSHIPS', 'CARGO']);
 const sum = summed({ big: 'pledge', 'big--2': 'auec', paper: 'pledge', gone: 'pledge' }, new Map(list.map((one) => [one.id, one])), power);
 assert.deepEqual([sum.ships, sum.unknown, sum.power, sum.dps, sum.crew, sum.jobs], [3, 1, 4, 400, 4, { GUNSHIPS: 2, CARGO: 2, MINING: 1 }]);
+// The flagship: one, kept through other changes, gone with its last ship, never counted.
+const flagged = withFlag(withFlag(two, 'x'), 'a');
+assert.deepEqual([flagOf(flagged), flagOf(two), flagOf(withFlag(flagged, null)), flagOf(withCopies(flagged, 'x', [])), flagOf(withCopies(flagged, 'a', []))], ['a', null, null, 'a', null]);
+assert.deepEqual([[...counts(flagged)], copies(flagged, 'a')], [[...counts(two)], copies(two, 'a')]);
+assert.deepEqual([colorOf(list[1]), colorOf({}), new Set(JOBS.map(([, , color]) => color)).size], [JOBS[2][2], '#a39a8c', JOBS.length]);
 console.log('garage ok');

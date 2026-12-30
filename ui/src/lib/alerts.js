@@ -8,7 +8,7 @@ export const GAUGES = {
   quantum: ['QUANTUM FUEL', 'var(--amber)', (hud) => hud.quantum],
   hull: ['HULL', 'var(--red)', (hud) => hud.hull],
 };
-export const DEFAULTS = { health: 30, oxygen: 25, hydrogen: 20, quantum: 20, hull: 30, down: 1, hostile: 1, blueprint: 1 };
+export const DEFAULTS = { health: 30, oxygen: 25, hydrogen: 20, quantum: 20, hull: 30, down: 1, hostile: 1, blueprint: 1, order: 1 };
 export const limitsOf = (settings) => ({ ...DEFAULTS, ...settings?.alerts });
 
 /** How long a plate stays up. */
@@ -19,10 +19,15 @@ const REARM = 5;
 const EMPTY = 2000;
 /** Older wing events (a reconnect replays them) are history, not alerts. */
 const FRESH = 30_000;
+/** An order says where to go, so it stays up longer. One this old is history: it came in while the link was down. */
+const ORDER_SHOWN = 20_000;
+const ORDER_FRESH = 300_000;
 
 /**
- * Remembers what has already warned. `look(view, now, { nameOf, wanted, timers })` returns the plates to show now,
- * newest first: `[{ key, text, color, at }]`. `wanted(title)` names a contract's drops you want.
+ * Remembers what has already warned. `look(view, now, { nameOf, wanted, timers, orders })` returns the plates to show now,
+ * newest first: `[{ key, text, color, at, tag, stamp }]`. `wanted(title)` names a contract's drops you want.
+ * `orders`: the org's map marks, `[{ id, kind, color, text, author, at, where }]`, null until they are read; `where` is
+ * the place's name, undefined while the map loads.
  */
 export function watcher() {
   const low = new Set();
@@ -30,9 +35,10 @@ export function watcher() {
   const seen = new Set();
   let shown = [];
   let contracts = null;
-  const raise = (now, key, text, color) => (shown = [{ key, text, color, at: now }, ...shown.filter((one) => one.key !== key)]);
+  let known = null; // orders already there or shown
+  const raise = (now, key, text, color, more) => (shown = [{ key, text, color, at: now, ...more }, ...shown.filter((one) => one.key !== key)]);
 
-  return function look(view, now, { nameOf = () => null, wanted = () => [], timers = [] } = {}) {
+  return function look(view, now, { nameOf = () => null, wanted = () => [], timers = [], orders = null } = {}) {
     const limits = limitsOf(view.settings);
     const hud = view.local.hud ?? {};
     for (const [key, [label, color, read]] of Object.entries(GAUGES)) {
@@ -66,6 +72,16 @@ export function watcher() {
       seen.add(id);
       raise(now, id, `${name.toUpperCase()} DONE`, 'var(--green)');
     }
+    // Orders already up when the overlay starts (or the org changes) are no news; your own show too: that's how you know it went out.
+    if (!orders) known = null;
+    known ??= orders && new Set(orders.map(({ id }) => id));
+    for (const { id, kind, color, text, author, at, where } of orders ?? []) {
+      if (known.has(id) || where === undefined) continue;
+      known.add(id);
+      if (!limits.order || now - at > ORDER_FRESH) continue;
+      const what = `${kind[0]}${kind.slice(1).toLowerCase()}`;
+      raise(now, id, `[${author}] ${what}${where ? ` at ${where}` : ''}${text ? `: ${text}` : ''}`, color, { tag: kind, stamp: at, stay: ORDER_SHOWN });
+    }
     // Contracts already running when the overlay starts are no news.
     const running = view.local.missions ?? [];
     for (const { id, title } of contracts && limits.blueprint ? running : []) {
@@ -74,6 +90,6 @@ export function watcher() {
       if (drops.length) raise(now, `bp${id}`, `CAN DROP ${drops.join(', ').toUpperCase()}`, 'var(--cyan)');
     }
     contracts = new Set(running.map((mission) => mission.id));
-    return (shown = shown.filter((one) => now - one.at < SHOWN));
+    return (shown = shown.filter((one) => now - one.at < (one.stay ?? SHOWN)));
   };
 }

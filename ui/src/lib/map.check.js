@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, bearing, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject, within } from './map.js';
+import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, sphere, stand, systemOf, touch, unproject, within } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -95,6 +95,9 @@ assert.equal(declutter([{ x: 0, y: 0, text: 'abc' }, { x: 5, y: 3, text: 'def' }
   assert.equal(touch(camera, body, { x: 150, y: 150 }), null);
 }
 assert.equal(locate(map, 'stanton1').id, 'stanton1');
+assert.equal(called(map, 'stanton1_lorville'), 'Lorville');
+assert.equal(called(map, 'stanton1@12.5,-30'), 'Hurston 12.50° N 30.00° W');
+assert.equal(called(map, 'nowhere'), null);
 for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton1@1', 'stanton1_lorville@1,2']) assert.equal(locate(map, bad), null);
 // The way flown from a named place: as far off as flown, in the direction flown, and the bearing back is the reverse.
 {

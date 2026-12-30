@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { applied, haul, hauls, mark, mines, supply, totals } from './board.js';
+import { applied, haul, hauls, elsewhere, mark, mines, supply, totals } from './board.js';
 
 const rows = supply(
   [
@@ -30,6 +30,9 @@ assert.deepEqual(all.map(({ to, carriers }) => [to, carriers]), [['Y', 2], ['X',
 
 assert.deepEqual(mark({ note: 'HOSTILE 2 Cutlasses' }), { kind: 'HOSTILE', text: '2 Cutlasses', color: 'var(--red)' });
 assert.equal(mark({ note: null }).kind, 'MARK');
+assert.deepEqual(mark({ kind: 'note', note: 'RALLY point is bugged' }), { kind: 'NOTE', text: 'RALLY point is bugged', color: 'var(--white)' });
+assert.deepEqual([['a', 'a'], ['a', 'b'], ['a', null], [null, 'b']].map(([place, shard]) => elsewhere({ kind: 'note', place }, shard)), [false, true, true, false]);
+assert.equal(elsewhere({ kind: 'marker', place: null }, 'a'), false);
 assert.equal(mark({ note: 'toString x' }).kind, 'MARK');
 
 // What the server will make of a change, before it answers.

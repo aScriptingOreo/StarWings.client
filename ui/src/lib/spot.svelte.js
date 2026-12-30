@@ -3,6 +3,7 @@ import { app, call, remember, remembered } from './store.svelte.js';
 import { bodyOf, resolve, systemOf } from './map.js';
 import { groundMap, needBody } from './ground.svelte.js';
 import { better, codeOf, measure, over } from './spot.js';
+import { spotted } from './goal.svelte.js';
 
 let done = 0;
 let said = $state('');
@@ -34,4 +35,5 @@ export function followSpot() {
   if (!code) return finish(`Type it once at a named place on ${body.text.name}: StarWing then knows how far it has turned`);
   finish('');
   call('set_anchor', { place: code });
+  spotted(codeOf(map, system, spot, starts, true), spot.at);
 }

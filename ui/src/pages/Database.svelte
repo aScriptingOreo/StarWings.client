@@ -21,7 +21,7 @@
   $effect(() => {
     app.view.dataVersion;
     mapFile('changes')
-      .then((file) => (changes = file?.from ? file : null))
+      .then((file) => (changes = Object.keys(file?.sections ?? {}).length ? file : null))
       .catch(() => (changes = null));
   });
   let pages = $derived(changes ? [...PAGES, ['patch', 'PATCH']] : PAGES);

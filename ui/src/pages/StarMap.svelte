@@ -30,17 +30,19 @@
   import HangarClock from '../hud/HangarClock.svelte';
   import { PLACE as EXEC } from '../lib/hangar.js';
   import { askHangar } from '../lib/hangar.svelte.js';
-  import { GAS, add, anchored, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, orbit, project, resolve, sphere, stand, systemOf, touch, unproject, within } from '../lib/map.js';
+  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, orbit, project, resolve, sphere, stand, systemOf, touch, unproject, within } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, plot, typing } from '../lib/mapfx.js';
   import { spotSays } from '../lib/spot.svelte.js';
-  import { app, gameData, mapFile, setExactSpot, remember, remembered } from '../lib/store.svelte.js';
+  import { goal as lead, led, marking, nameOf } from '../lib/goal.svelte.js';
+  import { app, gameData, logShards, mapFile, setExactSpot, remember, remembered } from '../lib/store.svelte.js';
   import { indexed, placesOf, rocksAt } from '../lib/mining.js';
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
-  import { MARKS, mark } from '../lib/board.js';
+  import { MARKS, elsewhere, mark } from '../lib/board.js';
+  import Notes from './Notes.svelte';
   import { board } from '../lib/board.svelte.js';
-  import { hhmm, level as gauge, mode } from '../lib/hud.js';
+  import { hhmm, level as gauge, mode, shortShard } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
 
   // One map from the whole system down to a single building: MapScene draws the planets and what stands on them, the markers
@@ -663,22 +665,60 @@
     });
   });
   let carded = $derived(new Set(cards.map(({ id }) => id)));
-  // Marks the org put on places (rally, hostile, loot), gone after two hours. Read again when one changes.
+  // Marks the org put on places (rally, hostile, loot), gone after two hours, and notes, which stay until deleted. Read
+  // again when one changes. Notes of your own server always show, from afar as a count on their planet or moon; those of
+  // other servers only from close by, greyed out.
+  const FAR = 1e8; // metres across the view
+  let far = $derived(width / camera.scale > FAR);
   board.refresh();
   let flags = $derived.by(() => {
     const at = new Map();
+    const put = (id, text, color, away = false) => {
+      const flag = at.get(id) ?? { id, ...pinAt(locate(map, id)), color, away, lines: [] };
+      if (flag.x == null) return;
+      flag.lines.push({ text: text.length > 44 ? `${text.slice(0, 43)}…` : text, color, away });
+      at.set(id, flag);
+    };
     for (const entry of map ? board.of('marker') : []) {
-      const spot = pinAt(locate(map, entry.item));
-      if (!spot) continue;
       const { kind, text, color } = mark(entry);
-      const flag = at.get(entry.item) ?? { id: entry.item, ...spot, color, lines: [] };
-      flag.lines.push(text ? `${kind}: ${text}` : kind);
-      at.set(entry.item, flag);
+      put(entry.item, text ? `${kind}: ${text}` : kind, color);
     }
+    const counts = new Map(); // body → notes on it
+    for (const note of map ? board.of('note') : []) {
+      const away = elsewhere(note, presence.shard);
+      const place = locate(map, note.item);
+      if (!place || (far && away)) continue;
+      const body = far && bodyOf(map, place);
+      if (body) counts.set(body.id, (counts.get(body.id) ?? 0) + 1);
+      else put(note.item, note.note, 'var(--white)', away);
+    }
+    for (const [id, count] of counts) put(id, `${count} ${count === 1 ? 'NOTE' : 'NOTES'}`, 'var(--white)');
     return [...at.values()];
   });
+  // The same marks as a list, newest first.
+  let orders = $derived((map ? board.of('marker') : []).map((entry) => ({ ...entry, ...mark(entry), where: called(map, entry.item) })).filter(({ where }) => where).sort((a, b) => b.at - a.at));
+  let ordered = $state(remembered('mapOrders', true));
+  $effect(() => remember('mapOrders', ordered));
   let markText = $state('');
   const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${markText.trim()}`.trim() })) && (markText = '');
+  // A note is about the server you write it on, as your own Game.log names it (nothing from telemetry is stored on the
+  // server), or about every one.
+  let server = $state(null);
+  let everywhere = $state(false);
+  let joined = $derived(presence.shard); // on its own: `presence` is new with every reading
+  $effect(() => {
+    if (!joined) return void (server = null);
+    logShards().then((stays) => (server = stays.find((stay) => !stay.left)?.shard ?? null));
+  });
+  const putNote = async () => (await board.post({ kind: 'note', item: chosen.id, note: markText.trim(), place: everywhere ? null : server })) && (markText = '');
+  let listing = $state(false); // the table of notes
+  // Marking where you stand, and being led somewhere.
+  let spotName = $state('');
+  let way = $derived(led(map, app.view.local));
+  const navigate = (place) => lead.set(place.id, board.of('note').find((note) => note.item === place.id)?.note ?? nameOf(map, place.id));
+  $effect(() => {
+    if (way) for (const spot of chain(map, way.place)) if (spot.radius) need(spot.id);
+  });
   const crowd = (people) => people.slice(0, 3).map(({ name, own }) => (own ? 'YOU' : name)).join(', ') + (people.length > 3 ? ` +${people.length - 3}` : '');
 
   // Right-click: what can be done with the place, the mark or the spot of ground under the pointer.
@@ -707,12 +747,13 @@
       return void (menu = { x, y, title: SYSTEMS.find(([id]) => id === system)[1], items });
     }
     const items = [{ text: 'FOCUS', run: () => visit(place) }];
+    items.push({ text: 'NAVIGATE', run: () => navigate(place) });
     if (place.site || place.ground) items.push({ text: 'CLOSE UP', run: () => enter(place) });
     if (app.view.session && app.view.activeOrg) {
       items.push({ text: `MARK FOR ${app.view.activeOrg.name.toUpperCase()}, 2 HOURS` });
       for (const [kind, color] of Object.entries(MARKS)) items.push({ text: kind, color, run: () => ((picked = place.id), board.post({ kind: 'marker', item: place.id, note: kind })) });
-      items.push({ text: 'WITH A NOTE…', run: () => ((picked = place.id), tick().then(() => noteField?.focus())) });
-      const own = board.of('marker').filter((entry) => entry.item === place.id && (entry.authorId === board.data.you || board.data.manage));
+      items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), tick().then(() => noteField?.focus())) });
+      const own = [...board.of('marker'), ...board.of('note')].filter((entry) => entry.item === place.id && (entry.authorId === board.data.you || board.data.manage));
       if (own.length) items.push({ text: 'TAKE DOWN' });
       for (const entry of own) items.push({ text: `${mark(entry).kind} by ${entry.author}`, run: () => board.remove(entry.id) });
     }
@@ -806,6 +847,7 @@
     <Search {items} onpick={(item) => (item.ore ? (seek = item.name) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
     <button onclick={() => overview()}>SYSTEM</button>
     <button disabled={!you} onclick={() => visit(you)}>LOCATE ME</button>
+    {#if app.view.session && app.view.activeOrg}<button title="Everything your org wrote on the map" onclick={() => (listing = true)}>NOTES ({board.of('note').length})</button>{/if}
     <span class="layers">
       {#each LAYERS as [kind, label] (kind)}
         <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
@@ -899,9 +941,9 @@
         {/if}
         {#if phase !== 'wires'}
           {#each flags as flag (flag.id)}
-            <g class="flag" class:behind={flag.behind} style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
+            <g class="flag" class:behind={flag.behind} class:away={flag.away} style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
               <path d="M0 -4V-46H16L12 -41L16 -36H0" />
-              {#each flag.lines.slice(0, 3) as text, index (index)}<text x="20" y={-37 - index * 13}>{text}</text>{/each}
+              {#each flag.lines.slice(0, 3) as { text, color, away }, index (index)}<text class:away={away && !flag.away} style:--c={color} x="20" y={-37 - index * 13}>{text}</text>{/each}
             </g>
           {/each}
         {/if}
@@ -952,6 +994,7 @@
           {/each}
         </div>
       {/if}
+      {#if listing}<Notes {map} shard={presence.shard} org={app.view.activeOrg?.name} onvisit={(id) => ((listing = false), visit(locate(map, id)))} onclose={() => (listing = false)} />{/if}
       {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
       <div class="left" bind:this={leftPanel}>
       <div class="info you-info">
@@ -970,8 +1013,47 @@
         {/if}
         <button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
           title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>
-        {#if app.view.settings.exactSpot}<span class="dim hint-spot">{spotSays() || app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${app.view.settings.hotkeys.locate} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot'}</span>{/if}
+        {#if app.view.settings.exactSpot}<span class="dim hint-spot">{spotSays() || (app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${app.view.settings.hotkeys.locate} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot')}</span>{/if}
+        {#if app.view.settings.exactSpot && app.view.session && app.view.activeOrg}
+          {#if marking.waiting}
+            <span class="mine"><b>{marking.waiting.text}</b> waits for your /showlocation <button onclick={marking.stop}>CANCEL</button></span>
+          {:else}
+            <form class="mine" onsubmit={(event) => (event.preventDefault(), marking.start(spotName, everywhere), (spotName = ''))}>
+              <input maxlength="120" placeholder="Name this spot" aria-label="Name for the spot you stand on" bind:value={spotName} />
+              <button title="Kept as a note for {app.view.activeOrg.name}, until someone deletes it. Then type /showlocation in the game chat: that is what tells StarWing where you are. In game: /mark <name> in the overlay's chat.">MARK MY POSITION</button>
+              {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
+            </form>
+          {/if}
+        {/if}
       </div>
+      {#if way}
+        <div class="info way">
+          <Tag text="NAVIGATE" color="var(--green)" />
+          <b>{way.name}</b>
+          <span class="green">{way.what}</span>
+          {#if way.more}<span>{way.more}</span>{/if}
+          {#if way.how}<span class="dim">{way.how}</span>{/if}
+          <span class="acts"><button onclick={() => visit(way.place)}>SHOW</button><button onclick={lead.stop}>STOP</button></span>
+        </div>
+      {/if}
+      {#if orders.length}
+        <div class="info roster orders">
+          <button class="fold" aria-expanded={ordered} title={ordered ? 'Fold the list' : 'Show the orders'} onclick={() => (ordered = !ordered)}>
+            <Tag text="ORDERS" color="var(--amber)" /> {orders.length}
+            <svg class="arrow" class:open={ordered} viewBox="-6 -7 12 14" aria-hidden="true"><polyline points="-3,-6 3,0 -3,6" /></svg>
+          </button>
+          {#if ordered}
+            <div class="wings">
+              {#each orders as order (order.id)}
+                <button class="pilot order" class:on={picked === order.item} style:--c={order.color} onclick={() => visit(locate(map, order.item))} title="{order.author}: click to go there">
+                  <small>{hhmm(order.at)}</small><em>{order.kind}</em><b>{plain(order.where)}</b>
+                  <i><u>{order.author}</u> {order.text}</i>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if roster.length}
         <div class="info roster">
           <button class="fold" aria-expanded={listed} title={listed ? 'Fold the list' : 'Show who is online'} onclick={() => (listed = !listed)}>
@@ -1010,21 +1092,26 @@
             {#if distance(you.at, chosen.at) > 1e6}<Jump metres={distance(you.at, chosen.at)} />{/if}
           {/if}
           {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
+          <div class="acts">
           <button onclick={() => visit(chosen)}>FOCUS</button>
+          <button class:on={lead.target?.id === chosen.id} title="The compass on the overlay leads you there" onclick={() => navigate(chosen)}>NAVIGATE</button>
           {#if chosen.site || chosen.ground}<button onclick={() => enter(chosen)}>CLOSE UP</button>{/if}
           {#each doors as [file, hash, text] (file)}
             <button disabled={opening?.file === file && !opening.failed} onclick={() => openInterior([file, hash], doors.length > 1 ? text : chosen.text.name)}>{doors.length > 1 ? plain(text).toUpperCase() : 'GO INSIDE'}</button>
           {/each}
+          </div>
           {#if opening?.failed}<span class="dim">Its inside could not be loaded</span>{/if}
           {#if app.view.session && app.view.activeOrg}
             <div class="marks">
-              {#each board.of('marker').filter((entry) => entry.item === chosen.id) as entry (entry.id)}
+              {#each [...board.of('marker'), ...board.of('note')].filter((entry) => entry.item === chosen.id) as entry (entry.id)}
                 {@const { kind, text, color } = mark(entry)}
-                <span><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {hhmm(entry.at)}</span>
+                <span class:away={elsewhere(entry, presence.shard)}><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {kind === 'NOTE' ? (entry.place ? shortShard(entry.place) : 'every server') : hhmm(entry.at)}</span>
                   {#if entry.authorId === board.data.you || board.data.manage}<button aria-label="Remove mark" onclick={() => board.remove(entry.id)}>×</button>{/if}</span>
               {/each}
-              <input maxlength="120" placeholder="Mark for the org: a note" aria-label="Note for the mark" bind:value={markText} bind:this={noteField} />
-              <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} sees it here for two hours" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
+              <input maxlength="120" placeholder="Tell the org something" aria-label="Text for the mark or note" bind:value={markText} bind:this={noteField} />
+              <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} sees it here for two hours" onclick={() => putMark(kind)}>{kind}</button>{/each}
+                <button disabled={!markText.trim()} title="Stays until someone deletes it. Its server: {everywhere || !server ? 'every one' : shortShard(server)}." onclick={putNote}>NOTE</button></span>
+              {#if server}<label class="framed"><span>NOTE FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
               {#if board.error}<span class="dim">{board.error}</span>{/if}
             </div>
           {/if}
@@ -1060,6 +1147,8 @@
   .layers {
     display: flex;
     flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
     gap: 2px 6px;
   }
   .layer {
@@ -1306,6 +1395,9 @@
   .flag {
     pointer-events: none;
   }
+  .away {
+    opacity: 0.4;
+  }
   .flag path {
     fill: var(--c);
     stroke: var(--background);
@@ -1451,6 +1543,50 @@
   .pilot span.to {
     color: var(--cyan);
   }
+  .left > .orders {
+    flex-shrink: 0;
+    max-height: 35%;
+    border-left-color: var(--amber);
+  }
+  .orders .arrow {
+    stroke: var(--amber);
+  }
+  .order,
+  .order:is(:hover, :active):not(:disabled) {
+    flex-wrap: wrap;
+    gap: 0 6px;
+    height: auto;
+    padding: 2px 0 2px 5px;
+    border-left: 2px solid var(--c);
+    margin-top: 3px;
+  }
+  .order.on {
+    background: rgba(255, 153, 0, 0.14);
+  }
+  .order small {
+    color: var(--grey);
+    font-size: 12px;
+  }
+  .order em {
+    color: var(--c);
+    font-size: 12px;
+    font-style: normal;
+  }
+  .order b {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+  .order u {
+    color: var(--grey);
+    text-decoration: none;
+  }
+  .order i {
+    flex-basis: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--white);
+  }
   .you-info {
     border-left-color: var(--green);
     pointer-events: none;
@@ -1466,11 +1602,33 @@
     border-color: var(--green);
     color: var(--green);
   }
+  .mine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    pointer-events: auto;
+  }
+  .mine input {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .mine b {
+    font-size: 14px;
+  }
+  .left > .way {
+    border-left-color: var(--green);
+    pointer-events: auto;
+  }
+  .green {
+    color: var(--green);
+  }
   .hint-spot {
     max-width: 220px;
     white-space: normal;
   }
-  /* The picked place, then its rocks; the map stays draggable between and around them. */
+  /* The picked place, then its rocks, mirrored so they hug the right edge; the map stays draggable between and around them. */
   .side {
     position: absolute;
     top: 4px;
@@ -1489,8 +1647,21 @@
     background: var(--background);
     position: static;
     flex: none;
-    width: 270px;
-    max-width: none;
+    align-items: flex-end;
+    max-width: 270px;
+    border-left: none;
+    border-right: 3px solid var(--orange);
+    text-align: right;
+  }
+  .chosen .marks {
+    align-items: flex-end;
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 2px;
   }
   .holds {
     fill: none;

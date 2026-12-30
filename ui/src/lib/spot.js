@@ -47,12 +47,15 @@ export function better(body, next, kept) {
   return Math.abs(wrap(next.start - kept.start)) * (Math.PI / 180) * body.radius > 2 * WITHIN;
 }
 
-/** The spot as a place's id (`locate` in lib/map.js): on the ground, or in open space; null over a body whose day isn't known. */
-export function codeOf(map, system, { point, at }, starts) {
+/**
+ * The spot as a place's id (`locate` in lib/map.js): on the ground, or in open space; null over a body whose day isn't
+ * known. `high`: with its height over sea level, which clients up to v0.1.17 can't read.
+ */
+export function codeOf(map, system, { point, at }, starts, high = false) {
   const body = over(map, system, point);
   if (!body) return spaceCode(system, point);
   if (!starts[body.id]) return null;
   const offset = spun(point.map((value, axis) => value - body.at[axis]), -starts[body.id].start - turned(body.id, at));
   // A gas giant has no ground to put them on: they keep their height, as what floats there does.
-  return GAS.has(body.id) ? spaceCode(system, offset.map((value, axis) => value + body.at[axis])) : groundCode(body, offset);
+  return GAS.has(body.id) ? spaceCode(system, offset.map((value, axis) => value + body.at[axis])) : groundCode(body, offset, high ? Math.hypot(...offset) - body.radius : null);
 }

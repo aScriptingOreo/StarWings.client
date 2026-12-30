@@ -23,6 +23,7 @@
   import { calling, opened, pieces, suggest } from '../lib/links.js';
   import { callable, ownName } from '../lib/mentions.svelte.js';
   import { openLink } from '../lib/missions.svelte.js';
+  import { goal, marking } from '../lib/goal.svelte.js';
   import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
@@ -60,6 +61,8 @@
   let commands = $derived([
     ['/ready', 'answer READY (no check running: call one, commanders and up)'],
     ['/hold', 'answer NOT READY'],
+    ...(app.view?.activeOrg ? [['/mark', 'keep where you stand as a map note: /mark its name']] : []),
+    ...(goal.target ? [['/nav off', `stop leading the way to ${goal.target.name}`]] : []),
     ['/c 90', 'arm a countdown (seconds, m:ss or h:mm:ss)'],
     ['/c go', 'start'],
     ['/c stop', 'pause'],
@@ -83,7 +86,7 @@
       : someone
         ? someone.names.map((name) => [`@${name}`, 'plays a sound for them', `${draft.slice(0, someone.at)}@${name} `])
       : draft.startsWith('/')
-        ? commands.filter(([command]) => command.startsWith(draft.toLowerCase()) && command !== draft).map(([command, help]) => [command, help, command.startsWith('/c 90') ? '/c ' : command])
+        ? commands.filter(([command]) => command.startsWith(draft.toLowerCase()) && command !== draft).map(([command, help]) => [command, help, command.startsWith('/c 90') ? '/c ' : command === '/mark' ? '/mark ' : command])
         : [],
   );
   // Links open tabs in the main window only; the overlay shows them coloured.
@@ -129,6 +132,19 @@
         notice = null;
         return;
       }
+    }
+    // "/mark <name>" keeps where you stand as a note, once you typed /showlocation; "/nav off" ends the way to a goal.
+    const named = /^\/mark(?:\s+(.*))?$/i.exec(text);
+    if (named && app.view?.activeOrg) {
+      if (!app.view.settings.exactSpot) return tell('SWITCH EXACT POSITION ON IN THE MAP TAB FIRST');
+      marking.start((named[1] ?? '').slice(0, 120));
+      draft = '';
+      return tell('NOW TYPE /showlocation IN THE GAME CHAT');
+    }
+    if (/^\/nav off$/i.test(text)) {
+      goal.stop();
+      draft = '';
+      return;
     }
     // "/c ..." drives the chronometer instead of chatting.
     const command = chronoCommand(text);

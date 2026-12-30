@@ -8,9 +8,9 @@
   import Lineup from './Lineup.svelte';
   import { remembered, remember, saveFleet, told } from '../lib/store.svelte.js';
   import { garage } from '../lib/garage.svelte.js';
-  import { JOBS, copies, counts, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies } from '../lib/garage.js';
+  import { JOBS, colorOf, copies, counts, flagOf, fleetYards, hangarShips, jobsOf, merged, strengths, summed, withCopies, withFlag } from '../lib/garage.js';
   import { shown as figure } from '../lib/loadout.js';
-  import { matches } from '../lib/vehicles.js';
+  import { HOW, matches } from '../lib/vehicles.js';
   import { openVehicle } from '../lib/missions.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
   import { endless } from '../lib/reveal.svelte.js';
@@ -18,10 +18,10 @@
 
   /**
    * FLEET: your hangar, and what the org's members shared of theirs: how strong it is, what it can do and
-   * every ship in it: yours as cards, the org's parked in 3D, a lane per member. Yours counts ships as you built them in VEHICLES, the org's as they come.
+   * every ship in it, coloured by class: yours as cards, the org's parked in 3D, a lane per member or all as one fleet. Yours counts ships as you built them in VEHICLES, the org's as they come.
    */
   const all = garage();
-  let { list, parts, loading, finder, shops, dollars, org, shared } = $derived(all);
+  let { list, parts, lows, loading, finder, shops, dollars, org, shared } = $derived(all);
 
   const asked = new URLSearchParams(location.search);
   let picked = $state(asked.get('of') ?? remembered('fleetOf', 'mine'));
@@ -29,10 +29,12 @@
   let whose = $derived(org ? picked : 'mine');
   let sort = $state(remembered('fleetSort', 'power'));
   $effect(() => remember('fleetSort', sort));
+  let stands = $state(remembered('fleetHall', 'count')); // how the org's hall is sorted
+  $effect(() => remember('fleetHall', stands));
   let job = $state(null); // only what does this job
   let member = $state(null); // only this member's ships (org)
   let query = $state('');
-  nav('fleet', () => ({ picked, job, member }), (was) => ({ picked, job, member } = was));
+  nav('fleet', () => ({ picked, job, member, stands }), (was) => ({ picked, job, member, stands } = was));
 
   let byId = $derived(new Map((list ?? []).map((vehicle) => [vehicle.id, vehicle])));
   let stock = $derived(list && parts ? strengths(list, parts) : null);
@@ -48,7 +50,6 @@
   };
   let fleet = $derived(whose === 'mine' ? all.fleet : pooled(member ? members.filter((one) => one.discordId === member) : members));
   let sum = $derived(strengthOf ? summed(fleet, byId, strengthOf) : null);
-  let most = $derived(Math.max(1, ...Object.values(sum?.jobs ?? {})));
   let table = $derived(
     stock
       ? members
@@ -74,6 +75,8 @@
     }
     return { total, unsold };
   };
+  let lacking = $derived(sum?.ships ? JOBS.filter(([name]) => !sum.jobs[name]).map(([name]) => name) : []);
+  let flagship = $derived(flagOf(all.fleet));
   let worth = $derived(valued(fleet, priceOf));
   let store = $derived(valued(fleet, (id) => dollars[id]));
   const usd = (value) => `$${Math.round(value).toLocaleString('en-US')}`;
@@ -90,9 +93,18 @@
           .map(([id, count]) => ({ id, count, vehicle: byId.get(id) }))
           .filter(({ vehicle }) => vehicle && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query))
           .sort((a, b) => (SORTS[sort] ?? SORTS.power)[1](a, b) || SORTS.name[1](a, b))
+          // A card for those pledged and one for those bought in game.
+          .flatMap(({ id, vehicle }) => {
+            const hows = copies(fleet, id);
+            return Object.keys(HOW).filter((how) => hows.includes(how)).map((how, at) => ({ id, vehicle, how, first: !at, both: new Set(hows).size > 1, owned: hows.filter((one) => one === how).length }));
+          })
       : [],
   );
-  // The org's floor (Lineup.svelte): every ship on its own, whoever is strongest first.
+  // The org's floor (Lineup.svelte), every ship on its own: a lane per member, few ships side by side in front or whoever
+  // is strongest first, each with their flagship on show (the one they picked, else the biggest of three or more); or
+  // all as one fleet, the biggest its flagship.
+  const HALL = { count: 'Members, small hangars first', power: 'Members, strongest first', org: 'One fleet, by size' };
+  const biggest = (ships) => ships.toSorted((a, b) => Math.max(...b.size) - Math.max(...a.size))[0]?.id ?? null;
   let people = $derived(
     table
       .filter((one) => !member || one.discordId === member)
@@ -104,8 +116,15 @@
           const vehicle = byId.get(id);
           return vehicle?.size && (!job || jobsOf(vehicle).includes(job)) && matches(vehicle, query) ? Array(count).fill(vehicle) : [];
         }),
-      })),
+      }))
+      .map((one) => ({ ...one, flag: flagOf(members.find(({ discordId }) => discordId === one.id).vehicles) ?? (one.ships.length > 2 ? biggest(one.ships) : null) })),
   );
+  let lanes = $derived.by(() => {
+    if (stands === 'power') return people;
+    if (stands === 'count') return people.toSorted((a, b) => a.ships.length - b.ships.length);
+    const ships = people.flatMap((one) => one.ships.map((vehicle) => ({ vehicle, owner: { id: one.id, name: one.name } })));
+    return [{ id: null, name: member ? people[0]?.name : org?.name, note: ship(ships.length), flag: biggest(ships.map(({ vehicle }) => vehicle)), ships }];
+  });
   const PAGE = 24;
   let limit = $state(PAGE);
   $effect(() => {
@@ -153,7 +172,8 @@
 {:else}
   <div class="bar">
     {#if org}<Tabs tabs={[['mine', 'MY HANGAR'], ['org', `${org.name.toUpperCase()} FLEET`]]} tab={whose} size={13} onselect={switched} />{/if}
-    <span class="spacer"></span>
+    {#if sum}{@render tools()}{/if}
+    {#if !sum?.ships}<span class="spacer"></span>{/if}
     {#if org}
       <label title="Members of {org.name} see what you own, and each ship you add or remove. Untick to take it back and keep it to yourself.">
         <input type="checkbox" checked={all.sharing} onchange={(event) => all.share(event.currentTarget.checked)} />
@@ -175,9 +195,8 @@
     <p class="dim">Loading modules…</p>
   {:else}
     {#if whose === 'org' && sum.ships}
-      {@render tools()}
       {#if people.some(({ ships }) => ships.length)}
-        <Lineup {people} {info} onperson={(id) => (member = member === id ? null : id)} />
+        <Lineup people={lanes} {info} {lows} filter="{member}|{job}|{query}" sort={stands} beside={stands === 'count'} onperson={(id) => id && (member = member === id ? null : id)} />
       {:else}<p class="dim">Nothing matches.</p>{/if}
     {/if}
     {#if sum.ships}
@@ -192,19 +211,8 @@
           <div class="figure" title="At the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC IN SHOPS{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
           {#if store.total}<div class="figure" title="Just for fun: what RSI's store asks for every ship here, standard price, no warbond (UEX), however each was got.{store.unsold ? ` ${store.unsold} were never sold for dollars.` : ''}"><b>{usd(store.total)}</b><span>IN RSI'S STORE{store.unsold ? ` · ${store.unsold} NOT SOLD` : ''}</span></div>{/if}
         </div>
+        {#if lacking.length}<p class="dim">Nothing here for: {lacking.join(', ').toLowerCase()}.</p>{/if}
         {#if sum.unknown}<p class="dim">{ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.</p>{/if}
-      </Section>
-
-      <Section title="WHAT IT CAN DO">
-        <div class="jobs">
-          {#each JOBS as [name] (name)}
-            {@const count = sum.jobs[name] ?? 0}
-            <button class="job" class:none={!count} aria-pressed={job === name} disabled={!count && job !== name} title={count ? 'Show only these' : 'Nothing here does this'} onclick={() => (job = job === name ? null : name)}>
-              <span class="name">{name}</span><b>{count || '–'}</b>
-              <span class="track"><span style:width="{(count / most) * 100}%"></span></span>
-            </button>
-          {/each}
-        </div>
       </Section>
     {/if}
 
@@ -227,19 +235,17 @@
       </Section>
     {/if}
 
-    {#if whose === 'mine'}{@render tools()}{/if}
     {#if whose === 'mine' && !sum.ships}
       <p class="dim">Your hangar is empty here. Add your ships above, or IMPORT a hangar export: FleetYards, Star Citizen Hangar XPLORer and the SC Hangar Extension all work.</p>
     {/if}
     <div class="tile-grid">
-      {#each ships.slice(0, limit) as { id, vehicle } (id)}
+      {#each ships.slice(0, limit) as { id, vehicle, how, first, both, owned } (`${id} ${how}`)}
         {@const one = strengthOf(id)}
-        {@const hows = copies(all.fleet, id)}
-        <article class="tile" in:printed|global>
-          <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} />{/if}</div>
+        <article class="tile" style:border-left-color={colorOf(vehicle)} in:printed|global>
+          <div class="picture">{#if vehicle.model}<ShipIcon {vehicle} axes={FACING} {...LOOK} size={104} color={colorOf(vehicle)} />{/if}</div>
           <div class="text">
             <h3><button class="open" title="Open in VEHICLES" onclick={() => openVehicle(id)}>{vehicle.text.name}</button></h3>
-            <div class="meta"><span>{vehicle.role?.name ?? ''}</span>{#if vehicle.unreleased}<Tag text="UNRELEASED" color="var(--amber)" size={9} />{/if}</div>
+            <div class="meta"><span style:color={colorOf(vehicle)}>{vehicle.role?.name ?? ''}</span>{#if vehicle.unreleased}<Tag text="UNRELEASED" color="var(--amber)" size={9} />{/if}</div>
             <div class="numbers">
               {#if one}
                 <span title={POWER}><i>POWER</i> {times(one.power)}×</span>
@@ -248,13 +254,13 @@
               {:else}<span class="dim">No numbers yet</span>{/if}
             </div>
             <div class="steps">
-              {#each [['pledge', 'PLEDGE'], ['auec', 'aUEC']] as [how, label] (how)}
-                {@const owned = hows.filter((one) => one === how).length}
-                <span class="step" class:some={owned}>
-                  <i>{label}</i>
-                  <button aria-label="One less" disabled={!owned} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button>
-                </span>
-              {/each}
+              <span class="ways">
+                {#each Object.entries(HOW) as [way, label] (way)}
+                  <button aria-pressed={way === how} disabled={way !== how && both} title={way === how ? 'How you got this one' : both ? 'Has a card of its own' : `You have one ${way === 'auec' ? 'bought in game' : 'pledged'} too: adds a card for it`} onclick={() => way !== how && step(id, way, 1)}>{label}</button>
+                {/each}
+              </span>
+              <span class="step"><button aria-label="One less" title={owned > 1 ? 'One less' : 'Take it out of your hangar'} onclick={() => step(id, how, -1)}>−</button><b>{owned}</b><button aria-label="One more" onclick={() => step(id, how, 1)}>+</button></span>
+              {#if org && first}<button class="flag" aria-pressed={flagship === id} title="Your showpiece in the {org.name} fleet: it stands apart from your other ships, its side to the viewer" onclick={() => all.set(withFlag(all.fleet, flagship === id ? null : id))}>FLAGSHIP</button>{/if}
             </div>
           </div>
         </article>
@@ -266,22 +272,21 @@
 {/if}
 
 {#snippet tools()}
-  <div class="tools">
     {#if whose === 'mine'}
       <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, 'pledge', 1)} /></div>
     {/if}
     {#if sum.ships}
       <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
-      {#if whose === 'mine'}<label class="framed"><span>SORT</span><select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>{/if}
-      {#if job}<button class="chip" title="Show all" onclick={() => (job = null)}>{job} ×</button>{/if}
+      {#if whose === 'mine'}<label class="framed"><span>SORT</span><select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>
+      {:else}<label class="framed"><span>SORT</span><select bind:value={stands}>{#each Object.entries(HALL) as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>{/if}
+      <span class="jobs">{#each JOBS.filter(([name]) => sum.jobs[name] || job === name) as [name, , color] (name)}<button class="job" style:--c={color} aria-pressed={job === name} title={job === name ? 'Show all' : 'Show only these'} onclick={() => (job = job === name ? null : name)}>{name} <b>{sum.jobs[name] ?? 0}</b></button>{/each}</span>
       {#if member}<button class="chip" title="Show all" onclick={() => (member = null)}>{members.find((one) => one.discordId === member)?.name} ×</button>{/if}
     {/if}
-  </div>
 {/snippet}
 {#snippet info(vehicle, { name })}
   {@const one = strengthOf(vehicle.id)}
   <b class="ship">{vehicle.text.name}</b>
-  <div class="dim">{name} · {vehicle.role?.name ?? 'Ship'}</div>
+  <div class="dim">{name} · <span style:color={colorOf(vehicle)}>{vehicle.role?.name ?? 'Ship'}</span></div>
   <div class="dim">{vehicle.size.map((value) => figure(value)).join(' × ')} m{dollars[vehicle.id] ? ` · ${usd(dollars[vehicle.id])}` : ''}</div>
   <div class="numbers">
     {#if one}
@@ -291,16 +296,12 @@
 {/snippet}
 
 <style>
-  .bar,
-  .tools {
+  .bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
     margin-bottom: 5px;
-  }
-  .tools {
-    margin: 8px 0 4px;
   }
   .spacer {
     flex: 1;
@@ -368,33 +369,36 @@
     font-size: 18px;
   }
   .figure span,
-  .numbers i,
-  .step i,
+  .numbers i {
+    color: var(--orange);
+    font-size: 12px;
+    font-style: normal;
+  }
   .jobs {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 4px;
+    display: flex;
+    flex: 1 1 400px;
+    flex-wrap: wrap;
+    gap: 3px;
   }
   .job,
   .job:active:not(:disabled) {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 8px;
-    padding: 3px 8px 5px;
-    border: 1px solid var(--line);
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    border-left: 3px solid var(--c);
     background: transparent;
-    text-align: left;
-    font-size: 13px;
+    color: var(--c);
+    font-size: 12px;
   }
-  .job .name {
-    color: var(--orange);
+  .job:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--c) 18%, transparent);
   }
   .job b {
     color: var(--white);
   }
-  .job.none,
-  .job.none * {
-    color: var(--grey);
+  .job[aria-pressed='true'],
+  .job[aria-pressed='true'] b {
+    background: var(--c);
+    color: #0b0b0b;
   }
   .track {
     grid-column: 1 / -1;
@@ -406,7 +410,6 @@
     height: 100%;
     background: var(--orange);
   }
-  .job[aria-pressed='true'],
   .member[aria-pressed='true'] {
     border-color: var(--amber);
     background: rgba(255, 196, 0, 0.14);
@@ -504,7 +507,7 @@
   }
   .steps {
     display: flex;
-    gap: 14px;
+    gap: 10px;
     margin-top: auto;
     padding-bottom: 7px;
   }
@@ -517,10 +520,31 @@
   .step b {
     min-width: 10px;
     text-align: center;
-    color: var(--grey);
-  }
-  .step.some b {
     color: var(--green);
+  }
+  .ways {
+    display: flex;
+  }
+  .ways button {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .ways button + button {
+    border-left: 0;
+  }
+  .ways [aria-pressed='true'],
+  .ways [aria-pressed='true']:hover {
+    background: var(--green);
+    color: #0b0b0b;
+  }
+  .flag {
+    margin-left: auto;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .flag[aria-pressed='true'] {
+    background: var(--orange);
+    color: #0b0b0b;
   }
   .step button {
     width: 19px;
