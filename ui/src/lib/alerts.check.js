@@ -1,6 +1,6 @@
 // node ui/src/lib/alerts.check.js
 import assert from 'node:assert/strict';
-import { hearing, suffocation, towards, watcher, SHOWN } from './alerts.js';
+import { dressing, hearing, suffocation, towards, watcher, SHOWN } from './alerts.js';
 import { index } from './map.js';
 
 const T = Date.parse('2026-12-22T20:00:00Z');
@@ -38,6 +38,21 @@ assert.deepEqual(breath(10, 6), [['NO AIR: HELMET ON'], ['air']], 'again while i
 assert.deepEqual(breath(30, 7, { hunger: 10, thirst: 5 }), [['WATER 5%', 'FOOD 10%'], ['hunger', 'thirst']]);
 assert.deepEqual(breath(30, 8, { hunger: 10, thirst: 5 })[1], [], 'heard once');
 assert.deepEqual(watcher()({ ...view({ hunger: 1 }), settings: { alerts: { hunger: 0 } } }, T), [], 'off is off');
+
+// The helmet: again at the next siren until the game takes it, then not until the next time there is no air.
+let answers = ['blocked', Error('no game'), 'ok', 'ok'];
+let pressed = 0;
+const dress = dressing(async () => { const how = answers[pressed++]; if (how instanceof Error) throw how; return how; });
+const siren = [{ key: 'air' }];
+const presses = async (plates, heard) => { dress(plates, heard); await new Promise(setImmediate); return pressed; };
+assert.equal(await presses([], []), 0);
+assert.equal(await presses(siren, ['air']), 1);
+assert.equal(await presses(siren, []), 1, 'only with the siren');
+assert.equal(await presses(siren, ['air']), 2);
+assert.equal(await presses(siren, ['air']), 3);
+assert.equal(await presses(siren, ['air']), 3, 'it is on');
+assert.equal(await presses([], []), 3);
+assert.equal(await presses(siren, ['air']), 4, 'the next time');
 
 const at = (ms) => new Date(T + ms).toISOString();
 const feed = [

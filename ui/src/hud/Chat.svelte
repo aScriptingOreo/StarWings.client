@@ -40,8 +40,16 @@
 
   const FADE_MS = 15_000;
 
-  let channel = $state(recall('chatChannel', 'wing'));
-  $effect(() => keep('chatChannel', channel));
+  let chosen = $state(recall('chatChannel', 'wing'));
+  $effect(() => keep('chatChannel', chosen));
+  // Without a wing there is only the org.
+  let channel = $derived(app.view?.activeOrg?.wingId ? chosen : 'org');
+  /** `[name, color]` of the wing a line is from: whoever watches the org gets every wing's. */
+  const wingOf = (id) => {
+    const found = wing?.wings?.find((one) => one.id === id);
+    const name = found?.name.toUpperCase() ?? 'WING';
+    return [name.length > 14 ? `${name.slice(0, 13)}…` : name, found?.color ?? 'var(--cyan)'];
+  };
   let draft = $state('');
   let box = $state();
 
@@ -177,7 +185,7 @@
     }
   }
 
-  const CHANNELS = { org: ['ORG', 'var(--amber)'], wing: ['WING', 'var(--cyan)'], local: ['LOCAL', 'var(--grey)'] };
+  const CHANNELS = { org: ['ORG', 'var(--amber)'], local: ['LOCAL', 'var(--grey)'] };
 </script>
 
 {#snippet field()}
@@ -187,8 +195,8 @@
         {#if wing?.local}
           <span class="channel local" title="Nothing relays chat right now: only you see these">LOCAL</span>
         {:else}
-          <button class="channel" title="Switch between your wing and the whole org"
-            onclick={() => (channel = channel === 'wing' ? 'org' : 'wing')}>{channel === 'wing' ? 'WING' : 'ORG'}</button>
+          <button class="channel" title={app.view?.activeOrg?.wingId ? 'Switch between your wing and the whole org' : 'You have no wing yet: this goes to the whole org'}
+            disabled={!app.view?.activeOrg?.wingId} onclick={() => (chosen = channel === 'wing' ? 'org' : 'wing')}>{channel === 'wing' ? wingOf(app.view.activeOrg.wingId)[0] : 'ORG'} ⇄</button>
         {/if}
         <input bind:this={box} bind:value={draft} maxlength="200" onkeydown={keydown}
           placeholder={wing?.local ? 'Only you see this (no wing link) · /c timer · [ link' : 'Message (not stored) · @ call · /c timer · [ link'} />
@@ -226,7 +234,7 @@
       {#if !up}{@render field()}{/if}
       <div class="lines"><div>
       {#each lines as line (line.at + line.memberId + line.text)}
-        {@const [tag, color] = CHANNELS[line.channel] ?? CHANNELS.wing}
+        {@const [tag, color] = CHANNELS[line.channel] ?? wingOf(line.wingId)}
         <div class="entry" class:fading={fade} in:logIn>
           <!-- Server time, put on this PC's clock like the event feed. -->
           <span class="stamp">{hhmm(line.at - (wing?.clockOffset ?? 0))}</span>

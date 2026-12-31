@@ -38,7 +38,7 @@
   import { followSpot } from './lib/spot.svelte.js';
   import { followMarks, shareGoal } from './lib/goal.svelte.js';
   import { followRadio, shareRadio, followWings } from './lib/radio.svelte.js';
-  import { followChat, followVitals } from './lib/mentions.svelte.js';
+  import { followChat, followTarget, followVitals } from './lib/mentions.svelte.js';
   import { followPay } from './lib/pay.svelte.js';
   import { followFlight } from './lib/flight.svelte.js';
   import FirstFlight from './pages/FirstFlight.svelte';
@@ -109,7 +109,7 @@
   $effect(followBoard);
   if (!popped) $effect(followPay); // another device counts for itself
   // Once is enough: these act for you, or make a sound, in the main window on the PC StarWing runs on.
-  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followVitals, followOps]) $effect(follow);
+  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followTarget, followVitals, followOps]) $effect(follow);
   // The radio and the settings are about the PC StarWing runs on: other devices don't get them.
   const here = ([id]) => !remote || (id !== 'radio' && id !== 'settings');
   // Right-click on a tab: a window of its own, for another screen. Not the radio (its audio runs in the main window) or the settings.
@@ -125,7 +125,7 @@
   let [width, height] = $state([innerWidth, innerHeight]);
   let phone = $derived(width < 700);
   let stacked = $derived(Boolean(view?.settings.intelBottom) || phone || height > width);
-  let linked = $derived(view?.wing ? view.wing.members.filter((member) => member.connected).length : null);
+  let linked = $derived(view?.wing && (view.activeOrg?.wingId || view.wing.orgView) ? view.wing.members.filter((member) => member.connected).length : null);
 
   // The org and settings tabs reload the roster.
   // Ctrl+R fetches game data again instead of reloading the window.

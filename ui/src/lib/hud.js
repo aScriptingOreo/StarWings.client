@@ -226,7 +226,7 @@ export function clockText(ms) {
  */
 export function commsSource(view) {
   const wing = view?.wing;
-  if (wing?.comms && wing.connection === 'connected') return { ...wing, local: false, chronoKey: view.activeOrg?.wingId ?? null };
+  if (wing?.comms && wing.connection === 'connected') return { ...wing, local: false, chronos: { ...wing.chronos, local: view.solo?.chrono ?? null }, chronoKey: view.activeOrg?.wingId ?? 'local' };
   return {
     comms: true, local: true, clockOffset: 0, members: [], orgView: false, ready: {},
     chronos: { local: view?.solo?.chrono ?? null }, chat: view?.solo?.chat ?? [], chronoKey: 'local',

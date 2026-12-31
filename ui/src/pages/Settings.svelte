@@ -25,6 +25,7 @@
     ['readyYes', 'Ready'],
     ['readyNo', 'Not ready'],
     ['locate', 'Update my position'],
+    ['callout', 'Call out target'],
     ['radio', 'Radio: hold to talk'],
   ];
 
@@ -121,6 +122,9 @@
   <h4 class="label">YOUR BODY <Hint text="Low oxygen, food and water, and an alarm while you suffocate. Heard also while the overlay is off; what you see of it is a plate of the widget ALERTS. The game doesn't say whether your helmet is on: the alarm goes by the oxygen in your blood falling where there is no air." /></h4>
   <label><input type="checkbox" checked={Boolean(limits.vitals)} onchange={(event) => setLimit('vitals', +event.currentTarget.checked)} /> Warning tones</label>
   <label><input type="checkbox" checked={Boolean(limits.air)} onchange={(event) => setLimit('air', +event.currentTarget.checked)} /> Suffocation alarm</label>
+  {#if limits.air}
+    <label><input type="checkbox" checked={Boolean(limits.helmet)} onchange={(event) => setLimit('helmet', +event.currentTarget.checked)} /> Put my helmet on <Hint text="Presses the game's helmet key for you when the suffocation alarm starts. Needs Game Telemetry Actions on in the game's options. If your suit is out of air with the helmet already on, this takes it off. CIG's terms for tools like this one don't allow actions that telemetry sets off: you use it at your own risk." /></label>
+  {/if}
     <h4 class="label">ALERTS UNDER</h4>
       {#each Object.entries(GAUGES) as [key, [label]] (key)}
         <label class="framed row" title="0 turns it off"><span>{label} %</span>
@@ -227,7 +231,7 @@
 <div class="slides">
   {@render slide('overlay', view.wayland ? 'COMPANION' : 'OVERLAY', overlaySlide, undefined, view.wayland ? '' : 'The overlay covers the whole monitor, shows only while the game is in front, and lets clicks through.')}
   {#if settings.showOverlay}{@render slide('widgets', 'WIDGETS', widgetsSlide)}{/if}
-  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
+  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Call out target" (Windows, wing commanders and up) reads the name under the target you have boxed off your screen, only when you press it, and shows it to your wing; pressed with no target boxed it takes the call back. "Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
   {@render slide('app', 'APP', appSlide)}
   {@render slide('game', 'GAME', gameSlide, 'var(--cyan)')}
   {@render slide('account', 'ACCOUNT', accountSlide, 'var(--green)')}

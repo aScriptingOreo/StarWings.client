@@ -1,6 +1,6 @@
 // node ui/src/lib/fx.check.js: card cues for health (lib/fx.js `change`).
 import assert from 'node:assert';
-import { change } from './fx.js';
+import { change, shownLinked } from './fx.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)); // past the 50 ms copy window
 const pilot = (health, extra = {}) => ({ status: 'LINKED', inGame: true, wing: 'w1', mode: 'foot', health, ...extra });
@@ -18,6 +18,13 @@ await wait(60);
 assert.equal(change('a', pilot(95, { mode: 'eva' })), 'mode', 'status plates win');
 await wait(60);
 assert.equal(change('a', pilot(null, { inGame: false })), null, 'leaving the game is not damage');
+
+assert.ok(!shownLinked('c'), 'never shown');
+change('c', pilot(100));
+assert.ok(shownLinked('c'));
+await wait(60);
+assert.equal(change('c', pilot(null, { status: 'OFFLINE', inGame: false })), 'lost');
+assert.ok(!shownLinked('c'), 'offline already: moving them is no drop');
 
 assert.equal(change('b', pilot(60, { life: null })), null);
 await wait(60);

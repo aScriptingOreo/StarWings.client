@@ -12,6 +12,7 @@ import NotesWidget from './NotesWidget.svelte';
 import MaterialsWidget from './MaterialsWidget.svelte';
 import RadioWidget from './RadioWidget.svelte';
 import CompassWidget from './CompassWidget.svelte';
+import TargetWidget from './TargetWidget.svelte';
 import { chronoRuns, commsSource } from '../lib/hud.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
@@ -24,7 +25,7 @@ const roster = (view) =>
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
 
 // `down`: a list that grows downward from a fixed top edge. `options(settings)`: its own lines in the layout mode's menu, `[text, settings to change]`.
-// Right of the screen's middle Widget.svelte mirrors what a widget shows, except where `mirror` is false: the wing list does it itself, the compass is the same both ways.
+// Right of the screen's middle Widget.svelte mirrors what a widget shows, except where `mirror` is false: the wing list does it itself, the compass and the target call are the same both ways.
 export const WIDGETS = [
   { id: 'wing', label: 'WING', component: WingWidget, down: true, mirror: false, update: roster, hold: 15_000, updates: false,
     options: ({ overlayDetailed, overlayHideOthers }) => [
@@ -42,6 +43,7 @@ export const WIDGETS = [
   { id: 'notes', label: 'NOTES', component: NotesWidget },
   { id: 'radio', label: 'RADIO', component: RadioWidget },
   { id: 'compass', label: 'COMPASS', component: CompassWidget, mirror: false },
+  { id: 'target', label: 'TARGET CALL', component: TargetWidget, mirror: false },
 ];
 
 /** Whether a widget's layout says "only on update" (its default until the user picks). */

@@ -2,6 +2,7 @@
 
 //! StarWing desktop: Rust keeps the data (`core`), the Svelte front end in `ui/` draws it.
 
+mod callout;
 mod hotkeys;
 mod mic;
 mod remote;
@@ -876,6 +877,25 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
                 }
             });
         }
+        Hotkey::Callout => {
+            let app = app.clone();
+            // Off the input thread: it takes pictures for up to a second.
+            std::thread::spawn(move || {
+                let state = app.state::<Shared>();
+                let may = state.lock().expect("core lock").may_call();
+                match may.and_then(|()| callout::look()) {
+                    Ok(callout::Seen::Name(name)) => {
+                        with_core(&app, |core| core.call_target(Some(name)))
+                    }
+                    Ok(callout::Seen::Nothing) => with_core(&app, |core| core.call_target(None)),
+                    Ok(callout::Seen::Unread) => with_core(&app, |core| {
+                        core.say_spot("Can't read the target's name: press again".into())
+                    }),
+                    Err("") => {}
+                    Err(said) => with_core(&app, |core| core.say_spot(said.into())),
+                }
+            });
+        }
         Hotkey::Radio(_) => {} // sent above
     }
 }
@@ -1355,7 +1375,7 @@ async fn game_actions(state: tauri::State<'_, Shared>) -> Result<Vec<actions::Ac
     actions::list(&game::endpoint(), passphrase.trim()).await
 }
 
-/// Presses one of the game's own actions, or holds it for `hold` ms. Only ever for a press of the player's own.
+/// Presses one of the game's own actions, or holds it for `hold` ms. Only ever for a press of the player's own, but for the helmet (`actions`).
 #[tauri::command]
 async fn press_action(
     state: tauri::State<'_, Shared>,

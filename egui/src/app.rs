@@ -429,6 +429,7 @@ impl StarWing {
             api.clone(),
             org.org_id.clone(),
             session.token.clone(),
+            false,
             self.game.clone(),
             self.intel.clone(),
             output,

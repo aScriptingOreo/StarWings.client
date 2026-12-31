@@ -42,7 +42,7 @@
     <Tag text="STARWING" color="var(--orange)" size={15} />
     {#if org?.wingName}<span class="name" style:color={wingColor}>{org.wingName.toUpperCase()}</span>{/if}
     <span class="line"></span>
-    {#if wing}
+    {#if wing && (org?.wingId || wing.orgView)}
       {@const linked = wing.members.filter((member) => member.connected).length}
       <span class="linked" style:color={linked > 0 ? 'var(--green)' : 'var(--grey)'}>{linked} LINKED</span>
     {/if}
@@ -53,9 +53,9 @@
       <Row id={person.key} name={person.name} hud={person.hud} presence={person.presence} {background} detailed={view.settings.overlayDetailed} {flip} stale={person.stale} />
     </div>
   {/each}
-  {#if wing && wing.connection !== 'connected'}
+  {#if wing && org?.wingId && wing.connection !== 'connected'}
     <Notice text="WING LINK UNAVAILABLE" color="var(--red)" {background} />
-  {:else if wing && !wing.members.length}
+  {:else if wing && org?.wingId && !wing.members.length}
     <Notice text="AWAITING WING MEMBERS…" color="var(--amber)" {background} />
   {/if}
 </div>

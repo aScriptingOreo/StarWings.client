@@ -1,5 +1,5 @@
 import { cubicIn, cubicOut } from 'svelte/easing';
-import { logIn, plate, PLATES } from './fx.js';
+import { logIn, plate, PLATES, shownLinked } from './fx.js';
 import { app } from './store.svelte.js';
 
 /**
@@ -236,7 +236,8 @@ function pair(own, other, intro) {
         return print(counterpart, node, intro);
       }
       own.delete(key);
-      return !intro && offline(key) ? drop(node) : still();
+      // Someone who was offline all along only changes place: assigned to a wing, whose list leaves them out.
+      return !intro && offline(key) && shownLinked(key) ? drop(node) : still();
     };
   };
 }
@@ -249,7 +250,14 @@ function print(from, node, intro) {
 
 /** A card gone offline: red plate over it, then it un-prints and closes its row. */
 function drop(node) {
-  (node.querySelector('.card') ?? node).append(plate('drop', PLATES.lost));
+  const card = node.querySelector('.card');
+  const cover = plate('drop', PLATES.lost);
+  if (!card) {
+    // A line has no box of its own: the plate would cover the whole page.
+    node.style.position = 'relative';
+    cover.classList.add('line');
+  }
+  (card ?? node).append(cover);
   return logIn(node, { delay: HOLD, rgb: RED });
 }
 
@@ -257,14 +265,14 @@ function drop(node) {
 export function held(node) {
   if (hidden(node) || mode) return still();
   return () => ({
-    duration: [...node.querySelectorAll('[data-key]')].some((card) => offline(card.dataset.key)) ? HOLD + 700 : 700,
+    duration: [...node.querySelectorAll('[data-key]')].some((card) => offline(card.dataset.key) && shownLinked(card.dataset.key)) ? HOLD + 700 : 700,
   });
 }
 
 /**
  * Overlay cards: a card arriving wipes in under its plate, which wipes away (`appear`, which
  * skips the widget mounting, except at startup);
- * one leaving gets its plate back (OFFLINE, or ONLINE when still linked) and wipes out.
+ * one leaving gets its plate back (OFFLINE, ONLINE when still linked, LEFT WING when that's all) and wipes out.
  */
 export function appear(node, { key, born }) {
   // Global, so it also runs when the widget mounts: only at startup.
@@ -275,7 +283,10 @@ export function appear(node, { key, born }) {
 export function vanish(node, { key }) {
   if (mode) return still();
   reset(node);
-  return { duration: plateOut(node, 0, key !== 'you' && offline(key) ? 'lost' : 'online') };
+  const { wing, activeOrg } = app.view ?? {};
+  const row = wing?.members.find((one) => one.memberId === key);
+  const left = wing && (!row || (row.wingId && row.wingId !== activeOrg?.wingId));
+  return { duration: plateOut(node, 0, key === 'you' ? 'online' : left ? 'left' : row?.connected ? 'online' : 'lost') };
 }
 
 export const leave = pair(leaving, arriving, false);

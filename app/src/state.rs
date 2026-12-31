@@ -3,7 +3,7 @@
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use starwing_core::{
-    auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Wing},
+    auth::{Api, ApiError, OrgAction, OrgDetails, Organization, Profile, Role, Wing},
     game::{self, HudTelemetry},
     gamelog::{self, LogEvent, LogIntel, Mission, Presence, place_name},
     intel::{self, ago_iso},
@@ -22,7 +22,7 @@ pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
 pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
 /// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
 /// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
-const WIDGETS: [(&str, bool, f64, f64); 12] = [
+const WIDGETS: [(&str, bool, f64, f64); 13] = [
     ("wing", true, 0.02, 0.04),
     ("feed", true, 0.02, 0.6),
     ("hostiles", false, 0.98, 0.04),
@@ -35,6 +35,7 @@ const WIDGETS: [(&str, bool, f64, f64); 12] = [
     ("notes", false, 0.98, 0.25),
     ("radio", true, 0.98, 0.75),
     ("compass", true, 0.5, 0.15),
+    ("target", true, 0.5, 0.2),
 ];
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -120,6 +121,8 @@ pub struct Hotkeys {
     pub ready_no: String,
     /// Copies `/showlocation` for you to paste in the game (`spot::ask`), whether `exact_spot` is on or not.
     pub locate: String,
+    /// Calls the target you have boxed to your wing, or takes the call back when there is none (`callout.rs`).
+    pub callout: String,
     /// Held down to talk on the radio (ui/src/lib/radio.svelte.js), on the frequency picked there. Off
     /// until the player picks a key.
     pub radio: String,
@@ -137,6 +140,7 @@ impl Default for Hotkeys {
             ready_no: "Ctrl+Shift+N".into(),
             // One the game leaves free (F5 to F10 are ship power).
             locate: "F3".into(),
+            callout: "Ctrl+Shift+X".into(),
             radio: String::new(),
             radio_keys: BTreeMap::new(),
         }
@@ -152,6 +156,7 @@ impl Hotkeys {
             (Hotkey::ReadyYes, &self.ready_yes),
             (Hotkey::ReadyNo, &self.ready_no),
             (Hotkey::Locate, &self.locate),
+            (Hotkey::Callout, &self.callout),
             // Last: these also fire with other modifiers held, so exact combinations go first.
             (Hotkey::Radio(0), &self.radio),
         ];
@@ -169,6 +174,7 @@ pub enum Hotkey {
     ReadyYes,
     ReadyNo,
     Locate,
+    Callout,
     /// Push-to-talk, the only ones that also report their release: 0 is the main key, the rest are
     /// `Hotkeys::radio_keys` in order.
     Radio(usize),
@@ -802,8 +808,16 @@ impl Core {
             self.profile_polled = std::time::Instant::now();
             self.restore_session();
         }
+        // Linked for org chat only: the server tells nobody without a wing that they got one while the link was down.
+        let loose = self
+            .active_org()
+            .is_some_and(|org| org.wing_id.is_none() && !org.role.sees_org());
+        let astray = |live: &Live| {
+            let view = live.view.borrow();
+            view.connection != Connection::Connected || !view.wings.is_empty()
+        };
         if self.session.is_some()
-            && self.live.is_none()
+            && self.live.as_ref().is_none_or(|live| loose && astray(live))
             && !self.account_busy()
             && self.profile_polled.elapsed() >= if watched { PROFILE_POLL } else { PROFILE_REST }
         {
@@ -902,15 +916,13 @@ impl Core {
         if !self.sharing() {
             return;
         }
-        if org.wing_id.is_none() && !org.role.sees_org() {
-            return;
-        }
         let (output, view) = watch::channel(WingView::default());
         let (commands, received) = tokio::sync::mpsc::unbounded_channel();
         let task = self.runtime.spawn(live::run(
             api.clone(),
             org.org_id.clone(),
             session.token.clone(),
+            org.wing_id.is_none() && !org.role.sees_org(),
             self.game.clone(),
             self.intel.clone(),
             output,
@@ -934,7 +946,10 @@ impl Core {
     /// Chrono, chat and ready-check requests. Over the wing link when it relays them;
     /// otherwise chat and chrono run locally (only you see them) and ready answers are dropped.
     pub fn command(&mut self, command: Command) {
-        if self.comms_linked() {
+        // The wing's chronometer, for someone without a wing: their own.
+        let own = matches!(&command, Command::Chrono { scope, .. } if scope.as_deref() != Some("org"))
+            && self.active_org().is_some_and(|org| org.wing_id.is_none());
+        if self.comms_linked() && !own {
             if let Some(live) = &self.live {
                 let _ = live.commands.send(command);
             }
@@ -1000,6 +1015,43 @@ impl Core {
             action: action.into(),
             ms: None,
             scope: None,
+        });
+    }
+
+    /// Whether you may call targets: your wing's commander and up, or anybody while only they see it.
+    pub fn may_call(&self) -> Result<(), &'static str> {
+        match self.active_org().filter(|_| self.comms_linked()) {
+            Some(org) if org.wing_id.is_none() => Err("You need a wing to call targets"),
+            Some(org) if org.role == Role::Member => {
+                Err("Only wing commanders and up call targets")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Calls a target to your wing, or takes the last call back (`None`). A chat line, so older apps show it as one
+    /// (`calledTarget` in ui/src/lib/target.js reads it).
+    pub fn call_target(&mut self, name: Option<String>) {
+        const CALL: &str = "Target: ";
+        const CLEAR: &str = "clear";
+        if name.is_none() {
+            let own = self.active_org().and_then(|org| org.wing_id.as_deref());
+            let called = |line: &ChatLine| {
+                let ours = line.channel == "local" || line.wing_id.as_deref() == own;
+                let name = line.text.strip_prefix(CALL).filter(|_| ours)?;
+                Some(name != CLEAR)
+            };
+            let running = match self.live.as_ref().filter(|_| self.comms_linked()) {
+                Some(live) => live.view.borrow().chat.iter().rev().find_map(called),
+                None => self.solo_chat.iter().rev().find_map(called),
+            };
+            if running != Some(true) {
+                return self.say_spot("No target boxed".into());
+            }
+        }
+        self.command(Command::Chat {
+            channel: "wing".into(),
+            text: format!("{CALL}{}", name.as_deref().unwrap_or(CLEAR)),
         });
     }
 
@@ -1395,6 +1447,7 @@ struct MemberView {
     member_id: String,
     display_name: String,
     wing_id: Option<String>,
+    role: Role,
     connected: bool,
     hud: Option<std::sync::Arc<HudTelemetry>>,
     presence: Option<PresenceView>,
@@ -1431,6 +1484,7 @@ impl From<&WingView> for WingState {
                     member_id: member.member_id.clone(),
                     display_name: member.display_name.clone(),
                     wing_id: member.wing_id.clone(),
+                    role: member.role,
                     connected: member.connected(),
                     hud: member.hud(),
                     presence: member.presence.as_ref().map(PresenceView::from),
@@ -1465,6 +1519,7 @@ mod tests {
             member_id: "kestrel".into(),
             display_name: "Kestrel".into(),
             wing_id: None,
+            role: Role::Member,
             connected,
             hud: in_game.then(|| std::sync::Arc::new(HudTelemetry::Actor(Default::default()))),
             presence: None,

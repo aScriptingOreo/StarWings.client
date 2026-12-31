@@ -1,6 +1,7 @@
 //! Buttons for the game (the DISPLAYS tab): the actions it lets other programs press, through its own telemetry service.
 //! Needs "Game Telemetry Actions" on in the game's options. The SDK licence (§4) allows one action per press of the
 //! player's own, nothing else: never call `press` because of something telemetry says, and never several in a row.
+//! The one exception, decided by the project's owner: the helmet while suffocating, off by default (`dressing` in ui/src/lib/alerts.js).
 use crate::game::{connect, request, wire};
 use serde::Serialize;
 use std::time::Duration;

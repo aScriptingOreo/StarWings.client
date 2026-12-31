@@ -1,5 +1,5 @@
 use crate::{
-    auth::{Api, Wing},
+    auth::{Api, Role, Wing},
     game::{self, GameState, HudTelemetry, MAX_SNAPSHOT, Reading, Sections},
     gamelog::{LogEvent, LogIntel, Mission, Presence},
 };
@@ -65,6 +65,8 @@ pub struct Member {
     pub display_name: String,
     #[serde(default)]
     pub wing_id: Option<String>,
+    #[serde(default)]
+    pub role: Role,
     connected: bool,
     telemetry: Option<Reading>,
     updated_at: Option<u64>,
@@ -589,10 +591,13 @@ struct Update {
     snapshot: Sections,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     api: Api,
     org_id: String,
     token: String,
+    // Without a wing: org chat only, and nothing about anybody.
+    loose: bool,
     game: watch::Receiver<GameState>,
     intel: watch::Receiver<LogIntel>,
     output: watch::Sender<WingView>,
@@ -603,13 +608,15 @@ pub async fn run(
     let mut blank: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         let started = Instant::now();
-        let state = match connect(&api, &org_id, &token).await {
+        let state = match connect(&api, &org_id, &token, loose).await {
             Ok(link) => {
                 if let Some(timer) = blank.take() {
                     timer.abort();
                 }
                 drive(link, &game, &intel, &output, &mut commands).await
             }
+            // An older server: there is no wing to look up again.
+            Err(Connection::AssignmentChanged) if loose => Connection::Offline,
             Err(state) => state,
         };
         let gone = WingView {
@@ -658,7 +665,7 @@ struct Link {
     lean: bool,
 }
 
-async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connection> {
+async fn connect(api: &Api, org_id: &str, token: &str, loose: bool) -> Result<Link, Connection> {
     let mut request = api
         .live_url(org_id)
         .as_str()
@@ -700,6 +707,11 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Lean", "1".parse().expect("static header"));
+    if loose {
+        request
+            .headers_mut()
+            .insert("StarWing-Loose", "1".parse().expect("static header"));
+    }
     // The server only grants the org view to admins and ops.
     request
         .headers_mut()
@@ -1183,7 +1195,11 @@ mod tests {
     use super::*;
     use prost::bytes::Bytes;
     use serde_json::{Value, json};
-    use tokio::{net::TcpListener, sync::mpsc};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
     use tokio_tungstenite::{
         accept_hdr_async,
         tungstenite::handshake::server::{Request, Response},
@@ -1715,6 +1731,44 @@ mod tests {
         );
     }
 
+    /// A server that refuses links without a wing: with one, look the wing up again; without one, keep trying slowly.
+    #[tokio::test]
+    async fn a_refused_link_without_a_wing_waits_for_the_server() {
+        for loose in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let api = Api::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let server = tokio::spawn(async move {
+                loop {
+                    let (mut tcp, _) = listener.accept().await.unwrap();
+                    let mut asked = vec![0; 4096];
+                    let length = tcp.read(&mut asked).await.unwrap();
+                    let asked = String::from_utf8_lossy(&asked[..length]).to_lowercase();
+                    assert_eq!(asked.contains("starwing-loose: 1"), loose);
+                    let refusal = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+                    tcp.write_all(refusal).await.unwrap();
+                }
+            });
+            let (output, view) = watch::channel(WingView::default());
+            let client = run(
+                api,
+                "org".into(),
+                "fixture-token".into(),
+                loose,
+                watch::channel(GameState::default()).1,
+                watch::channel(LogIntel::default()).1,
+                output,
+                mpsc::unbounded_channel().1,
+            );
+            let over = timeout(Duration::from_millis(1500), client).await.is_ok();
+            assert_eq!(over, !loose);
+            if over {
+                assert_eq!(view.borrow().connection, Connection::AssignmentChanged);
+            }
+            assert!(!server.is_finished());
+            server.abort();
+        }
+    }
+
     #[tokio::test]
     async fn comms_only_go_to_servers_that_answer_comms() {
         for answer in [false, true] {
@@ -1761,6 +1815,7 @@ mod tests {
             api,
             "org".into(),
             "fixture-token".into(),
+            false,
             watch::channel(GameState::default()).1,
             watch::channel(LogIntel::default()).1,
             output,
@@ -1885,6 +1940,7 @@ mod tests {
             api,
             "org".into(),
             "fixture-token".into(),
+            false,
             readings,
             watch::channel(LogIntel::default()).1,
             output,

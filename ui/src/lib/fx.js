@@ -40,6 +40,8 @@ export function change(id, now) {
   last.set(id, { ...now, cue, at, ref, rest });
   return cue;
 }
+/** Whether this pilot was linked when last shown. */
+export const shownLinked = (id) => (last.get(id)?.status ?? 'OFFLINE') !== 'OFFLINE';
 const HEALTH_STEP = 2; // points: rounding jitter stays quiet
 const HEALTH_REST = 5000; // ms between two health plates (DAMAGED or HEALED)
 
@@ -61,6 +63,7 @@ export const PLATES = {
   online: ['ONLINE', '接続', 'var(--green)'],
   ingame: ['IN GAME', '出撃', 'var(--cyan)'],
   lost: ['OFFLINE', '切断', 'var(--red)'],
+  left: ['LEFT WING', '転属', 'var(--orange)'],
   hurt: ['DAMAGED', '被弾', 'var(--red)'],
   healed: ['HEALED', '回復', 'var(--green)'],
   down: ['DOWN', '戦闘不能', 'var(--red)'], // says Downed or Dead itself (hud/Cue.svelte)

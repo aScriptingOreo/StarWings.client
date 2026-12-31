@@ -12,7 +12,7 @@ export const GAUGES = {
   quantum: ['QUANTUM FUEL', 'var(--amber)', (hud) => hud.quantum],
   hull: ['HULL', 'var(--red)', (hud) => hud.hull],
 };
-export const DEFAULTS = { health: 30, oxygen: 25, hunger: 20, thirst: 20, air: 1, hydrogen: 20, quantum: 20, hull: 30, down: 1, hostile: 1, mates: 1, blueprint: 1, order: 1, mention: 3, message: 1, vitals: 1 };
+export const DEFAULTS = { health: 30, oxygen: 25, hunger: 20, thirst: 20, air: 1, hydrogen: 20, quantum: 20, hull: 30, down: 1, hostile: 1, mates: 1, blueprint: 1, order: 1, mention: 3, message: 1, vitals: 1, helmet: 0 };
 /** Plates you also hear (off with `limits.vitals` at 0). `air` sounds again every `NAG` ms for as long as it lasts. */
 export const HEARD = ['air', 'oxygen', 'hunger', 'thirst'];
 const NAG = 5000;
@@ -61,6 +61,21 @@ export function hearing() {
     last.set(key, key === 'air' ? now : plate.at);
     return true;
   });
+}
+
+/**
+ * Puts the helmet on (`limits.helmet`): `(plates, heard)` with what `look` and `hearing` returned. `press` toggles it in the game and
+ * answers "ok" once it did. Taken once, it isn't pressed again while the alarm lasts, or it would take the helmet back off.
+ */
+export function dressing(press) {
+  let done = false;
+  return (plates, heard) => {
+    if (!plates.some(({ key }) => key === 'air')) done = false;
+    else if (!done && heard.includes('air')) {
+      done = true;
+      press().then((how) => (done = how === 'ok'), () => (done = false));
+    }
+  };
 }
 
 /** How long a plate stays up. */

@@ -182,11 +182,11 @@
 </div>
 
 {#if source.chronoKey}
-  <Section title={source.local ? 'CHRONO (LOCAL)' : 'WING OPS'}>
+  <Section title={source.local || !org.wingId ? 'CHRONO (LOCAL)' : 'WING OPS'}>
     <div class="ops">
       {#if !source.local && chronoSet(source.chronos?.org)}<Chrono wing={source} wingId="org" controls={seesOrg(org.role)} />{/if}
       <Chrono wing={source} wingId={source.chronoKey} controls />
-      {#if !source.local}
+      {#if !source.local && org.wingId}
         <Ready wing={source} wingId={org.wingId} ownId={view.ownId} controls canCall={callsReady(org.role)} />
       {/if}
     </div>

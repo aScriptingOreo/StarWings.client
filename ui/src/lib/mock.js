@@ -155,6 +155,7 @@ export function mock() {
         { channel: 'wing', memberId: 'kestrel', name: 'Kestrel', wingId: 'w1', text: 'Corsair is toast, need a pickup at Orison', at: Date.now() - 4000 },
         { channel: 'org', memberId: 'walker', name: 'Halcyon', wingId: 'w2', text: '@Vesper Night Owls holding at Port Olisar, @Kestrel too', at: Date.now() - 2000 },
         { channel: 'wing', memberId: 'me', name: 'Vesper', wingId: 'w1', text: 'on my way in the [Aegis Gladius], bring a [P4-AR Rifle]', at: Date.now() - 500 },
+        ...(new URLSearchParams(location.search).has('target') ? [{ channel: 'wing', memberId: 'kestrel', name: 'Kestrel', wingId: 'w1', text: `Target: ${new URLSearchParams(location.search).get('target') || 'DM-3348-UD'}`, at: Date.now() }] : []),
       ],
       ready: {
         w1: { id: 'r1', by: 'me', deadline: Date.now() + 25_000, answers: { me: true, kestrel: false } },
@@ -193,13 +194,14 @@ export function mock() {
         chrono: { on: true, x: 0.5, y: 0.02, scale: 1 },
         chat: { on: true, x: 0.02, y: 0.98, scale: 1 },
         ready: { on: true, x: 0.5, y: 0.3, scale: 1 },
+        target: { on: true, x: 0.5, y: 0.2, scale: 1 }, // `#overlay` with `?target` or `?target=<name>`
         alerts: { on: true, x: 0.5, y: 0.72, scale: 1 },
         materials: { on: new URLSearchParams(location.search).has('materials'), x: 0.98, y: 0.5, scale: 1 },
         notes: { on: new URLSearchParams(location.search).has('notes'), x: 0.98, y: 0.25, scale: 1 },
         radio: { on: true, x: 0.98, y: 0.75, scale: 1 },
         timers: { on: new URLSearchParams(location.search).has('timers'), x: 0.98, y: 0.98, scale: 1 },
       },
-      hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N', locate: 'F3', radio: 'CapsLock', radioKeys: {} },
+      hotkeys: { interact: 'Ctrl+Shift+Space', chat: 'Ctrl+Shift+Enter', chronoToggle: 'Ctrl+Shift+T', readyYes: 'Ctrl+Shift+Y', readyNo: 'Ctrl+Shift+N', locate: 'F3', callout: 'Ctrl+Shift+X', radio: 'CapsLock', radioKeys: {} },
       hudBackgroundTransparency: Number(new URLSearchParams(location.search).get('clear') ?? 0.2),
       passphrase: new URLSearchParams(location.search).has('setup') ? '' : 'preview',
       visorCurve: Number(new URLSearchParams(location.search).get('curve') ?? 0.12),
@@ -262,12 +264,15 @@ export function mock() {
       view.wing.members.push(member(id, name, hud, places[i % 5], { wingId, connected: online || i % 8 === 7, missions: i % 9 ? [] : missions, ...(hud && i % 13 === 5 && { presence: presence(places[i % 5], { shard: 'pub_euw1b_13165946_052' }) }) }));
     }
   }
-  // `?member`: a plain member still waiting for a wing (no roster, no live link).
   if (new URLSearchParams(location.search).has('signedout')) Object.assign(view, { session: null, activeOrg: null, org: null, wing: null });
+  // `?member`: a plain member still waiting for a wing, linked for the org's chat only.
   if (new URLSearchParams(location.search).has('member')) {
     const waiting = { ...view.activeOrg, role: 'member', wingId: null, wingName: null };
-    Object.assign(view, { activeOrg: waiting, org: null, wing: null });
+    Object.assign(view, { activeOrg: waiting, org: null, wing: { ...view.wing, orgView: false, members: [], feed: [], chat: view.wing.chat.filter((line) => line.channel === 'org') } });
     view.session.organizations = [waiting];
+  } else if (view.wing) {
+    view.wing.wings = view.org.wings;
+    for (const one of view.wing.members) one.role = view.org.members.find((row) => row.memberId === one.memberId)?.role ?? 'member';
   }
   return view;
 }
