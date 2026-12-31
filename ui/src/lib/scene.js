@@ -164,7 +164,7 @@ export function scene(canvas, { drawn, shapes }) {
   let look = null;
 
   /** `bands`: the levels drawn (`low`, `high`, `lift`), of all parts, of a `wing` or of one `part`; `open`: only what faces you. */
-  function draw({ view, width, tall, half, bands = [WHOLE] }) {
+  function draw({ view, width, tall, half, bands = [WHOLE], lines = true }) {
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     renderer.setSize(width, tall, false);
     const [cos, sin, up, along] = [Math.cos(view.yaw), Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch)];
@@ -194,7 +194,7 @@ export function scene(canvas, { drawn, shapes }) {
         object.userData.band = band;
         object.userData.count = legible(mesh, view.scale);
         mesh.fill.side = band.open ? THREE.FrontSide : THREE.DoubleSide;
-        outline(object, part.width * view.scale > EDGED);
+        outline(object, lines && part.width * view.scale > EDGED);
         world.add(object);
       }
     }

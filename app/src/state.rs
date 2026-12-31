@@ -118,7 +118,7 @@ pub struct Hotkeys {
     pub chrono_toggle: String,
     pub ready_yes: String,
     pub ready_no: String,
-    /// Copies `/showlocation` for you to paste in the game (`spot::ask`), while `exact_spot` is on.
+    /// Copies `/showlocation` for you to paste in the game (`spot::ask`), whether `exact_spot` is on or not.
     pub locate: String,
     /// Held down to talk on the radio (ui/src/lib/radio.svelte.js), on the frequency picked there. Off
     /// until the player picks a key.

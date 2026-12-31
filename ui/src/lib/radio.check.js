@@ -1,6 +1,6 @@
 // node ui/src/lib/radio.check.js
 import assert from 'node:assert/strict';
-import { BEHIND, DELAY, newCode, playAt, loudness, readCode, rebound, retryMs, spoken } from './radio.js';
+import { BEHIND, DELAY, hotkeyText, newCode, playAt, loudness, readCode, rebound, retryMs, spoken } from './radio.js';
 
 for (let round = 0; round < 200; round++) {
   const code = newCode();
@@ -34,6 +34,9 @@ assert.ok(skipped > 20 && skipped < 45);
 
 assert.deepEqual([0, 1, 2, 9].map(retryMs), [1000, 2000, 4000, 30_000]);
 // One combination, one action, frequencies' own keys included.
+assert.equal(hotkeyText('Alt+Joy:231D:0200:1:B5:VKB Gladiator EVO'), 'ALT+VKB GLADIATOR EVO BUTTON 5');
+assert.equal(hotkeyText('Joy:044F:B10A:2:H1U:T.16000M'), 'T.16000M #2 HAT 1 UP');
+assert.deepEqual(['Ctrl+Shift+Y', '', undefined].map(hotkeyText), ['CTRL+SHIFT+Y', '', '']);
 const keys = { chat: 'Alt+C', radio: 'V', radioKeys: { a: 'Mouse4' } };
 assert.deepEqual(rebound(keys, 'chat', 'mouse4'), { chat: 'mouse4', radio: 'V', radioKeys: {} });
 assert.deepEqual(rebound(keys, 'radioKeys', 'V', 'b'), { chat: 'Alt+C', radio: '', radioKeys: { a: 'Mouse4', b: 'V' } });

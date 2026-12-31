@@ -3,6 +3,7 @@
   import Notice from '../hud/Notice.svelte';
   import { app } from '../lib/store.svelte.js';
   import { commsSource } from '../lib/hud.js';
+  import { hotkeyText } from '../lib/radio.js';
 
   /**
    * Recent chat fades on the passive overlay. Interactive and chat mode (the chat hotkey) show
@@ -13,7 +14,7 @@
   let view = $derived(app.view);
   let source = $derived(commsSource(view));
   let typing = $derived(mode === 'interactive' || mode === 'chat');
-  let key = $derived((view.settings.hotkeys.chat || 'the chat hotkey').toUpperCase());
+  let key = $derived(hotkeyText(view.settings.hotkeys.chat) || 'THE CHAT HOTKEY');
 </script>
 
 {#if mode === 'layout'}

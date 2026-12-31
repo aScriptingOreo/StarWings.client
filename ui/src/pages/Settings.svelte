@@ -209,7 +209,7 @@
 <div class="slides">
   {@render slide('overlay', view.wayland ? 'COMPANION' : 'OVERLAY', overlaySlide, undefined, view.wayland ? '' : 'The overlay covers the whole monitor, shows only while the game is in front, and lets clicks through.')}
   {#if settings.showOverlay}{@render slide('widgets', 'WIDGETS', widgetsSlide)}{/if}
-  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
+  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
   {@render slide('app', 'APP', appSlide)}
   {@render slide('game', 'GAME', gameSlide, 'var(--cyan)')}
   {@render slide('account', 'ACCOUNT', accountSlide, 'var(--green)')}

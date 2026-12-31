@@ -7,6 +7,8 @@ mod mic;
 mod remote;
 mod spot;
 mod state;
+#[cfg(windows)]
+mod sticks;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
 use starwing_core::{
@@ -409,8 +411,15 @@ fn follow_game(app: &AppHandle) {
     };
     if !wayland {
         let focused = overlay.is_focused().unwrap_or(false);
-        let want = overlay_wanted(enabled, mode, spot::game_in_front(), focused);
-        foreground::show(&overlay, want);
+        let game = spot::game_in_front();
+        foreground::show(&overlay, overlay_wanted(enabled, mode, game, focused));
+        if game && enabled && foreground::news() && spot::game_hides_keys() {
+            with_core(app, |core| {
+                let text = "The game runs as administrator, so Windows keeps your hotkeys from StarWing. Start StarWing as administrator too.";
+                core.say_spot(text.into());
+                core.message = Some(text.into());
+            });
+        }
     }
 }
 #[cfg(not(windows))]
@@ -836,11 +845,7 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
             let app = app.clone();
             // Off the input thread: the player takes a moment.
             std::thread::spawn(move || {
-                let state = app.state::<Shared>();
                 let say = |text: &str| with_core(&app, |core| core.say_spot(text.into()));
-                if !state.lock().expect("core lock").settings.exact_spot {
-                    return say("Exact position is off: switch it on in the MAP tab");
-                }
                 match spot::ask(|| say("/showlocation copied: paste it in chat, press Enter")) {
                     Ok(None) => {}
                     Ok(spot) => with_core(&app, |core| core.spot = spot),
@@ -855,7 +860,12 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
 /// Settings is recording a hotkey: the app's own would swallow the input it needs to see.
 #[tauri::command]
 fn suspend_hotkeys(app: AppHandle, on: bool) {
-    hotkeys::pause(on);
+    // The page being recorded on can't see a stick's buttons itself.
+    hotkeys::pause(on, |pressed| {
+        if let Some(app) = APP.get() {
+            let _ = app.emit_to("main", "stick", pressed);
+        }
+    });
     let (wayland, hotkeys) = {
         let state = app.state::<Shared>();
         let core = state.lock().expect("core lock");
@@ -926,6 +936,14 @@ mod foreground {
 
     // ponytail: one global slot; there is only one overlay.
     static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
+
+    /// Whether the window in front is another one than the last time this was asked.
+    pub fn news() -> bool {
+        static SEEN: AtomicIsize = AtomicIsize::new(0);
+        // SAFETY: plain Win32 call without arguments.
+        let front = unsafe { GetForegroundWindow() } as isize;
+        SEEN.swap(front, Ordering::Relaxed) != front
+    }
 
     pub fn remember() {
         // SAFETY: plain Win32 call without arguments.

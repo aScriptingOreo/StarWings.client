@@ -1,9 +1,11 @@
 // Takes each `/showlocation` (`view.local.spot`, app/src/spot.rs) and tells the Rust side which place it is.
 import { app, call, remember, remembered } from './store.svelte.js';
-import { bodyOf, resolve, systemOf } from './map.js';
-import { groundMap, needBody } from './ground.svelte.js';
-import { better, codeOf, measure, over } from './spot.js';
+import { bodyOf, called, resolve, systemOf } from './map.js';
+import { plain } from './markup.js';
+import { groundMap, hasBody, needBody } from './ground.svelte.js';
+import { better, codeOf, measure, over, recognise } from './spot.js';
 import { spotted } from './goal.svelte.js';
+import { notes } from './notes.svelte.js';
 
 let done = 0;
 let said = $state('');
@@ -26,14 +28,22 @@ export function followSpot() {
   if (!system) return finish("The game hasn't named your star system yet");
   const body = over(map, system, spot.point);
   const starts = remembered('days', {});
-  if (body && named && !named.radius && bodyOf(map, named) === body) {
-    if (named.loose) return void needBody(body.id);
-    const day = measure(body, named, spot);
-    if (day && better(body, day, starts[body.id])) remember('days', (starts[body.id] = { ...day, at: spot.at }) && starts);
+  let near = '';
+  if (body) {
+    const on = named && !named.radius && bodyOf(map, named) === body;
+    if (!hasBody(body.id) && (on || !starts[body.id])) return void needBody(body.id);
+    const at = on && !named.loose;
+    const day = (at && measure(body, named, spot)) || recognise(map, body, spot);
+    if (day && better(body, day, starts[body.id])) {
+      remember('days', (starts[body.id] = { ...day, at: spot.at }) && starts);
+      notes.settle(map, starts);
+      // Said, so that whoever is somewhere else notices.
+      if (day.guess) near = `Position set near ${plain(called(map, day.guess))}`;
+    }
   }
   const code = codeOf(map, system, spot, starts);
-  if (!code) return finish(`Type it once at a named place on ${body.text.name}: StarWing then knows how far it has turned`);
-  finish('');
+  if (!code) return finish(`Do this once at any outpost or settlement on ${body.text.name}, on the ground near its middle: StarWing then knows how far ${body.text.name} has turned`);
+  finish(near);
   call('set_anchor', { place: code });
   spotted(codeOf(map, system, spot, starts, true), spot.at);
 }

@@ -123,4 +123,4 @@ export function paintSign(pen, px, share, { name, maker, role, stats, power }, t
     text(value, x + 14, 252, fits(value, 48, cell - 24), WHITE);
   });
 }
-export { AMBER, WHITE };
+export { AMBER, ORANGE, WHITE };

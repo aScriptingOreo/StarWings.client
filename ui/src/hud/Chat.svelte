@@ -24,6 +24,7 @@
   import { callable, ownName } from '../lib/mentions.svelte.js';
   import { openLink } from '../lib/missions.svelte.js';
   import { goal, marking } from '../lib/goal.svelte.js';
+  import { hotkeyText } from '../lib/radio.js';
   import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
   /**
@@ -135,12 +136,13 @@
     }
     // "/mark <name>" keeps where you stand as a note, once you typed /showlocation; "/nav off" ends the way to a goal.
     const named = /^\/mark(?:\s+(.*))?$/i.exec(text);
-    if (named && app.view?.activeOrg) {
+    if (named) {
       if (remote) return tell('MARK YOUR POSITION ON YOUR PC');
-      if (!app.view.settings.exactSpot) return tell('SWITCH EXACT POSITION ON IN THE MAP TAB FIRST');
+      const { exactSpot, hotkeys } = app.view.settings;
+      if (!exactSpot && !hotkeys.locate) return tell('SWITCH EXACT POSITION ON IN THE MAP TAB FIRST');
       marking.start((named[1] ?? '').slice(0, 120));
       draft = '';
-      return tell('NOW TYPE /showlocation IN THE GAME CHAT');
+      return tell(exactSpot ? 'NOW TYPE /showlocation IN THE GAME CHAT' : `NOW PRESS ${hotkeyText(hotkeys.locate)} IN GAME, PASTE IN CHAT, ENTER`);
     }
     if (/^\/nav off$/i.test(text)) {
       goal.stop();

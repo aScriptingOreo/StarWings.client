@@ -25,9 +25,12 @@ async function load(now) {
   [bodies, asked] = [{}, new Set()];
   map = Object.keys(systems).length ? index(merge(systems, bodies)) : null;
 }
+const linkOf = (body) => Object.values(systems).find((file) => file.bodies[body])?.bodies[body];
+/** Whether what's on `body` is on the map by now, or there is nothing to fetch. */
+export const hasBody = (body) => Boolean(bodies[body]) || !linkOf(body);
 /** Fetches what's on `body`, once. */
 export async function needBody(body) {
-  const link = Object.values(systems).find((file) => file.bodies[body])?.bodies[body];
+  const link = linkOf(body);
   if (!link || asked.has(body)) return;
   asked.add(body);
   const now = version;

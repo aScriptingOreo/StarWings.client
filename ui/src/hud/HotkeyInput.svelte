@@ -1,9 +1,11 @@
 <script>
-  import { call } from '../lib/store.svelte.js';
+  import { listen } from '@tauri-apps/api/event';
+  import { hotkeyText } from '../lib/radio.js';
+  import { call, inTauri } from '../lib/store.svelte.js';
 
   /**
-   * Records a global hotkey: click, then press a key or the middle/side mouse button, with any
-   * modifiers held. Esc cancels, Backspace turns it off. The app's own hotkeys are paused
+   * Records a global hotkey: click, then press a key, the middle/side mouse button or a button or hat
+   * of a stick, throttle or gamepad (Windows; Rust hears those, `sticks.rs`), with any modifiers held. Esc cancels, Backspace turns it off. The app's own hotkeys are paused
    * meanwhile, or they would swallow the input. Saves "Ctrl+Shift+Y" (key names from
    * KeyboardEvent.code) or "Alt+Mouse4". Left and right buttons can't be bound: they're the game's.
    */
@@ -66,6 +68,16 @@
     }
   }
 
+  $effect(() => {
+    if (!recording || !inTauri) return;
+    const heard = listen('stick', ({ payload }) => {
+      if (!recording) return;
+      stop([...held.split('+').filter((part) => part && part !== '…'), payload].join('+'));
+      swallowKeyup = false; // no key ended this one
+    });
+    return () => heard.then((off) => off());
+  });
+
   // Leaving the page mid-recording must not leave the hotkeys paused.
   $effect(() => () => {
     if (recording) call('suspend_hotkeys', { on: false });
@@ -83,13 +95,13 @@
   class="hotkey"
   class:recording
   class:off={!value && !recording}
-  title="Click, then press the keys or a middle/side mouse button. Esc cancels, Backspace turns it off."
+  title="Click, then press the keys, a middle/side mouse button, or a button on your stick, throttle or gamepad (Windows). Esc cancels, Backspace turns it off."
   onclick={start}
   onkeydown={keydown}
   onkeyup={keyup}
   onblur={() => recording && stop()}
 >
-  {#if recording}{held || 'PRESS KEYS OR A MOUSE BUTTON…'}{:else}{value ? value.toUpperCase() : 'OFF'}{/if}
+  {#if recording}{held || 'PRESS KEYS, MOUSE OR STICK…'}{:else}{hotkeyText(value) || 'OFF'}{/if}
 </button>
 
 <style>

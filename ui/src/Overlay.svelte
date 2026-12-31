@@ -3,6 +3,7 @@
   import Widget from './overlay/Widget.svelte';
   import { WIDGETS } from './overlay/widgets.js';
   import { app, call } from './lib/store.svelte.js';
+  import { hotkeyText } from './lib/radio.js';
   import { show } from './lib/move.js';
   import { pitch } from './lib/grid.js';
   import { dialogs } from './lib/dialogs.svelte.js';
@@ -59,7 +60,7 @@
       <div class="bar">
         <Tag text={mode === 'layout' ? 'LAYOUT' : 'INTERACTIVE'} color="var(--amber)" size={14} />
         <span class="hint">
-          {mode === 'layout' ? 'DRAG WIDGETS TO PLACE THEM · SHIFT IGNORES THE GRID · RIGHT-CLICK FOR MORE' : (settings.hotkeys.interact || 'HOTKEY').toUpperCase()} · ESC TO RETURN TO THE GAME
+          {mode === 'layout' ? 'DRAG WIDGETS TO PLACE THEM · SHIFT IGNORES THE GRID · RIGHT-CLICK FOR MORE' : hotkeyText(settings.hotkeys.interact) || 'HOTKEY'} · ESC TO RETURN TO THE GAME
         </span>
         <button onclick={() => setMode(mode === 'layout' ? 'interactive' : 'layout')}>
           {mode === 'layout' ? 'Done editing' : 'Edit layout'}

@@ -105,8 +105,8 @@ export function hauls(members) {
 
 /** Map marks: the note's first word says which. A `note` (kept until deleted) is all text; its `place` is the server it's about. */
 export const MARKS = { RALLY: 'var(--green)', HOSTILE: 'var(--red)', LOOT: 'var(--amber)' };
-export function mark({ kind: entry, note }) {
-  if (entry === 'note') return { kind: 'NOTE', text: note, color: 'var(--white)' };
+export function mark({ kind: entry, note, own }) {
+  if (entry === 'note') return { kind: own ? 'MY NOTE' : 'NOTE', text: note, color: own ? 'var(--cyan)' : 'var(--white)' };
   const [, kind, text] = /^(\S*)\s*(.*)$/.exec(note ?? '');
   return Object.hasOwn(MARKS, kind) ? { kind, text, color: MARKS[kind] } : { kind: 'MARK', text: note ?? '', color: 'var(--white)' };
 }

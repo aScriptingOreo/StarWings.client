@@ -1,6 +1,6 @@
 // node ui/src/lib/pilots.check.js
 import assert from 'node:assert/strict';
-import { arrows, along, clock, heading, online, running, seat, vessels } from './pilots.js';
+import { along, chevrons, clock, convoys, heading, online, running, seat, vessels } from './pilots.js';
 
 assert.deepEqual(running({ eta: 100, left: 1000 }, 25_000), { eta: 75, left: 750 });
 assert.deepEqual(running({ eta: 5, left: 10 }, 60_000), { eta: 0, left: 0 });
@@ -27,11 +27,22 @@ assert.deepEqual(seat([{ id: 'a', x: 0, y: 0, ...card }], 800, 600, [[0, -50, 30
 const two = seat([{ id: 'a', x: 0, y: 0, ...card }, { id: 'b', x: 10, y: 0, ...card }], 800, 600);
 assert.ok(two.size < 2 || Math.abs(two.get('a')[1] - two.get('b')[1]) >= 40 || Math.abs(two.get('a')[0] - two.get('b')[0]) >= 100);
 assert.equal(seat([{ id: 'a', x: 2000, y: 0, ...card }], 800, 600).size, 0);
-// Arrowheads point to the far end, and only the part in view has them.
-assert.match(arrows({ x: 0, y: 0 }, { x: 100, y: 0 }, 400, 300), /^M28\.0 4\.0L34\.0 0\.0L28\.0 -4\.0/);
-assert.equal(arrows({ x: 0, y: 0 }, { x: 1e7, y: 0 }, 400, 300).split('M').length - 1, 5);
-assert.equal(arrows({ x: 0, y: 500 }, { x: 100, y: 500 }, 400, 300), '');
-assert.equal(arrows({ x: 5, y: 5 }, { x: 5, y: 5 }, 400, 300), '');
+// Chevrons point to the far end, and only the part in view has them.
+const count = (path) => path.split('M').length - 1;
+const [zero, right] = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
+assert.match(chevrons([[zero, right]], 400, 300), /^M20\.0 -7\.0L25\.0 -7\.0L31\.0 0\.0L25\.0 7\.0L20\.0 7\.0L26\.0 0\.0Z/);
+assert.equal(count(chevrons([[zero, right]], 400, 300)), 4);
+assert.equal(count(chevrons([[zero, { x: 1e9, y: 0 }]], 400, 300)), 10);
+assert.equal(count(chevrons([[{ x: -1e9, y: 0 }, right]], 400, 300)), 16);
+assert.equal(chevrons([[{ x: 0, y: 500 }, { x: 100, y: 500 }]], 400, 300), '');
+assert.equal(chevrons([[zero, zero]], 400, 300), '');
+assert.equal(chevrons([], 400, 300), '');
+// Cut into short parts, a way has the same ones.
+const cut = Array.from({ length: 25 }, (_, index) => [{ x: index * 4, y: 0 }, { x: index * 4 + 4, y: 0 }]);
+assert.equal(chevrons(cut, 400, 300), chevrons([[zero, right]], 400, 300));
+// Side by side on one way: one picture, yours.
+const flies = (id, x, own = false, to = 'a') => ({ id, x, y: 0, own, to: { id: to } });
+assert.deepEqual(convoys([flies('one', 0), flies('you', 20, true), flies('far', 90), flies('other', 5, false, 'b')], 48).map(({ id }) => id), ['you', 'far', 'other']);
 // Who is online, by wing: only linked ones, the org's order, a wing we don't know counts as none.
 const crew = [['a', 'w2', true], ['b', 'w1', false], ['c', null, true], ['d', 'gone', true]].map(([id, wingId, online]) => ({ id, wingId, online }));
 assert.deepEqual(online(crew, [{ id: 'w1', name: 'One' }, { id: 'w2', name: 'Two' }]).map(({ name, people }) => [name, people.map(({ id }) => id).join()]), [['Two', 'a'], ['Unassigned', 'c,d']]);

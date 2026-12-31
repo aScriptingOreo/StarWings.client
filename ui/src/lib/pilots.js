@@ -89,29 +89,31 @@ function inside(from, to, width, height) {
   return first < last ? [first, last] : null;
 }
 
-/** The line `from` → `to` as an SVG path, only what's in view: its ends may be far off it. */
-export function stretch(from, to, width, height) {
-  const part = inside(from, to, width, height);
-  return part ? part.map((share, end) => `${end ? 'L' : 'M'}${(from.x + (to.x - from.x) * share).toFixed(1)} ${(from.y + (to.y - from.y) * share).toFixed(1)}`).join('') : '';
-}
-
+/** A chevron pointing along x: px along the way, px beside it. */
+const CHEVRON = [[-7, -7], [-2, -7], [4, 0], [-2, 7], [-7, 7], [-1, 0]];
 /**
- * Arrowheads along the line `from` → `to` (`{ x, y }` px from the middle of a `width` × `height` view), pointing to
- * `to`, as an SVG path. Only the stretch in view gets them: the ends may be far off it.
+ * A way (`[from, to]` parts, `{ x, y }` px from the middle of a `width` × `height` view) as a row of thick chevrons
+ * pointing along it, like the game's own, as an SVG path to fill. Only what's in view gets them: the ends may be far off.
  */
-export function arrows(from, to, width, height, every = 34) {
-  const [dx, dy] = [to.x - from.x, to.y - from.y];
-  const long = Math.hypot(dx, dy);
-  const part = long && inside(from, to, width, height);
-  if (!part) return '';
-  const [first, last] = part;
-  const [ux, uy] = [dx / long, dy / long];
-  const at = (x, y) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+export function chevrons(parts, width, height, every = 18) {
   let path = '';
-  // Counted from the ship, clear of it and of what it's headed for.
-  for (let far = Math.ceil(Math.max(every, first * long) / every) * every; far <= Math.min(long - every / 2, last * long); far += every) {
-    const [x, y] = [from.x + ux * far, from.y + uy * far];
-    path += `M${at(x - ux * 6 - uy * 4, y - uy * 6 + ux * 4)}L${at(x, y)}L${at(x - ux * 6 + uy * 4, y - uy * 6 - ux * 4)}`;
+  let next = every * 1.5; // px along this part to the next one, clear of the ship
+  for (const [index, [from, to]] of parts.entries()) {
+    const long = Math.hypot(to.x - from.x, to.y - from.y);
+    const [first, last] = inside(from, to, width, height) ?? [1, 0];
+    const [ux, uy] = [(to.x - from.x) / long, (to.y - from.y) / long];
+    const end = Math.min(last * long, index === parts.length - 1 ? long - every : long); // clear of where it leads
+    for (let far = next + Math.max(0, Math.ceil((first * long - next) / every)) * every; far <= end; far += every)
+      path += `${CHEVRON.map(([along, beside], corner) => `${corner ? 'L' : 'M'}${(from.x + ux * (far + along) - uy * beside).toFixed(1)} ${(from.y + uy * (far + along) + ux * beside).toFixed(1)}`).join('')}Z`;
+    next += Math.max(0, Math.floor((long - next) / every) + 1) * every - long;
   }
   return path;
+}
+
+/** Those flying as one: same way, no further apart on screen than their pictures are wide. One of each such group, yours if it's in there. */
+export function convoys(flyers, near) {
+  const leads = [];
+  for (const one of flyers.toSorted((a, b) => b.own - a.own))
+    if (!leads.some((lead) => lead.to.id === one.to.id && Math.hypot(lead.x - one.x, lead.y - one.y) < near)) leads.push(one);
+  return leads;
 }

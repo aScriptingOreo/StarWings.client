@@ -23,9 +23,9 @@ export async function grid(data, [across, down], channels = 1) {
   return out;
 }
 
-/** Heights as metres: `size` and `metres`, north to south from longitude 0. */
-export async function relief({ size, low, step, data }) {
-  return { size, metres: Float32Array.from(await grid(data, size), (value) => value * step + low) };
+/** Heights as metres: `size` and `metres`, north to south from longitude 0, and the level of its `sea` if it has one. */
+export async function relief({ size, low, step, data, sea }) {
+  return { size, sea, metres: Float32Array.from(await grid(data, size), (value) => value * step + low) };
 }
 
 /** A body's `ground-*` file, ready for `skin.detail` in lib/scene.js; its tiles come apart (`tile`). */
@@ -82,7 +82,7 @@ function blended(values, [across, down], u, v, wraps = true) {
   return (at(top, left) * (1 - right) + at(top, left + 1) * right) * (1 - low) + (at(top + 1, left) * (1 - right) + at(top + 1, left + 1) * right) * low;
 }
 /**
- * Metres above its radius of a body's ground toward `n`: the math of `Ground.height` in server/data/terrain.py, and of
+ * Metres above its radius of a body's ground, or of the sea over it, toward `n`: the math of `Ground.height` in server/data/terrain.py, and of
  * lib/scene.js on the graphics card. `whole`: a body's `ground` and `tiles`, or its coarse `relief` alone, and the
  * degrees it's turned in its system.
  */
@@ -90,7 +90,7 @@ export function heightAt({ relief, ground, tiles, turn = 0 }, [ahead, aside, z])
   const [cos, sin] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
   const [x, y] = [ahead * cos + aside * sin, aside * cos - ahead * sin];
   const [u, v] = [(Math.atan2(y, x) / (2 * Math.PI) + 1) % 1, 0.5 - bow(z) / Math.PI];
-  if (!ground) return relief ? blended(relief.metres, relief.size, u, v, false) : 0;
+  if (!ground) return relief ? Math.max(blended(relief.metres, relief.size, u, v, false), relief.sea ?? -Infinity) : 0;
   let high = blended(ground.heights.metres, ground.heights.size, u, v, false);
   const polar = Math.min(1, Math.max(0, z * z * 10 - 1.5));
   const flat = [x, y].map((value) => ((value / (1 + Math.abs(z))) * 0.5 + 0.5) * ground.stretch);
@@ -107,7 +107,7 @@ export function heightAt({ relief, ground, tiles, turn = 0 }, [ahead, aside, z])
     const cell = (Math.floor((row * shift.size[1]) / down) * shift.size[0] + Math.floor((column * shift.size[0]) / across)) * 2;
     for (const [share, a, b] of ways) high += ground.local * weight * share * (blended(heights[0], [size, size], a + shift.data[cell] / 256, b + shift.data[cell + 1] / 256) - 0.5);
   }
-  return high;
+  return Math.max(high, ground.sea ?? -Infinity);
 }
 const HIGHEST = 9000; // m: no ground reaches further from its body's radius
 /**

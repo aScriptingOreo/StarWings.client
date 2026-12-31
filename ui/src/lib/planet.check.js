@@ -54,6 +54,7 @@ const whole = {
 };
 near(heightAt(whole, [1, 0, 0]), 525, 1e-3);
 near(heightAt({ ...whole, turn: 90 }, [0, 1, 0]), 525, 1e-3);
+assert.equal(heightAt({ ...whole, ground: { ...whole.ground, sea: 600 } }, [1, 0, 0]), 600); // under water
 near(heightAt(whole, [0.9, Math.sqrt(1 - 0.81), 0]), 25, 200);
 near(struck(whole, 1e5, [1e5, 0, 0], [1, 0, 0]), 525, 1);
 near(struck({ relief: { size: [1, 1], metres: [70] } }, 1e6, [1e6 + 300, 0, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]), 70, 0.5);

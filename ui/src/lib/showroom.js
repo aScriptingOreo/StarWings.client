@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crowdOf, drop, legible, meshOf, objectOf, outline } from './scene.js';
 import { drawable } from './site.js';
 import { colorOf } from './garage.js';
-import { AMBER, WHITE, padShapes, paintSign } from './sign.js';
+import { AMBER, ORANGE, WHITE, padShapes, paintSign } from './sign.js';
 import { PARKED, PITCH, SIGN, asideOf, moves } from './lineup.js';
 import { calm, lasting } from './calm.svelte.js';
 
@@ -540,7 +540,7 @@ export function showroom(canvas, { onpoint, onpress, onwalk }) {
           const parked = berth(one);
           const { hit } = parked;
           // Its sign, painted on the pad before it.
-          const tags = [one.flagship && ['FLAGSHIP', AMBER], one.owner.shown && [one.owner.name.toUpperCase(), WHITE]].filter(Boolean);
+          const tags = [one.vehicle.unreleased && ['UNRELEASED', ORANGE], one.flagship && ['FLAGSHIP', AMBER], one.owner.shown && [one.owner.name.toUpperCase(), WHITE]].filter(Boolean);
           const { long, across } = one.pad;
           const [[ax, ay], [nx, ny]] = PARKED;
           const [wide, high] = [long, long * SIGN];

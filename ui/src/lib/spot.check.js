@@ -1,6 +1,6 @@
 // node ui/src/lib/spot.check.js
 import assert from 'node:assert/strict';
-import { better, codeOf, measure, over } from './spot.js';
+import { better, codeOf, measure, over, recognise } from './spot.js';
 import { distance, index, locate } from './map.js';
 
 const HURSTON = { id: 'stanton1', system: 'stanton', kind: 'planet', parent: null, pos: [12_850_457_093, 0, 0], radius: 1e6, text: { name: 'Hurston' } };
@@ -24,6 +24,24 @@ const there = locate(map, codeOf(map, 'stanton', says(POST.pos, now + 5_000_000)
 assert.ok(distance(there.at, POST.at) < 30, distance(there.at, POST.at));
 // Standing elsewhere than at the place the game last named is no measurement.
 assert.equal(measure(HURSTON, TOWN, says(POST.pos, now)), null);
+
+// A place the game doesn't name, inside another one: known by its latitude and height.
+{
+  const hill = 1200 / 1e6;
+  const inner = { id: 'inner', system: 'stanton', kind: 'outpost', parent: 'place0', pos: TOWN.pos.map((value) => value * hill), text: { name: 'Inner' } };
+  const bigger = index([HURSTON, TOWN, POST, inner].map(({ at, ...place }) => place));
+  const body = bigger.byId.get('stanton1');
+  const found = recognise(bigger, body, says(TOWN.pos.map((value) => value * (1 + hill)), now));
+  assert.ok(found.guess === 'inner' && Math.abs(found.start - START) < 1e-3, JSON.stringify(found));
+  assert.equal(recognise(bigger, body, says(TOWN.pos.map((value) => value * 1.0006), now)), null); // between the two
+  assert.equal(recognise(bigger, body, says(spot(0.5, 1), now)), null); // out in the wild
+  // As far north and as high as another: no telling which.
+  const twin = { ...POST, id: 'twin', pos: spot(-0.4, -2) };
+  const twins = index([HURSTON, TOWN, POST, twin].map(({ at, ...place }) => place));
+  assert.equal(recognise(twins, twins.byId.get('stanton1'), says(POST.pos, now)), null);
+}
+const [named, guess] = [{ start: 10, off: 50 }, { start: 90, off: 5, guess: 'inner' }];
+assert.deepEqual([better(HURSTON, guess, named), better(HURSTON, named, guess), better(HURSTON, { ...guess, start: 20 }, guess)], [false, true, true]);
 
 assert.equal(better(HURSTON, { start: 10, off: 50 }, { start: 10.01, off: 20 }), false);
 assert.equal(better(HURSTON, { start: 10, off: 10 }, { start: 10.01, off: 20 }), true);

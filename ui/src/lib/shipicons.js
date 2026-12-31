@@ -30,15 +30,17 @@ export function paint(target, part, axes, { yaw, pitch }, size = SIZE, color = n
   const [x, y, z] = [0, 1, 2].map((axis) => -part.middle.reduce((sum, value, own) => sum + value * axes[own][axis], 0));
   const placed = { ...part, x, y, z, axes: axes.flat() };
   stage.draw({
-    view: { yaw, pitch, target: [0, 0, 0], scale: (size * 0.92) / part.width }, width: size, tall: size, half: part.width,
+    view: { yaw, pitch, target: [0, 0, 0], scale: (size * 0.92) / part.width }, width: size, tall: size, half: part.width, lines: false, // so small they'd cover the ship
     bands: [{ low: -1e6, high: 1e6, lift: 0, part: placed }],
   });
   [target.width, target.height] = [canvas.width, canvas.height];
   const flat = target.getContext('2d');
+  flat.filter = 'brightness(2.4)'; // without lines it's dark
   flat.drawImage(canvas, 0, 0);
-  // Takes the scene's near-black ground (0.016) off, or it shows as a square over the map's black.
+  flat.filter = 'none';
+  // Takes the scene's near-black ground (0.016, brightened) off, or it shows as a square over the map's black.
   flat.globalCompositeOperation = 'difference';
-  flat.fillStyle = '#040404';
+  flat.fillStyle = '#0a0a0a';
   flat.fillRect(0, 0, target.width, target.height);
   if (!color) return;
   flat.globalCompositeOperation = 'multiply';

@@ -331,7 +331,7 @@
 {#snippet info(vehicle, { name })}
   {@const one = strengthOf(vehicle.id)}
   <b class="ship">{vehicle.text.name}</b>
-  <div class="dim">{name} · <span style:color={colorOf(vehicle)}>{vehicle.role?.name ?? 'Ship'}</span></div>
+  <div class="dim">{name} · <span style:color={colorOf(vehicle)}>{vehicle.role?.name ?? 'Ship'}</span>{#if vehicle.unreleased}&nbsp;<Tag text="UNRELEASED" color="var(--amber)" size={9} />{/if}</div>
   <div class="dim">{vehicle.size.map((value) => figure(value)).join(' × ')} m{dollars[vehicle.id] ? ` · ${usd(dollars[vehicle.id])}` : ''}</div>
   <div class="numbers">
     {#if one}

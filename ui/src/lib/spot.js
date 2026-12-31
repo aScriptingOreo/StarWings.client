@@ -1,8 +1,9 @@
 // The game's `/showlocation` → a place on the map. It gives metres in the star system, but planets turn, so a spot on the
 // ground needs how far its planet has turned by then. Day lengths are the game files' (`planetRotationSpeed`); where each
-// day started isn't in them, so that is measured: a `/showlocation` at a named place, whose spot the map knows.
+// day started isn't in them, so that is measured: a `/showlocation` at a named place, whose spot the map knows, or at one
+// known by its latitude and height, which don't turn (the game never names Nyx I's settlements).
 // Checked by `node ui/src/lib/spot.check.js`.
-import { GAS, groundCode, spaceCode } from './map.js';
+import { GAS, bodyOf, groundCode, spaceCode } from './map.js';
 
 // Hours per turn, by body. ponytail: belongs in the map files (server/data/starmap.py) at the next pack build.
 const DAYS = {
@@ -13,6 +14,7 @@ const DAYS = {
 };
 const EPOCH = Date.UTC(2020, 0, 1);
 const NEAR = 1.5; // radii from its middle that still count as over a body
+const LIKE = [300, 40]; // m north or south of a place, and above or below it, that still count as standing there
 const WITHIN = 5000; // m a named place's own spot may be off for a measurement; cities are kilometres wide
 
 const wrap = (angle) => ((((angle + 180) % 360) + 360) % 360) - 180;
@@ -35,16 +37,36 @@ export function over(map, system, point) {
  * metres north or south of the place's own spot. Null when that's too far off to be there.
  */
 export function measure(body, place, { point, at }) {
-  const out = point.map((value, axis) => value - body.at[axis]);
-  const [here, there] = [out, place.pos].map((offset) => Math.asin(offset[2] / Math.hypot(...offset)));
+  const [out, own] = [point, place.at].map((spot) => spot.map((value, axis) => value - body.at[axis]));
+  const [here, there] = [out, own].map((offset) => Math.asin(offset[2] / Math.hypot(...offset)));
   const off = Math.abs(here - there) * body.radius;
-  return off > WITHIN ? null : { start: wrap(degrees(out) - degrees(place.pos) - turned(body.id, at)), off: Math.round(off) };
+  return off > WITHIN ? null : { start: wrap(degrees(out) - degrees(own) - turned(body.id, at)), off: Math.round(off) };
 }
 
-/** Whether a new measurement beats the kept one: nearer the place's own spot, or so different that a patch must have reset the day. */
+/**
+ * `measure` without the game naming the place: the one on `body` as far north and as high as `spot`, as `{ start, off,
+ * guess: place id }`. Null when there is none, or several that would each turn the body differently.
+ */
+export function recognise(map, body, spot) {
+  const high = (point) => Math.hypot(...point.map((value, axis) => value - body.at[axis]));
+  const found = map.places
+    .filter((place) => !place.radius && !place.loose && place.system === body.system && Math.abs(high(place.at) - high(spot.point)) < LIKE[1] && bodyOf(map, place) === body)
+    .map((place) => ({ ...measure(body, place, spot), guess: place.id }))
+    .filter(({ off }) => off < LIKE[0])
+    .sort((a, b) => a.off - b.off);
+  return found.length && found.every(({ start }) => apart(body, start, found[0].start) < WITHIN) ? found[0] : null;
+}
+const apart = (body, one, other) => Math.abs(wrap(one - other)) * (Math.PI / 180) * body.radius;
+
+/**
+ * Whether a new measurement beats the kept one: nearer the place's own spot, or so different that a patch must have reset
+ * the day. A guess never beats what was measured at a place the game named, which beats any guess.
+ */
 export function better(body, next, kept) {
-  if (!kept || next.off <= kept.off) return true;
-  return Math.abs(wrap(next.start - kept.start)) * (Math.PI / 180) * body.radius > 2 * WITHIN;
+  if (!kept || (kept.guess && !next.guess)) return true;
+  if (next.guess && !kept.guess) return false;
+  if (next.off <= kept.off) return true;
+  return apart(body, next.start, kept.start) > 2 * WITHIN;
 }
 
 /**

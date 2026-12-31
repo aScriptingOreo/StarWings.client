@@ -351,7 +351,7 @@ export function world(canvas) {
     const picture = sampled(new THREE.Texture(image), { mips: true });
     const heights = flat(Float32Array.from(metres, (value) => (value - span[0]) / span[1]), relief?.size ?? [1, 1], THREE.RedFormat, THREE.FloatType);
     const rough = { skin: picture, relief: heights };
-    const made = { rough, span, turn, fine: null, material: ground(GLOBE), patch: ground(PATCH) };
+    const made = { rough, span, turn, sea: relief?.sea, fine: null, material: ground(GLOBE), patch: ground(PATCH) };
     /** `ground` and its `tiles`, both from lib/planet.js. */
     made.detail = ({ heights, climate, table, kinds, shift, influence, tiling, stretch, local, sea }, tiles) => {
       const [byte, near] = [THREE.UnsignedByteType, { blend: THREE.NearestFilter }];
@@ -477,7 +477,7 @@ export function world(canvas) {
         u.local.value = skin.fine?.local ?? 0;
         u.tiling.value = skin.fine?.tiling ?? 0;
         u.stretch.value = skin.fine?.stretch ?? 0;
-        u.sea.value = skin.fine?.sea ?? -1e9;
+        u.sea.value = (skin.fine ?? skin).sea ?? -1e9;
         u.heart.value.copy(heart);
         u.outward.value.copy(out).divideScalar(gap);
         u.far_.value = gap;

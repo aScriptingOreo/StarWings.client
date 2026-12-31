@@ -2,7 +2,7 @@
 //! `Coordinates: x:… y:… z:…` (metres in the star system). This waits for such a line on the clipboard and
 //! ignores everything else. A hotkey puts the command on the clipboard (`ask`). The page turns it into a place (ui/src/lib/spot.svelte.js).
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
@@ -12,6 +12,8 @@ const COMMAND: &str = "/showlocation";
 const PATIENCE: Duration = Duration::from_secs(60);
 /// `ask` is using the clipboard: what passes over it isn't the player's.
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// Unix ms of the hotkey's last press.
+static ASKED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Spot {
@@ -87,6 +89,52 @@ pub fn game_in_front() -> bool {
         )
     };
     String::from_utf16_lossy(&class[..length.max(0) as usize]) == "CryENGINE"
+}
+
+/// Whether the game runs as administrator and StarWing doesn't: Windows then keeps its key presses from us.
+#[cfg(windows)]
+pub fn game_hides_keys() -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE},
+        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        System::Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    };
+    /// `None` when it can't be told.
+    unsafe fn elevated(process: HANDLE) -> Option<bool> {
+        let mut token = std::ptr::null_mut();
+        let mut found = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut size = 0;
+        // SAFETY: `found` is as long as it says; the token is closed once.
+        unsafe {
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+                return (GetLastError() == ERROR_ACCESS_DENIED).then_some(true);
+            }
+            let told = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&raw mut found).cast(),
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut size,
+            );
+            CloseHandle(token);
+            (told != 0).then_some(found.TokenIsElevated != 0)
+        }
+    }
+    let mut id = 0;
+    // SAFETY: plain queries; the process handle is closed once.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut id);
+        let game = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if game.is_null() {
+            return false;
+        }
+        let hides = elevated(game) == Some(true) && elevated(GetCurrentProcess()) == Some(false);
+        CloseHandle(game);
+        hides
+    }
 }
 
 /// What was on the clipboard, format by format, to put back after `ask` has used it.
@@ -198,38 +246,36 @@ mod clipboard {
 
 /// For the hotkey: puts `/showlocation` on the clipboard for the player to paste into the game's chat, takes the
 /// answer off the clipboard and puts back what was on there. `ready` runs once it can be pasted. Blocks for up to
-/// `PATIENCE`. `None`: already waiting for one.
+/// `PATIENCE`. `None`: already waiting for one, and the command is on there again, for as long again.
 #[cfg(windows)]
 pub fn ask(ready: impl Fn()) -> Result<Option<Spot>, &'static str> {
     if !game_in_front() {
         return Err("The game has to be in front.");
     }
+    const HELD: &str = "Another program is holding the clipboard. Try again.";
+    ASKED.store(now(), Ordering::Relaxed);
+    let copied = || clipboard::write(COMMAND).then(&ready).ok_or(HELD);
     if BUSY.swap(true, Ordering::Relaxed) {
-        return Ok(None);
+        return copied().map(|()| None);
     }
     let found = match clipboard::save() {
         Some(saved) => {
-            let found = if clipboard::write(COMMAND) {
-                ready();
-                answer(PATIENCE)
-            } else {
-                None
-            };
+            let found =
+                copied().and_then(|()| answer(PATIENCE).ok_or("No position came back. Try again."));
             clipboard::restore(&saved, |text| text == COMMAND || parse(text).is_some());
-            found.ok_or("No position came back. Try again.")
+            found
         }
-        None => Err("Another program is holding the clipboard. Try again."),
+        None => Err(HELD),
     };
     BUSY.store(false, Ordering::Relaxed);
     found.map(Some)
 }
 
-/// Waits for the game's line. `None` when time is up, or once the player copies something else.
+/// Waits for the game's line. `None` when it's `patience` since the last press, or once the player copies something else.
 #[cfg(windows)]
 fn answer(patience: Duration) -> Option<Spot> {
     let mut seen = None;
-    let start = std::time::Instant::now();
-    while start.elapsed() < patience {
+    while u128::from(now().saturating_sub(ASKED.load(Ordering::Relaxed))) < patience.as_millis() {
         // Opened only after a copy, so the game never finds it taken.
         if seen.replace(clipboard::count()) != Some(clipboard::count()) {
             match clipboard::text() {
@@ -247,7 +293,7 @@ fn answer(patience: Duration) -> Option<Spot> {
 
 #[cfg(not(windows))]
 pub fn ask(_ready: impl Fn()) -> Result<Option<Spot>, &'static str> {
-    Err("Type /showlocation in the game's chat; the hotkey only works on Windows.")
+    Err("Switch exact position on in the MAP tab and type /showlocation: this hotkey needs Windows")
 }
 
 #[cfg(test)]
@@ -283,7 +329,7 @@ mod tests {
     #[test]
     fn clipboard_comes_back_as_it_was() {
         use super::clipboard::{restore, save, text, write};
-        use super::{COMMAND, answer};
+        use super::{ASKED, COMMAND, Ordering, answer, now};
         use clipboard_win::{Clipboard, formats::CF_DIB, raw};
         use windows_sys::Win32::System::StationsAndDesktops::{
             CreateWindowStationW, SetProcessWindowStation,
@@ -328,6 +374,7 @@ mod tests {
         // The hotkey's wait: the game's line counts, nothing or something else doesn't.
         let wait = |copied: Option<&'static str>| {
             assert!(write(COMMAND));
+            ASKED.store(now(), Ordering::Relaxed);
             let game = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
                 copied.is_none_or(write)

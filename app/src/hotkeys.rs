@@ -1,5 +1,6 @@
 //! Hotkeys through Raw Input on Windows: keys ("Ctrl+Shift+Y") and middle/side mouse buttons
-//! ("Alt+Mouse4"), seen on a hidden message-only window (RIDEV_INPUTSINK).
+//! ("Alt+Mouse4"), seen on a hidden message-only window (RIDEV_INPUTSINK), and buttons and hats of
+//! joysticks, throttles and gamepads ("Joy:231D:0200:1:B5:VKB Gladiator", `sticks.rs`).
 //!
 //! Not RegisterHotKey (the global-shortcut plugin, still used elsewhere): games commonly register
 //! their own keyboard Raw Input with RIDEV_NOHOTKEYS, which turns every RegisterHotKey hotkey
@@ -17,7 +18,69 @@ pub enum Input {
     /// 3 middle, 4 back, 5 forward.
     Mouse(u8),
     /// Set 1 scan code; `e0` for the extended keys (arrows, Insert, NumpadEnter, ...).
-    Key { scan: u16, e0: bool },
+    Key {
+        scan: u16,
+        e0: bool,
+    },
+    Stick(Stick),
+}
+
+/// A button or hat direction of one controller.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stick {
+    pub vendor: u16,
+    pub product: u16,
+    /// Of several of the same model, which one, from 1.
+    pub nth: u8,
+    pub control: Control,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control {
+    /// From 1, as Windows and the game count them.
+    Button(u16),
+    /// Which hat, from 1, and the direction: 0 up, 1 right, 2 down, 3 left.
+    Hat(u8, u8),
+}
+
+const WAYS: [&str; 4] = ["u", "r", "d", "l"];
+
+/// Lowercase "joy:231d:0200:1:b5:its name" or "…:h1u:…". The name is only for people.
+fn stick(name: &str) -> Option<Stick> {
+    let mut parts = name.strip_prefix("joy:")?.splitn(5, ':');
+    let mut hex = || u16::from_str_radix(parts.next()?, 16).ok();
+    let (vendor, product) = (hex()?, hex()?);
+    let nth = parts.next()?.parse().ok()?;
+    let control = parts.next()?;
+    let control = if let Some(button) = control.strip_prefix('b') {
+        Control::Button(button.parse().ok()?)
+    } else {
+        let hat = control.strip_prefix('h')?;
+        let way = WAYS.iter().position(|way| hat.ends_with(way))?;
+        Control::Hat(hat[..hat.len() - 1].parse().ok()?, way as u8)
+    };
+    Some(Stick {
+        vendor,
+        product,
+        nth,
+        control,
+    })
+}
+
+/// The way `stick` reads it back.
+#[cfg(windows)]
+fn written(stick: Stick, name: &str) -> String {
+    let Stick {
+        vendor,
+        product,
+        nth,
+        control,
+    } = stick;
+    let control = match control {
+        Control::Button(button) => format!("B{button}"),
+        Control::Hat(hat, way) => format!("H{hat}{}", WAYS[way as usize].to_uppercase()),
+    };
+    format!("Joy:{vendor:04X}:{product:04X}:{nth}:{control}:{name}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +127,7 @@ fn named(name: &str) -> Option<Input> {
         "mouse4" => return Some(Input::Mouse(4)),
         "mouse5" => return Some(Input::Mouse(5)),
         _ if !cfg!(windows) => return None,
+        _ if name.starts_with("joy:") => return stick(name).map(Input::Stick),
         _ => {}
     }
     // KeyboardEvent.code, with or without its Key/Digit prefix ("KeyY" and "Y" alike).
@@ -197,36 +261,42 @@ pub fn set(bindings: Vec<Binding>, _on_input: fn(Hotkey, bool)) -> Result<(), &'
     if bindings.is_empty() {
         Ok(())
     } else {
-        Err("mouse hotkeys only work on Windows")
+        Err("mouse and joystick hotkeys only work on Windows")
     }
 }
 
 #[cfg(not(windows))]
-pub fn pause(_paused: bool) {}
+pub fn pause(_paused: bool, _on_stick: fn(String)) {}
 
 #[cfg(windows)]
 mod raw {
-    use super::{Binding, Input};
-    use crate::state::Hotkey;
+    use super::{Binding, Input, written};
+    use crate::{state::Hotkey, sticks};
     use std::sync::{
         Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     };
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST},
+        },
         UI::{
             Input::{
                 GetRawInputData,
                 KeyboardAndMouse::{
-                    GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+                    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CONTROL, VK_LWIN,
+                    VK_MENU, VK_RWIN, VK_SHIFT,
                 },
                 RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK,
                 RIM_TYPEKEYBOARD, RIM_TYPEMOUSE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
-                RegisterClassW, WM_INPUT, WNDCLASSW,
+                CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GIDC_REMOVAL,
+                GetMessageW, HWND_MESSAGE, MSG, PostMessageW, RegisterClassW, WM_APP, WM_INPUT,
+                WM_INPUT_DEVICE_CHANGE, WNDCLASSW,
             },
         },
     };
@@ -242,8 +312,15 @@ mod raw {
     static ON_INPUT: OnceLock<fn(Hotkey, bool)> = OnceLock::new();
     static PAUSED: AtomicBool = AtomicBool::new(false);
     static STARTED: OnceLock<()> = OnceLock::new();
-    /// Keys held down, so auto-repeat fires a hotkey once per press.
-    static DOWN: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+    /// The window that hears it all, once it is there.
+    static WINDOW: AtomicIsize = AtomicIsize::new(0);
+    /// Hears the stick buttons pressed while Settings records: a page can't see those itself.
+    static ON_STICK: OnceLock<fn(String)> = OnceLock::new();
+    /// Keys held down and when each was last heard, so auto-repeat fires a hotkey once per press.
+    static DOWN: Mutex<Vec<(Input, Instant)>> = Mutex::new(Vec::new());
+    /// A held key repeats well within this (Windows' longest wait is 1 s). Silent for longer, its release went unheard
+    /// (behind a UAC prompt, on the lock screen), and what comes next is a new press.
+    const REPEATS: Duration = Duration::from_millis(1500);
     /// What is held down to talk on the radio.
     static TALKING: Mutex<Option<(Input, Hotkey)>> = Mutex::new(None);
 
@@ -255,19 +332,43 @@ mod raw {
         *BINDINGS.lock().expect("hotkey bindings") = bindings;
         let _ = ON_INPUT.set(on_input);
         if any {
-            STARTED.get_or_init(|| {
-                std::thread::spawn(run);
-            });
+            start();
         }
+        look_for_sticks();
         Ok(())
     }
 
-    /// Off while Settings records a hotkey, so the recorder's press doesn't also fire one.
-    pub fn pause(paused: bool) {
+    fn start() {
+        STARTED.get_or_init(|| {
+            std::thread::spawn(run);
+        });
+    }
+
+    /// Has the input thread start or stop hearing sticks, as needed now.
+    fn look_for_sticks() {
+        let window = WINDOW.load(Ordering::Acquire);
+        if window != 0 {
+            // SAFETY: our own window, which lives as long as the app.
+            unsafe { PostMessageW(window as HWND, WM_APP, 0, 0) };
+        }
+    }
+
+    fn sticks_wanted() -> bool {
+        let bound = |binding: &Binding| matches!(binding.input, Input::Stick(_));
+        PAUSED.load(Ordering::Relaxed)
+            || BINDINGS.lock().expect("hotkey bindings").iter().any(bound)
+    }
+
+    /// Off while Settings records a hotkey, so the recorder's press doesn't also fire one. Stick buttons
+    /// pressed meanwhile go to `on_stick`, written as a hotkey.
+    pub fn pause(paused: bool, on_stick: fn(String)) {
+        let _ = ON_STICK.set(on_stick);
         PAUSED.store(paused, Ordering::Relaxed);
         if paused {
             stop_talking(None);
+            start();
         }
+        look_for_sticks();
     }
 
     /// Ends push-to-talk when `released` is what held it, or whatever did for `None`: an open
@@ -288,6 +389,8 @@ mod raw {
         // SAFETY: a message-only window that receives mouse and keyboard Raw Input from
         // anywhere (RIDEV_INPUTSINK), with its message loop on this thread.
         unsafe {
+            // A game busy on every core would otherwise have the keys wait for their turn.
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             let module = GetModuleHandleW(std::ptr::null());
             let mut window_class: WNDCLASSW = std::mem::zeroed();
             window_class.lpfnWndProc = Some(procedure);
@@ -325,6 +428,8 @@ mod raw {
                 eprintln!("hotkeys: Raw Input registration failed");
                 return;
             }
+            WINDOW.store(window as isize, Ordering::Release);
+            sticks::listen(window, sticks_wanted());
             let mut message: MSG = std::mem::zeroed();
             while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                 DispatchMessageW(&message);
@@ -338,21 +443,50 @@ mod raw {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if message == WM_INPUT {
-            let mut input: RAWINPUT = unsafe { std::mem::zeroed() };
-            let mut size = size_of::<RAWINPUT>() as u32;
-            // SAFETY: lparam is the HRAWINPUT of this WM_INPUT; mouse and keyboard input fit RAWINPUT.
+        if message == WM_APP {
+            sticks::listen(window, sticks_wanted());
+        } else if message == WM_INPUT_DEVICE_CHANGE {
+            match wparam as u32 {
+                GIDC_ARRIVAL => sticks::arrived(),
+                GIDC_REMOVAL => {
+                    for stick in sticks::gone(lparam as usize) {
+                        stop_talking(Some(Input::Stick(stick)));
+                    }
+                }
+                _ => {}
+            }
+        } else if message == WM_INPUT {
+            // Room for a controller's report, which is longer than what mice and keyboards send.
+            let mut buffer = [0u64; 128];
+            const { assert!(size_of::<RAWINPUT>() <= 1024 && align_of::<RAWINPUT>() <= 8) };
+            let mut size = size_of_val(&buffer) as u32;
+            // SAFETY: lparam is the HRAWINPUT of this WM_INPUT; what doesn't fit isn't written.
             let read = unsafe {
                 GetRawInputData(
                     lparam as _,
                     RID_INPUT,
-                    (&raw mut input).cast(),
+                    buffer.as_mut_ptr().cast(),
                     &mut size,
                     size_of::<RAWINPUTHEADER>() as u32,
                 )
             };
             if read != u32::MAX {
-                for (input, down) in changed(&input) {
+                // SAFETY: zeroed or filled by Windows, aligned and large enough (asserted above).
+                let input = unsafe { &*buffer.as_ptr().cast::<RAWINPUT>() };
+                let mut changes = changed(input);
+                for change in sticks::read(&buffer, read as usize) {
+                    changes.push((Input::Stick(change.stick), change.down));
+                    // In the first report a button may have been on all along (a throttle's switch), so
+                    // recording waits for it to change: a button box silent until now is heard on release.
+                    if PAUSED.load(Ordering::Relaxed)
+                        && !(change.first && change.down)
+                        && let Some(&on_stick) = ON_STICK.get()
+                    {
+                        let name = sticks::called(change.stick);
+                        on_stick(written(change.stick, &name));
+                    }
+                }
+                for (input, down) in changes {
                     if !down {
                         stop_talking(Some(input));
                     } else if !PAUSED.load(Ordering::Relaxed)
@@ -393,22 +527,48 @@ mod raw {
         }
         // SAFETY: dwType says the union holds keyboard data.
         let keyboard = unsafe { input.data.keyboard };
-        if keyboard.MakeCode == 0 || keyboard.MakeCode == 0xFF {
-            return Vec::new(); // fake keys some drivers send alongside real ones
-        }
-        let key = Input::Key {
-            scan: keyboard.MakeCode,
-            e0: keyboard.Flags & KEY_E0 != 0,
+        let Some(key) = key(keyboard.MakeCode, keyboard.Flags, keyboard.VKey) else {
+            return Vec::new();
         };
         let mut down = DOWN.lock().expect("keys down");
-        if keyboard.Flags & KEY_BREAK != 0 {
-            down.retain(|held| *held != key);
-            vec![(key, false)]
-        } else if down.contains(&key) {
-            Vec::new() // auto-repeat
+        pressed(
+            &mut down,
+            key,
+            keyboard.Flags & KEY_BREAK == 0,
+            Instant::now(),
+        )
+    }
+
+    /// Macro software and key remappers may name the key (`virtual_key`) without its scan code. `None` for the fake keys
+    /// some drivers send alongside real ones.
+    pub(super) fn key(scan: u16, flags: u16, virtual_key: u16) -> Option<Input> {
+        let (scan, e0) = if scan == 0 && (1..0xFF).contains(&virtual_key) {
+            // SAFETY: plain Win32 query.
+            let found = unsafe { MapVirtualKeyW(virtual_key.into(), MAPVK_VK_TO_VSC_EX) } as u16;
+            (found & 0xFF, found >> 8 == 0xE0)
         } else {
-            down.push(key);
-            vec![(key, true)]
+            (scan, flags & KEY_E0 != 0)
+        };
+        (scan != 0 && scan != 0xFF).then_some(Input::Key { scan, e0 })
+    }
+
+    /// What `key` going `down` (or up) at `now` means: nothing while it only repeats.
+    pub(super) fn pressed(
+        held: &mut Vec<(Input, Instant)>,
+        key: Input,
+        down: bool,
+        now: Instant,
+    ) -> Vec<(Input, bool)> {
+        let last = held.iter().find(|(own, _)| *own == key).map(|own| own.1);
+        held.retain(|(own, _)| *own != key);
+        if down {
+            held.push((key, now));
+        }
+        let repeats = last.is_some_and(|last| now.duration_since(last) < REPEATS);
+        if down && repeats {
+            Vec::new()
+        } else {
+            vec![(key, down)]
         }
     }
 
@@ -418,6 +578,7 @@ mod raw {
         state as u16 & 0x8000 != 0
     }
 
+    /// The hotkey for this, the one with the most modifiers first.
     fn matching(input: Input) -> Option<Hotkey> {
         let modifiers = [
             held(VK_CONTROL),
@@ -429,22 +590,23 @@ mod raw {
             .lock()
             .ok()?
             .iter()
-            .find(|binding| binding.input == input && fits(binding, modifiers))
+            .filter(|binding| binding.input == input && fits(binding, modifiers))
+            .min_by_key(|own| {
+                [own.ctrl, own.alt, own.shift, own.win]
+                    .iter()
+                    .filter(|on| !**on)
+                    .count()
+            })
             .map(|binding| binding.which)
     }
 
-    /// Hotkeys want exactly their modifiers. Push-to-talk works with more held too: players talk
-    /// while they sprint (Shift) or crouch (Ctrl).
+    /// More modifiers may be held than it asks for: players sprint and boost (Shift) or crouch (Ctrl) while they press it.
     pub(super) fn fits(binding: &Binding, held: [bool; 4]) -> bool {
         let wanted = [binding.ctrl, binding.alt, binding.shift, binding.win];
-        if matches!(binding.which, Hotkey::Radio(_)) {
-            wanted
-                .iter()
-                .zip(held)
-                .all(|(wanted, held)| held || !wanted)
-        } else {
-            wanted == held
-        }
+        wanted
+            .iter()
+            .zip(held)
+            .all(|(wanted, held)| held || !wanted)
     }
 }
 
@@ -473,13 +635,68 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn push_to_talk_ignores_extra_modifiers() {
+    fn stick_buttons_and_hats_read_back() {
+        for control in [
+            Control::Button(5),
+            Control::Button(128),
+            Control::Hat(1, 0),
+            Control::Hat(2, 3),
+        ] {
+            let own = Stick {
+                vendor: 0x231D,
+                product: 0x0200,
+                nth: 2,
+                control,
+            };
+            let binding = parse(
+                &format!("Shift+{}", written(own, "VKB Gladiator EVO")),
+                Hotkey::Chat,
+            )
+            .unwrap();
+            assert_eq!((binding.input, binding.shift), (Input::Stick(own), true));
+            assert!(
+                !raw::fits(&binding, [false; 4]) && raw::fits(&binding, [true, false, true, false])
+            );
+        }
+        for broken in [
+            "Joy:",
+            "Joy:231D:0200:1",
+            "Joy:231D:0200:1:X5:a",
+            "Joy:231D:0200:1:H:a",
+            "Joy:231D:0200:1:é:a",
+        ] {
+            assert!(parse(broken, Hotkey::Chat).is_none(), "{broken}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn extra_modifiers_are_ignored() {
         let sprinting = [false, false, true, false];
         let bare = parse("V", Hotkey::Radio(0)).unwrap();
         assert!(raw::fits(&bare, [false; 4]) && raw::fits(&bare, sprinting));
         let alt = parse("Alt+V", Hotkey::Radio(0)).unwrap();
         assert!(!raw::fits(&alt, sprinting) && raw::fits(&alt, [false, true, true, false]));
-        assert!(!raw::fits(&parse("V", Hotkey::Chat).unwrap(), sprinting));
+        assert!(raw::fits(&parse("F3", Hotkey::Locate).unwrap(), sprinting));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_missed_release_costs_no_press() {
+        use std::time::{Duration, Instant};
+        let f3 = raw::key(0x3D, 0, 0x72).unwrap();
+        assert_eq!(f3, parse("F3", Hotkey::Locate).unwrap().input);
+        assert_eq!(raw::key(0, 0, 0x72), Some(f3)); // only named, as macro software does
+        assert_eq!(raw::key(0, 0, 0xFF), None);
+        let mut held = Vec::new();
+        let start = Instant::now();
+        let mut at = |ms, down| {
+            let now = start + Duration::from_millis(ms);
+            raw::pressed(&mut held, f3, down, now) == [(f3, down)]
+        };
+        assert!(at(0, true) && !at(900, true) && !at(930, true)); // held down
+        assert!(at(5000, true)); // its release went unheard
+        assert!(at(5100, false) && at(5200, true));
     }
 
     /// Presses F24 for real (no keyboard has one): `cargo test -p starwing real_press -- --ignored`.
@@ -515,10 +732,10 @@ mod tests {
         assert_eq!(heard(), [talk, off]);
         // Recording a hotkey ends it, and the release that follows says nothing more.
         press(true);
-        pause(true);
+        pause(true, |_| {});
         press(false);
         assert_eq!(heard(), [talk, off]);
-        pause(false);
+        pause(false, |_| {});
         press(true);
         press(false);
         assert_eq!(heard(), [talk, off]);

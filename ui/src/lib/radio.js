@@ -14,6 +14,14 @@ export function rebound(hotkeys, key, value, id = null) {
   return next;
 }
 
+const WAYS = { U: 'UP', R: 'RIGHT', D: 'DOWN', L: 'LEFT' };
+
+/** A hotkey for people: "Alt+Joy:231D:0200:2:B5:VKB Gladiator" is "ALT+VKB GLADIATOR #2 BUTTON 5" (`written` in app/src/hotkeys.rs). */
+export const hotkeyText = (value) => (value ?? '').split('+').map((part) => {
+  const [, nth, button, hat, way, name] = part.match(/^joy:[^:]*:[^:]*:(\d+):(?:B(\d+)|H(\d+)([URDL])):(.*)$/i) ?? [];
+  return nth ? `${name}${nth > 1 ? ` #${nth}` : ''} ${button ? `BUTTON ${button}` : `HAT ${hat} ${WAYS[way.toUpperCase()]}`}` : part;
+}).join('+').toUpperCase();
+
 /** A code with its dash back, for reading out loud. */
 export const spoken = (code) => (/^[A-Z0-9]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
 
