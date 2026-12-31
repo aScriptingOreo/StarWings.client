@@ -102,6 +102,32 @@ impl Member {
         }
     }
 
+    /// Works a relayed snapshot into `previous`, the sections known so far.
+    fn read(
+        &mut self,
+        previous: Option<Arc<Sections>>,
+        snapshot: Option<&[u8]>,
+        full: Option<bool>,
+    ) {
+        self.sections = match (snapshot.and_then(game::split), full, previous) {
+            (Some(mut delta), Some(false), Some(previous)) => {
+                for (tag, bytes) in previous.iter() {
+                    delta.entry(*tag).or_insert_with(|| bytes.clone());
+                }
+                Some(Arc::new(delta))
+            }
+            // Only the summary changed.
+            (None, Some(false), previous) => previous,
+            // With nothing to merge into, a delta's own sections beat the bare summary.
+            (received, _, _) => received.map(Arc::new),
+        };
+        self.hud = self
+            .sections
+            .as_deref()
+            .and_then(|sections| HudTelemetry::from_snapshot(&game::join(sections)))
+            .map(Arc::new);
+    }
+
     pub fn hud(&self) -> Option<Arc<HudTelemetry>> {
         if !self.connected() {
             return None;
@@ -449,6 +475,22 @@ enum ServerMessage {
         #[serde(default)]
         full: Option<bool>,
     },
+    /// A reading for clients that asked with `StarWing-Lean: 1`: the rest of the row they have from the roster.
+    #[serde(rename_all = "camelCase")]
+    Delta {
+        member_id: String,
+        updated_at: Option<u64>,
+        /// Only where no snapshot says more.
+        #[serde(default)]
+        telemetry: Option<Reading>,
+        #[serde(default)]
+        full: Option<bool>,
+    },
+    /// Roster rows that changed since the roster (`StarWing-Lean: 1`), and the ids of those who left.
+    Members {
+        members: Vec<Member>,
+        gone: Vec<String>,
+    },
     Retry,
     #[serde(rename_all = "camelCase")]
     Presence {
@@ -527,6 +569,8 @@ struct Report {
     shard: bool,
     /// The server accepts `acceptedAt` on missions (`StarWing-Contracts: 1`).
     contracts: bool,
+    /// The server hands newcomers everyone's last state (`StarWing-Lean: 1`), so nobody resends theirs for them.
+    lean: bool,
     /// `None` until the server says; `Some(0)` means nobody else is listening.
     watchers: Option<u32>,
     presence: Option<Presence>,
@@ -611,6 +655,7 @@ struct Link {
     shard: bool,
     contracts: bool,
     comms: bool,
+    lean: bool,
 }
 
 async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connection> {
@@ -652,6 +697,9 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
     request
         .headers_mut()
         .insert("StarWing-Comms", "1".parse().expect("static header"));
+    request
+        .headers_mut()
+        .insert("StarWing-Lean", "1".parse().expect("static header"));
     // The server only grants the org view to admins and ops.
     request
         .headers_mut()
@@ -690,6 +738,7 @@ async fn connect(api: &Api, org_id: &str, token: &str) -> Result<Link, Connectio
                 shard: header("StarWing-Shard", "1"),
                 contracts: header("StarWing-Contracts", "1"),
                 comms: header("StarWing-Comms", "1"),
+                lean: header("StarWing-Lean", "1"),
             })
         }
         Ok(Err(tungstenite::Error::Http(response))) => Err(match response.status().as_u16() {
@@ -719,6 +768,7 @@ async fn drive(
         shard,
         contracts,
         comms,
+        lean,
     } = link;
     let mut view = WingView {
         connection: Connection::Connected,
@@ -745,6 +795,7 @@ async fn drive(
         perf,
         shard,
         contracts,
+        lean,
         ..Default::default()
     };
     output.send_replace(view.clone());
@@ -946,6 +997,32 @@ async fn send(socket: &mut Socket, message: Message) -> Result<(), Connection> {
         .map_err(|_| Connection::Offline)
 }
 
+/// Fits roster rows into the view: what they leave out or repeat stays as it was.
+fn take_over(members: &mut [Member], view: &WingView, report: &mut Report, quiet: bool) {
+    for member in members {
+        member.elsewhere = quiet;
+        if !member.connected {
+            continue;
+        }
+        let previous = view
+            .members
+            .iter()
+            .find(|row| row.member_id == member.member_id);
+        if let Some(row) = previous {
+            member.keep_intel(row);
+        }
+        if let Some(row) = previous.filter(|row| row.updated_at == member.updated_at) {
+            member.hud.clone_from(&row.hud);
+            member.sections.clone_from(&row.sections);
+            member.elsewhere = row.elsewhere;
+        }
+        if !report.lean && previous.is_none_or(|row| !row.connected) {
+            // Someone new is watching: give them the whole picture, not deltas.
+            report.retry = true;
+        }
+    }
+}
+
 fn receive(
     message: Option<Result<Message, tungstenite::Error>>,
     view: &mut WingView,
@@ -987,28 +1064,44 @@ fn receive(
     }
     match incoming.message {
         ServerMessage::Roster { mut members } => {
-            for member in &mut members {
-                member.elsewhere = quiet;
-            }
-            for member in members.iter_mut().filter(|member| member.connected) {
-                let previous = view
-                    .members
-                    .iter()
-                    .find(|row| row.member_id == member.member_id);
-                if let Some(row) = previous {
-                    member.keep_intel(row);
-                }
-                if let Some(row) = previous.filter(|row| row.updated_at == member.updated_at) {
-                    member.hud.clone_from(&row.hud);
-                    member.sections.clone_from(&row.sections);
-                    member.elsewhere = row.elsewhere;
-                }
-                if previous.is_none_or(|row| !row.connected) {
-                    // Someone new is watching: give them the whole picture, not deltas.
-                    report.retry = true;
-                }
-            }
+            take_over(&mut members, view, report, quiet);
             view.members = members;
+        }
+        ServerMessage::Members { mut members, gone } => {
+            take_over(&mut members, view, report, quiet);
+            view.members.retain(|row| !gone.contains(&row.member_id));
+            for member in members {
+                match view
+                    .members
+                    .iter_mut()
+                    .find(|row| row.member_id == member.member_id)
+                {
+                    Some(row) => *row = member,
+                    None => view.members.push(member),
+                }
+            }
+            // The server's order; stable, so equal names stay put.
+            view.members
+                .sort_by_cached_key(|row| row.display_name.to_ascii_lowercase());
+        }
+        ServerMessage::Delta {
+            member_id,
+            updated_at,
+            telemetry,
+            full,
+        } => {
+            if let Some(row) = view
+                .members
+                .iter_mut()
+                .find(|row| row.member_id == member_id)
+            {
+                let previous = row.sections.take();
+                row.read(previous, snapshot.as_deref(), full);
+                row.connected = true;
+                row.updated_at = updated_at;
+                row.telemetry = telemetry;
+                row.elsewhere = quiet;
+            }
         }
         ServerMessage::Reading { mut member, full } => {
             if let Some(row) = view
@@ -1016,24 +1109,7 @@ fn receive(
                 .iter_mut()
                 .find(|row| row.member_id == member.member_id)
             {
-                let received = snapshot.as_deref().and_then(game::split);
-                member.sections = match (received, full, &row.sections) {
-                    (Some(mut delta), Some(false), Some(previous)) => {
-                        for (tag, bytes) in previous.iter() {
-                            delta.entry(*tag).or_insert_with(|| bytes.clone());
-                        }
-                        Some(Arc::new(delta))
-                    }
-                    // Only the summary changed.
-                    (None, Some(false), previous) => previous.clone(),
-                    // With nothing to merge into, a delta's own sections beat the bare summary.
-                    (received, _, _) => received.map(Arc::new),
-                };
-                member.hud = member
-                    .sections
-                    .as_deref()
-                    .and_then(|sections| HudTelemetry::from_snapshot(&game::join(sections)))
-                    .map(Arc::new);
+                member.read(row.sections.take(), snapshot.as_deref(), full);
                 member.keep_intel(row);
                 member.elsewhere = quiet;
                 *row = member;
@@ -1088,7 +1164,11 @@ fn receive(
             view.ready.insert(wing_id, check);
         }
         ServerMessage::Audience { watchers } => {
-            if watchers > 0 && report.watchers != Some(watchers) {
+            // Alone we sent nothing, so what the server has is old. Otherwise a lean one tells newcomers itself.
+            if watchers > 0
+                && report.watchers != Some(watchers)
+                && !(report.lean && report.watchers > Some(0))
+            {
                 report.retry = true;
             }
             report.watchers = Some(watchers);
@@ -1216,6 +1296,88 @@ mod tests {
         assert!(
             changes(&report, &moved).0,
             "older servers only relay full snapshots"
+        );
+    }
+
+    #[test]
+    fn a_lean_link_gets_everything_once_and_then_only_changes() {
+        use crate::game::wire::{ActorFrame, ActorVitals, Gauge, TelemetryStreamResponse};
+        use prost::Message as _;
+        let text = |value: Value| Some(Ok(Message::Text(value.to_string().into())));
+        let delta = |at: u64, full: bool, health: Option<f32>| {
+            let mut header = json!({ "v": 1, "type": "delta", "memberId": "kestrel", "updatedAt": at, "full": full });
+            let Some(current) = health else {
+                header["telemetry"] = Value::Null;
+                return Some(Ok(Message::Text(header.to_string().into())));
+            };
+            let snapshot = TelemetryStreamResponse {
+                actor: Some(ActorFrame {
+                    vitals: Some(ActorVitals {
+                        health: Some(Gauge { current, max: 100. }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let header = header.to_string();
+            let mut bytes = (header.len() as u16).to_le_bytes().to_vec();
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.extend_from_slice(&snapshot.encode_to_vec());
+            Some(Ok(Message::Binary(bytes.into())))
+        };
+        let row = |id: &str, name: &str, connected: bool, at: Option<u64>| {
+            json!({ "memberId": id, "displayName": name, "wingId": "w", "role": "member",
+                "connected": connected, "telemetry": null, "updatedAt": at })
+        };
+        let presence = json!({ "handle": "Kestrel", "geid": null, "shard": "pub_1", "jurisdiction": null, "armistice": null,
+            "monitored": null, "location": null, "qtDestination": null, "crewChannel": null });
+        let mut view = WingView::default();
+        let mut report = Report {
+            lean: true,
+            ..Default::default()
+        };
+        let mut get = |view: &mut WingView, message| receive(message, view, &mut report).unwrap();
+        let hp = |view: &WingView, at: usize| match view.members[at].hud().as_deref() {
+            Some(HudTelemetry::Actor(actor)) => actor.health,
+            _ => None,
+        };
+
+        let mut kestrel = row("kestrel", "Kestrel", true, Some(5));
+        kestrel["presence"] = presence;
+        get(
+            &mut view,
+            text(
+                json!({ "v": 1, "type": "roster", "members": [kestrel, row("vesper", "Vesper", true, None)] }),
+            ),
+        );
+        get(&mut view, delta(5, true, Some(80.)));
+        assert_eq!(hp(&view, 0), Some(80.));
+        // A row that changed keeps what its last reading said, one who left goes, one who came is sorted in.
+        get(
+            &mut view,
+            text(json!({ "v": 1, "type": "members", "gone": ["vesper"],
+                "members": [row("kestrel", "Kestrel", true, Some(5)), row("corvus", "corvus", true, None)] })),
+        );
+        let names: Vec<_> = view.members.iter().map(|row| &*row.display_name).collect();
+        assert_eq!(names, ["corvus", "Kestrel"]);
+        assert_eq!(hp(&view, 1), Some(80.));
+        get(&mut view, delta(6, false, Some(30.)));
+        assert_eq!(hp(&view, 1), Some(30.));
+        let shard = |view: &WingView| view.members[1].presence.clone().unwrap().shard;
+        assert_eq!(shard(&view).as_deref(), Some("pub_1"));
+        get(&mut view, delta(7, true, None));
+        assert!(view.members[1].hud().is_none() && view.members[1].connected());
+
+        // Newcomers get our state from the server; only after being alone it needs a fresh one.
+        let mut heard = |watchers: u32| {
+            let message = text(json!({ "v": 1, "type": "audience", "watchers": watchers }));
+            receive(message, &mut view, &mut report).unwrap();
+            std::mem::take(&mut report.retry)
+        };
+        assert_eq!(
+            [heard(0), heard(1), heard(2), heard(1), heard(0), heard(3)],
+            [false, true, false, false, false, true]
         );
     }
 

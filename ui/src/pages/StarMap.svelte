@@ -1691,7 +1691,7 @@
     margin-top: 4px;
     pointer-events: auto;
   }
-  .mine input {
+  .mine > input {
     flex: 1 0 100%;
     min-width: 0;
   }
