@@ -281,7 +281,7 @@ async function connect(id, link) {
   };
   // `?people` in the preview: others on every frequency, one of them talking.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('people')) {
-    members(id, link, { type: 'members', you: 0, members: ['Tester', 'Kilo', 'Vex', 'Marlowe', 'Hammerhead Actual', 'Juno', 'Rook', 'Sable'].map((name, slot) => ({ slot, name })) });
+    members(id, link, { type: 'members', you: 0, members: ['Tester', 'Kestrel', 'Vex', 'Marlowe', 'Hammerhead Actual', 'Juno', 'Rook', 'Sable'].map((name, slot) => ({ slot, name })) });
     links[id].talking = [2];
     return;
   }

@@ -73,6 +73,7 @@
   const SORTS = {
     power: ['Power', (a, b) => (strengthOf(b.id)?.power ?? -1) - (strengthOf(a.id)?.power ?? -1)],
     cargo: ['Cargo', (a, b) => (strengthOf(b.id)?.cargo ?? -1) - (strengthOf(a.id)?.cargo ?? -1)],
+    length: ['Length', (a, b) => (b.vehicle.size?.[1] ?? 0) - (a.vehicle.size?.[1] ?? 0)],
     count: ['How many', (a, b) => b.count - a.count],
     name: ['Name', (a, b) => a.vehicle.text.name.localeCompare(b.vehicle.text.name)],
   };

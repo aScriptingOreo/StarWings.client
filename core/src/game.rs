@@ -206,6 +206,7 @@ pub struct ActorHud {
     pub gravity: Option<f32>,
     pub pressure: Option<f32>,
     pub fix: Option<Fix>,
+    pub goal: Option<Goal>,
 }
 
 /// An estimated spot on a planet (`track.rs`): metres north and east of `place`, after `flown` metres.
@@ -215,6 +216,21 @@ pub struct Fix {
     pub north: f32,
     pub east: f32,
     pub flown: f32,
+}
+
+/// Where a player says they're headed: picked by hand on the map, told to wingmates.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Goal {
+    pub id: String,
+    pub name: String,
+}
+
+fn goal(actor: &ActorFrame) -> Option<Goal> {
+    let goal = actor.goal.as_ref()?;
+    Some(Goal {
+        id: goal.id.chars().take(100).collect(),
+        name: goal.name.chars().take(60).collect(),
+    })
 }
 
 fn fix(actor: &ActorFrame) -> Option<Fix> {
@@ -308,6 +324,7 @@ pub struct ShipHud {
     pub noise: Option<u32>,
     pub jump: Option<Jump>,
     pub fix: Option<Fix>,
+    pub goal: Option<Goal>,
 }
 
 impl HudTelemetry {
@@ -462,6 +479,7 @@ fn ship_hud(
             .and_then(|vehicle| model(&vehicle.class_name).or_else(|| model(&vehicle.name))),
         role: actor.and_then(role),
         fix: actor.and_then(fix),
+        goal: actor.and_then(goal),
         seat: actor
             .and_then(|actor| short_label(&actor.state.as_ref()?.seat_name.replace('_', " "))),
         speed: speed(flight),
@@ -633,6 +651,7 @@ fn actor_hud(actor: &ActorFrame, activity: Option<Locomotion>) -> ActorHud {
         gravity,
         pressure,
         fix: fix(actor),
+        goal: goal(actor),
         ..actor_hud_base(actor, activity)
     }
 }
@@ -725,6 +744,7 @@ pub struct GameState {
     pub accepted: bool,
     pub(crate) situation: Situation,
     track: crate::track::Track,
+    goal: Option<Goal>,
 }
 
 impl GameState {
@@ -736,6 +756,10 @@ impl GameState {
         let fix = self.track.update(&frame, now);
         if let Some(actor) = &mut frame.actor {
             actor.fix = fix;
+            actor.goal = self
+                .goal
+                .clone()
+                .map(|Goal { id, name }| wire::Goal { id, name });
         }
         let health_now = health(frame.actor.as_ref())
             .or_else(|| health(self.actor.as_ref().map(|(actor, _)| actor)));
@@ -919,10 +943,12 @@ pub fn endpoint() -> String {
 
 /// Reads the game's feed with the passphrase from the game's options, reconnecting when it changes.
 /// `anchors`: exact places the player found out by hand; positions are worked out from the newest.
+/// `goals`: where they say they're headed.
 pub async fn collect(
     output: watch::Sender<GameState>,
     mut passphrase: watch::Receiver<String>,
     mut anchors: watch::Receiver<String>,
+    goals: watch::Receiver<Option<Goal>>,
 ) {
     let endpoint = endpoint();
     loop {
@@ -930,7 +956,7 @@ pub async fn collect(
         // The game refuses everything without one, and bursts of wrong ones lock out other tools.
         let changed = tokio::select! {
             changed = passphrase.changed() => changed,
-            () = follow(&endpoint, &key, &output, &mut anchors), if !key.is_empty() => Ok(()),
+            () = follow(&endpoint, &key, &output, &mut anchors, &goals), if !key.is_empty() => Ok(()),
         };
         if changed.is_err() {
             return;
@@ -944,6 +970,7 @@ pub(crate) async fn follow(
     passphrase: &str,
     output: &watch::Sender<GameState>,
     anchors: &mut watch::Receiver<String>,
+    goals: &watch::Receiver<Option<Goal>>,
 ) {
     let mut retry = Duration::from_secs(1);
     loop {
@@ -964,6 +991,7 @@ pub(crate) async fn follow(
                         if anchors.has_changed().unwrap_or(false) {
                             state.track.anchor(anchors.borrow_and_update().clone());
                         }
+                        state.goal.clone_from(&goals.borrow());
                         state.apply(frame, Instant::now());
                         state.raw = Some((raw, Instant::now()));
                         output.send_replace(state.clone());
@@ -1081,6 +1109,39 @@ pub(crate) mod tests {
         assert_eq!(ship(214.2, 1841., 47.3), ship(213.9, 1838., 46.8));
         assert_ne!(ship(214., 1840., 47.), ship(216., 1840., 47.));
         assert_ne!(ship(214., 1840., 47.), ship(214., 1860., 47.));
+    }
+
+    #[test]
+    fn wingmates_get_the_goal_you_set() {
+        let now = Instant::now();
+        let mut state = GameState {
+            goal: Some(Goal {
+                id: "stanton1_lorville".into(),
+                name: "Lorville".into(),
+            }),
+            ..Default::default()
+        };
+        let mut told = || {
+            let frame = TelemetryStreamResponse {
+                actor: Some(ActorFrame {
+                    state: Some(ActorState {
+                        locomotion: Locomotion::OnFoot as i32,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            state.apply(frame, now);
+            let sent = HudTelemetry::from_snapshot(&state.raw_snapshot(now).unwrap());
+            state.goal = None;
+            match sent {
+                Some(HudTelemetry::Actor(actor)) => actor.goal.map(|goal| goal.name),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(told().as_deref(), Some("Lorville"));
+        assert_eq!(told(), None);
     }
 
     #[test]

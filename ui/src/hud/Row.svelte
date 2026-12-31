@@ -25,7 +25,7 @@
   let pods = $derived(ship ? [['FLARE', hud.decoys], ['NOISE', hud.noise]].filter(([, left]) => left != null) : []);
   let bad = $derived(failing(hud, presence?.ping));
   const loud = (text) => plain(text ?? '').toUpperCase();
-  let place = $derived(presence?.qt ? `QT ${loud(presence.qt)}` : loud(presence?.place));
+  let place = $derived(presence?.qt ? `QT ${loud(presence.qt)}` : [presence?.place, hud.goal?.name].filter(Boolean).map(loud).join(' → '));
   const shade = (value) => (value == null ? GREY : level(value));
 </script>
 

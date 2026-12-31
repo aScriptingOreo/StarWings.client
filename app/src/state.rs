@@ -350,6 +350,7 @@ pub struct Core {
     game_log: watch::Sender<Option<PathBuf>>,
     passphrase: watch::Sender<String>,
     anchor: watch::Sender<String>,
+    goal: watch::Sender<Option<game::Goal>>,
     /// The last `/showlocation`.
     pub spot: Option<crate::spot::Spot>,
     /// The latest word on it: what to do, or what became of it.
@@ -445,7 +446,8 @@ impl Core {
         let (game_output, game) = watch::channel(game::GameState::default());
         let (passphrase, pass) = watch::channel(settings.passphrase.clone());
         let (anchor, anchors) = watch::channel(String::new());
-        runtime.spawn(game::collect(game_output, pass, anchors));
+        let (goal, goals) = watch::channel(None);
+        runtime.spawn(game::collect(game_output, pass, anchors, goals));
         let (log_output, log) = watch::channel(LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());
         runtime.spawn(gamelog::collect(log_output, chosen_log));
@@ -454,6 +456,7 @@ impl Core {
         let telemetry_setup = !settings.sharing();
         let mut core = Self {
             anchor,
+            goal,
             spot: None,
             spot_said: None,
             runtime,
@@ -968,6 +971,12 @@ impl Core {
         }
     }
 
+    /// Where you say you're headed; your wingmates see it.
+    pub fn set_goal(&self, goal: Option<game::Goal>) {
+        self.goal
+            .send_replace(goal.filter(|goal| goal.id.len() <= 100 && goal.name.len() <= 400));
+    }
+
     /// Starts your wing's chronometer (or the local one), or stops it if it's running.
     pub fn toggle_chrono(&mut self) {
         let wing_id = self.active_org().and_then(|org| org.wing_id.clone());
@@ -1440,8 +1449,8 @@ mod tests {
 
     fn row(connected: bool, in_game: bool) -> MemberView {
         MemberView {
-            member_id: "kilo".into(),
-            display_name: "Kilo".into(),
+            member_id: "kestrel".into(),
+            display_name: "Kestrel".into(),
             wing_id: None,
             connected,
             hud: in_game.then(|| std::sync::Arc::new(HudTelemetry::Actor(Default::default()))),

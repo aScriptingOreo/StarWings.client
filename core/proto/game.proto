@@ -189,6 +189,13 @@ message ActorFrame {
   ActorEnvironment environment = 3;
   // Ours, not the game's (core/src/track.rs); a number far from any the game uses.
   optional GroundFix fix = 1000;
+  optional Goal goal = 1001;
+}
+
+// Where the player says they're headed (NAVIGATE on the map): a place's id on our map, and what it's called.
+message Goal {
+  string id = 1;
+  string name = 2;
 }
 
 // Where you are on a planet, estimated: metres north and east of a named place, along the ground.

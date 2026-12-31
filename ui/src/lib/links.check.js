@@ -27,16 +27,16 @@ assert.deepEqual(pieces('bring [aegis gladius] and [nothing]', links), [
 ]);
 assert.deepEqual(pieces('plain', null), [{ text: 'plain' }]);
 
-const names = ['Kilo', 'Kilo Bobby', 'Kilo_2', 'Žan', '[RVN] Mako'];
+const names = ['Kestrel', 'Kestrel Bobby', 'Kestrel_2', 'Žan', '[LGA] Mako'];
 const called = (text) => mentions(text, names).map(({ name }) => name);
-assert.deepEqual(called('@kilo bobby and @Kilo, go'), ['Kilo Bobby', 'Kilo']);
-assert.deepEqual(called('@Kilo_2 @kilos me@kilo @žan! @[rvn] mako'), ['Kilo_2', 'Žan', '[RVN] Mako']);
-assert.deepEqual(calling('hey @ki', names), { at: 4, names: ['Kilo', 'Kilo Bobby', 'Kilo_2'] });
-assert.deepEqual(calling('@bob', names).names, ['Kilo Bobby']);
-assert.equal(calling('@Kilo ', names), null); // complete: Enter sends
-assert.equal(calling('@Kilo go now', names), null);
+assert.deepEqual(called('@kestrel bobby and @Kestrel, go'), ['Kestrel Bobby', 'Kestrel']);
+assert.deepEqual(called('@Kestrel_2 @kestrels me@kestrel @žan! @[lga] mako'), ['Kestrel_2', 'Žan', '[LGA] Mako']);
+assert.deepEqual(calling('hey @ke', names), { at: 4, names: ['Kestrel', 'Kestrel Bobby', 'Kestrel_2'] });
+assert.deepEqual(calling('@bob', names).names, ['Kestrel Bobby']);
+assert.equal(calling('@Kestrel ', names), null); // complete: Enter sends
+assert.equal(calling('@Kestrel go now', names), null);
 assert.equal(calling('no', names), null);
-assert.deepEqual(pieces('@KILO take [aegis gladius]', links, names), [
-  { text: '@Kilo', name: 'Kilo' }, { text: ' take ' }, { text: 'Aegis Gladius', link: links.get('aegis gladius') },
+assert.deepEqual(pieces('@KESTREL take [aegis gladius]', links, names), [
+  { text: '@Kestrel', name: 'Kestrel' }, { text: ' take ' }, { text: 'Aegis Gladius', link: links.get('aegis gladius') },
 ]);
 console.log('links ok');

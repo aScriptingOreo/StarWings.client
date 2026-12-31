@@ -5,7 +5,7 @@ const rows = supply(
   [
     { kind: 'need', state: 'open', item: 'Beryl', qty: 10, quality: 600 },
     { kind: 'need', state: 'done', item: 'Beryl', qty: 99 },
-    { kind: 'stock', item: 'beryl', qty: 4, quality: 700, author: 'Kilo' },
+    { kind: 'stock', item: 'beryl', qty: 4, quality: 700, author: 'Kestrel' },
     { kind: 'stock', item: 'Beryl', qty: 50, quality: 300, author: 'Rook' },
     { kind: 'stock', item: 'Gold', qty: 3 },
     { kind: 'request', state: 'open', item: 'bp_craft_a', qty: 1 },
@@ -13,7 +13,7 @@ const rows = supply(
   [{ item: 'Beryl', qty: 2, quality: 0, author: 'request' }],
 );
 assert.deepEqual(rows.map(({ item, need, have, short, quality, best, holders }) => [item, need, have, short, quality, best, holders]), [['Beryl', 12, 54, 6, 600, 700, 2], ['Gold', 0, 3, 0, 0, null, 1]]);
-assert.deepEqual(rows[0].stock.map((one) => [one.author, one.fits]), [['Kilo', true], ['Rook', false]]);
+assert.deepEqual(rows[0].stock.map((one) => [one.author, one.fits]), [['Kestrel', true], ['Rook', false]]);
 
 assert.deepEqual(totals([{ item: 'A', qty: 1 }, { item: 'B', qty: 5 }, { item: 'A', qty: 2 }], 'item'), [['B', 5], ['A', 3]]);
 assert.ok(mines('MISC Prospector') && mines('ARGO MOLE') && !mines('Rocket Pod') && !mines(null));

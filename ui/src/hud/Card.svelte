@@ -112,7 +112,8 @@
           {#if ship}
             {#each [['O2', ship.oxygen], ['FOOD', ship.hunger], ['WATER', ship.thirst]] as [kind, value] (kind)}<Readout label={kind} value={fixed(value)} color={value == null ? GREY : level(value)} />{/each}
           {/if}
-          <Readout label="QT" value={presence?.qt ? plain(presence.qt).toUpperCase() : '--'} color={presence?.qt ? 'var(--cyan)' : 'var(--grey)'} />
+          {#if hud?.goal && !presence?.qt}<Readout label="NAV" value={plain(hud.goal.name).toUpperCase()} />
+          {:else}<Readout label="QT" value={presence?.qt ? plain(presence.qt).toUpperCase() : '--'} color={presence?.qt ? 'var(--cyan)' : 'var(--grey)'} />{/if}
         </div>
       {/if}
       {#if children}<div class="extra">{@render children()}</div>{/if}

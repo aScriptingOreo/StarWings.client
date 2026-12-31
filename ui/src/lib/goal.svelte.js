@@ -27,6 +27,9 @@ export const goal = {
   stop: () => remember('goal', (target = null)),
 };
 
+/** Tells your wingmates where you're headed, or that you no longer are (an effect of the main window, App.svelte). */
+export const shareGoal = () => void call('set_goal', { goal: target && { id: target.id, name: target.name } });
+
 export const marking = {
   get waiting() {
     return waiting;

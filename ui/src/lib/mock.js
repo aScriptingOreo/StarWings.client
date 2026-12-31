@@ -85,7 +85,7 @@ if (new URLSearchParams(location.search).has('timers')) {
   localStorage.setItem('timers', JSON.stringify([{ id: 'r', name: 'Refinery: Quantanium', ends: Date.now() + 5_000_000 }, { id: 'c', name: 'Gladius claim', ends: Date.now() - 100_000 }]));
 }
 
-// `?fly`: you and Kilo out over Hurston, some way from Lorville.
+// `?fly`: you and Kestrel out over Hurston, some way from Lorville.
 const flying = new URLSearchParams(location.search).has('fly');
 const fly = (north, east, more) => (flying ? { fix: { place: 'Stanton1_Lorville', north, east, flown: Math.hypot(north, east) }, ...more } : {});
 
@@ -108,23 +108,23 @@ export function mock() {
     pairing: null,
     message: null,
     session: {
-      name: 'zeOreo',
-      organizations: [{ orgId: 'o1', memberId: 'me', name: 'Raven Corp.', role: 'admin', wingId: 'w1', wingName: 'Helldivers' }],
+      name: 'Vesper',
+      organizations: [{ orgId: 'o1', memberId: 'me', name: 'Legio Aquila', role: 'admin', wingId: 'w1', wingName: 'Lancers' }],
     },
-    activeOrg: { orgId: 'o1', memberId: 'me', name: 'Raven Corp.', role: 'admin', wingId: 'w1', wingName: 'Helldivers' },
+    activeOrg: { orgId: 'o1', memberId: 'me', name: 'Legio Aquila', role: 'admin', wingId: 'w1', wingName: 'Lancers' },
     ownId: 'me',
     org: {
       you: { discordId: 'd-me', role: 'admin', wingId: 'w1' },
       wings: [
-        { id: 'w1', name: 'Helldivers', color: '#B45CFF' },
+        { id: 'w1', name: 'Lancers', color: '#B45CFF' },
         { id: 'w2', name: 'Night Owls', color: null },
       ],
       members: [
-        { memberId: 'me', discordId: 'd-me', displayName: 'zeOreo', wingId: 'w1', role: 'admin' },
-        { memberId: 'kilo', discordId: 'd-kilo', displayName: 'Kilo', wingId: 'w1', role: 'ops' },
-        { memberId: 'gunner', discordId: 'd-gunner', displayName: 'Remlco', wingId: 'w1', role: 'member' },
-        { memberId: 'walker', discordId: 'd-walker', displayName: 'MichaelVital', wingId: 'w2', role: 'commander' },
-        { memberId: 'idle', discordId: 'd-idle', displayName: 'Meistermind', wingId: null, role: 'member' },
+        { memberId: 'me', discordId: 'd-me', displayName: 'Vesper', wingId: 'w1', role: 'admin' },
+        { memberId: 'kestrel', discordId: 'd-kestrel', displayName: 'Kestrel', wingId: 'w1', role: 'ops' },
+        { memberId: 'gunner', discordId: 'd-gunner', displayName: 'Lynx', wingId: 'w1', role: 'member' },
+        { memberId: 'walker', discordId: 'd-walker', displayName: 'Halcyon', wingId: 'w2', role: 'commander' },
+        { memberId: 'idle', discordId: 'd-idle', displayName: 'Corvus', wingId: null, role: 'member' },
       ],
     },
     orgLoading: false,
@@ -132,32 +132,32 @@ export function mock() {
       connection: 'connected',
       orgView: true,
       members: [
-        member('me', 'zeOreo', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
-        member('kilo', 'Kilo', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [60, 15], shields: 38, ...fly(65_000, 55_000, { heading: 215 }), ...(new URLSearchParams(location.search).has('jump') && { jump: { to: 'Stanton1_Lorville', eta: 102, left: 1.1e10 } }), annunciators: [['PWR', 1], ['THR', 5], ['COOL', 4]], powerOff: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { crew: 'corsair', placeCode: flying ? 'Stanton1_Lorville' : 'Orison_LOC', shard: flying || new URLSearchParams(location.search).has('crew') ? 'pub_use1b_13165946_110' : 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
-        member('gunner', 'Remlco', new URLSearchParams(location.search).has('crew') ? ship({ model: 'Drake Corsair', role: 'Gunner' }) : new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector', shieldFaces: [72], shields: 72 }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville', crew: 'corsair' }) }), // `?crew`: Kilo's gunner
-        member('walker', 'MichaelVital', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
-        member('idle', 'Meistermind', null, null, { wingId: null }),
+        member('me', 'Vesper', ship({ crewHealth: 100 }), 'Crusader', { presence: presence('Crusader', { qt: 'Mission beacon' }) }),
+        member('kestrel', 'Kestrel', ship({ model: 'Drake Corsair', hull: 18, shieldFaces: [60, 15], shields: 38, ...fly(65_000, 55_000, { heading: 215 }), ...(new URLSearchParams(location.search).has('jump') && { jump: { to: new URLSearchParams(location.search).get('jump') === 'beacon' ? null : 'Stanton1_Lorville', eta: 102, left: 1.1e10 } }), ...(new URLSearchParams(location.search).has('headed') && { goal: { id: 'stanton4_newbabbage', name: 'New Babbage' } }), annunciators: [['PWR', 1], ['THR', 5], ['COOL', 4]], powerOff: [], mode: 'NAV', speed: 1203, gear: null }), 'Orison', { presence: presence('Orison', { crew: 'corsair', placeCode: flying ? 'Stanton1_Lorville' : 'Orison_LOC', shard: flying || new URLSearchParams(location.search).has('crew') ? 'pub_use1b_13165946_110' : 'pub_euw1b_13165946_052', armistice: true, ping: 38, shardSince: new Date(Date.now() - 47 * 60_000).toISOString() }), missions: hauling('h1', 'Junior | <EM3>DIRECT</EM3> Small Haul | Port Tressler > Everus Harbor <EM4>[BP]*', 'Deliver 2/8 SCU of Waste to Everus Harbor'), stale: new URLSearchParams(location.search).has('stale') }),
+        member('gunner', 'Lynx', new URLSearchParams(location.search).has('crew') ? ship({ model: 'Drake Corsair', role: 'Gunner' }) : new URLSearchParams(location.search).has('miner') ? ship({ model: 'MISC Prospector', shieldFaces: [72], shields: 72 }) : actor({ activity: 'On foot', health: 64 }), 'Crusader', { presence: presence('Crusader', { placeCode: 'Stanton1_Lorville', crew: 'corsair' }) }), // `?crew`: Kestrel's gunner
+        member('walker', 'Halcyon', actor({ activity: 'EVA' }), 'Port Olisar', { wingId: 'w2', missions: hauling('h2', 'Member | Medium Haul | Seraphim Station > Everus Harbor [200 Rep]', null), presence: presence('Port Olisar', { placeCode: 'Stanton1_Lorville', ping: 245 }) }),
+        member('idle', 'Corvus', null, null, { wingId: null }),
       ],
       feed: [
         event('qt_arrived', 'Arrived at Crusader', 14),
         event('ship_kill', 'Destroyed Cutlass Black', 9),
         event('ship_lost', 'Drake Corsair destroyed by Raider', 4, 'Raider'),
         event('down', 'Incapacitated', 1),
-      ].map((event, index) => ({ memberId: ['me', 'kilo', 'kilo', 'walker'][index], also: index ? [] : ['gunner', 'walker'], event })),
+      ].map((event, index) => ({ memberId: ['me', 'kestrel', 'kestrel', 'walker'][index], also: index ? [] : ['gunner', 'walker'], event })),
       comms: true,
       clockOffset: 0,
       chronos: {
         org: { mode: 'countdown', running: false, anchor: 0, base: 0, target: 600_000, by: 'me' },
-        w1: { mode: 'countdown', running: true, anchor: Date.now(), base: 0, target: 95_000, by: 'kilo' },
+        w1: { mode: 'countdown', running: true, anchor: Date.now(), base: 0, target: 95_000, by: 'kestrel' },
         w2: { mode: 'stopwatch', running: true, anchor: Date.now() - 754_000, base: 0, target: null, by: 'walker' },
       },
       chat: [
-        { channel: 'wing', memberId: 'kilo', name: 'Kilo', wingId: 'w1', text: 'Corsair is toast, need a pickup at Orison', at: Date.now() - 4000 },
-        { channel: 'org', memberId: 'walker', name: 'MichaelVital', wingId: 'w2', text: '@zeOreo Night Owls holding at Port Olisar, @Kilo too', at: Date.now() - 2000 },
-        { channel: 'wing', memberId: 'me', name: 'zeOreo', wingId: 'w1', text: 'on my way in the [Aegis Gladius], bring a [P4-AR Rifle]', at: Date.now() - 500 },
+        { channel: 'wing', memberId: 'kestrel', name: 'Kestrel', wingId: 'w1', text: 'Corsair is toast, need a pickup at Orison', at: Date.now() - 4000 },
+        { channel: 'org', memberId: 'walker', name: 'Halcyon', wingId: 'w2', text: '@Vesper Night Owls holding at Port Olisar, @Kestrel too', at: Date.now() - 2000 },
+        { channel: 'wing', memberId: 'me', name: 'Vesper', wingId: 'w1', text: 'on my way in the [Aegis Gladius], bring a [P4-AR Rifle]', at: Date.now() - 500 },
       ],
       ready: {
-        w1: { id: 'r1', by: 'me', deadline: Date.now() + 25_000, answers: { me: true, kilo: false } },
+        w1: { id: 'r1', by: 'me', deadline: Date.now() + 25_000, answers: { me: true, kestrel: false } },
       },
     },
     local: {
@@ -224,7 +224,7 @@ export function mock() {
     overlayMode: new URLSearchParams(location.search).get('mode') ?? 'passive',
     chatFocus: 0,
     radio: { out: null, refused: false, channels: [
-      { id: 'w', name: 'Raven 1', on: true, state: 'on', people: [{ name: 'Kilo', talking: true, muted: false }, { name: 'Remlco', talking: false, muted: false }, { name: 'Vex', talking: false, muted: true }] },
+      { id: 'w', name: 'Lancer 1', on: true, state: 'on', people: [{ name: 'Kestrel', talking: true, muted: false }, { name: 'Lynx', talking: false, muted: false }, { name: 'Vex', talking: false, muted: true }] },
       { id: 'f', name: 'Hauling', on: true, state: 'on', people: [] },
     ] },
     telemetrySetup: new URLSearchParams(location.search).has('setup'),
@@ -290,7 +290,7 @@ export function fakeFrame() {
       flight: { state: fake.state, settings: fake.settings, instruments: { speed: wave(3000, 180, 420), hydrogen_fuel: 0.71, quantum_fuel: 0.44, altitude: wave(5000, 2300, 2500), radar_altitude: 412, vertical_speed: wave(2000, -8, 12), atmospheric_density: 1.12, heading: wave(9000, 10, 80), g_meter: { current: wave(1500, 0.8, 7), max: 8.2 }, boost: { engaged: false, output: 0, reserves: wave(4000, 0.3, 1), critical: false } } },
     } },
     weapons: { preset_name: 'All Weapons', settings: fake.guns, weapons: [{ ready: true }, { ready: true }, { ready: false }], countermeasures: [{ kind: 1, amount: 42 }, { kind: 2, amount: 3 }] },
-    actor: { vitals: { health: gauge(82), oxygen: gauge(98), hunger: gauge(44), thirst: gauge(18), body_temperature: { current: 36.7, max: 42 }, heart_rate: wave(1200, 88, 96), gravity: 1, pressure: 0.98, intoxication: 0 }, state: { locomotion: 3, crew_role: 1, seat_name: 'Pilot Seat', operator_mode: 2, uec_balance: 4_218_500, crime_stat: 0, player_name: 'zeOreo', location: { hierarchy: [{ display_name: 'Stanton' }, { display_name: 'Hurston' }, { display_name: 'Lorville' }], jurisdiction: { display_name: 'Hurston Dynamics' }, armistice: false } }, environment: { temperature: 31, radiation: 0, breathable: true } },
+    actor: { vitals: { health: gauge(82), oxygen: gauge(98), hunger: gauge(44), thirst: gauge(18), body_temperature: { current: 36.7, max: 42 }, heart_rate: wave(1200, 88, 96), gravity: 1, pressure: 0.98, intoxication: 0 }, state: { locomotion: 3, crew_role: 1, seat_name: 'Pilot Seat', operator_mode: 2, uec_balance: 4_218_500, crime_stat: 0, player_name: 'Vesper', location: { hierarchy: [{ display_name: 'Stanton' }, { display_name: 'Hurston' }, { display_name: 'Lorville' }], jurisdiction: { display_name: 'Hurston Dynamics' }, armistice: false } }, environment: { temperature: 31, radiation: 0, breathable: true } },
     turret: null,
     game: { state: 3, debug: { fps: 84, frame_time_ms: 11.9, main_thread_ms: 9.4, render_thread_ms: 7.7, gpu_ms: 11.2, vram: { used_mb: 9100, budget_mb: 11300 }, network: { ping_ms: 47, packet_loss_percent: 0 }, server: { fps: 27 }, shard_name: 'PUB US-EAST 110' } },
   };

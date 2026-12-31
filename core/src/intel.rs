@@ -158,8 +158,6 @@ impl Tracker {
                 let arriving = quantum.eta_seconds.is_some_and(|eta| eta <= ARRIVING);
                 self.travel = Some((destination.or(known), arriving));
             } else if let Some((destination, arrived)) = self.travel.take() {
-                // Dropped out on the way: nowhere near the start any more.
-                self.near = None;
                 let place = destination
                     .or_else(|| self.location.clone())
                     .filter(|_| arrived);
@@ -441,8 +439,8 @@ mod tests {
         assert_eq!(tick(&["Stanton"], 3, None), "Stanton", "deep space");
         assert_eq!(tick(&["Stanton"], TRAVELING, Some(90.)), "Yela");
         assert_eq!(tick(&["Stanton", "Stanton3"], TRAVELING, Some(40.)), "Yela");
-        // Ended early: the next jump starts somewhere unknown.
+        // Ended early: the next jump is drawn from the last place there was, better than from nowhere.
         assert_eq!(tick(&["Stanton"], 5, None), "Stanton");
-        assert_eq!(tick(&["Stanton"], TRAVELING, Some(60.)), "Stanton");
+        assert_eq!(tick(&["Stanton"], TRAVELING, Some(60.)), "Yela");
     }
 }

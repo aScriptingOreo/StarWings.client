@@ -220,13 +220,15 @@ impl Parser {
             self.intel.presence.location =
                 field(between(line, "Projected Start Location is ", " for route"));
         } else if line.contains("<Player Selected Quantum Target") {
+            // A bare number is a mission's beacon or another unnamed point.
             self.intel.presence.qt_destination =
-                field(between(line, "selected point ", " as their destination"));
+                field(between(line, "selected point ", " as their destination"))
+                    .filter(|point| !point.bytes().all(|byte| byte.is_ascii_digit()));
         } else if line.contains("<Quantum Drive Arrived - Arrived at Final Destination>") {
             if let Some(destination) = self.intel.presence.qt_destination.take() {
                 self.intel.presence.location = Some(destination);
-                self.intel.tally.jumps += 1;
             }
+            self.intel.tally.jumps += 1;
         } else if line.contains("<MissionEnded>") {
             if let Some(id) = between(line, "mission_id ", " ") {
                 self.intel.missions.retain(|mission| mission.id != id);

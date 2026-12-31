@@ -23,11 +23,11 @@ assert.deepEqual(watcher()(view({ hydrogen: 12 }), T).length, 1, 'low warns at o
 
 const at = (ms) => new Date(T + ms).toISOString();
 const feed = [
-  { memberId: 'kilo', event: { key: 'down:1', kind: 'down', at: at(59_000) } },
-  { memberId: 'kilo', event: { key: 'down:0', kind: 'down', at: at(-600_000) } },
+  { memberId: 'kestrel', event: { key: 'down:1', kind: 'down', at: at(59_000) } },
+  { memberId: 'kestrel', event: { key: 'down:0', kind: 'down', at: at(-600_000) } },
   { memberId: 'me', event: { key: 'down:1', kind: 'down', at: at(59_000) } },
 ];
-assert.deepEqual(texts(look(view({}, { feed }), T + 60_000, { nameOf: () => 'Kilo' })), ['KILO IS DOWN'], 'fresh, and not your own');
+assert.deepEqual(texts(look(view({}, { feed }), T + 60_000, { nameOf: () => 'Kestrel' })), ['KESTREL IS DOWN'], 'fresh, and not your own');
 assert.equal(look(view({}, { feed }), T + 61_000).length, 1, 'once');
 
 const spot = watcher();
@@ -43,12 +43,12 @@ assert.deepEqual(texts(look(view({}, { local: { missions } }), T + 90_000, { wan
 assert.deepEqual(watcher()(view({}, { local: { missions } }), T, { wanted }), [], 'already running at start');
 
 const orders = watcher();
-const rally = { id: 'o1', kind: 'RALLY', color: 'green', text: '', author: 'Kilo', at: T, where: 'Lorville' };
+const rally = { id: 'o1', kind: 'RALLY', color: 'green', text: '', author: 'Kestrel', at: T, where: 'Lorville' };
 const give = (list, now) => texts(orders(view({}), now, { orders: list }));
 assert.deepEqual([give(null, T), give([rally], T)].flat(), [], 'already up at start');
 const second = { ...rally, id: 'o2', kind: 'HOSTILE', text: '2 Cutlasses', at: T + 1000 };
 assert.deepEqual(give([rally, { ...second, where: undefined }], T + 1000), [], 'waits for the map');
-assert.deepEqual(give([rally, second], T + 2000), ['[Kilo] Hostile at Lorville: 2 Cutlasses']);
+assert.deepEqual(give([rally, second], T + 2000), ['[Kestrel] Hostile at Lorville: 2 Cutlasses']);
 assert.equal(give([rally, second], T + 2000 + SHOWN).length, 1, 'stays longer than a warning');
 assert.deepEqual(give([rally, second], T + 30_000), [], 'once');
 assert.deepEqual(give([rally, second, { ...rally, id: 'o3' }], T + 600_000), [], 'too old: the link was down');

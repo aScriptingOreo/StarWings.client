@@ -34,6 +34,7 @@ fn frame() -> TelemetryStreamResponse {
         }),
         actor: Some(ActorFrame {
             fix: None,
+            goal: None,
             vitals: Some(ActorVitals {
                 health: gauge(86.),
                 oxygen: gauge(34.),
@@ -294,6 +295,7 @@ async fn only_the_right_passphrase_is_accepted() {
     for (passphrase, taken) in [("wrong", false), ("late", false), ("right", true)] {
         let (output, mut seen) = tokio::sync::watch::channel(crate::game::GameState::default());
         let (_keep, mut anchors) = tokio::sync::watch::channel(String::new());
+        let (_kept, goals) = tokio::sync::watch::channel(None);
         let endpoint = format!("http://{address}");
         let verdict = async {
             loop {
@@ -306,7 +308,7 @@ async fn only_the_right_passphrase_is_accepted() {
         };
         let found = tokio::select! {
             found = verdict => found,
-            () = crate::game::follow(&endpoint, passphrase, &output, &mut anchors) => unreachable!(),
+            () = crate::game::follow(&endpoint, passphrase, &output, &mut anchors, &goals) => unreachable!(),
             () = tokio::time::sleep(Duration::from_secs(20)) => panic!("no answer for {passphrase}"),
         };
         assert_eq!(found, (taken, !taken), "{passphrase}");

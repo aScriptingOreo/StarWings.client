@@ -188,6 +188,7 @@ impl StarWing {
             game_output,
             passphrase,
             watch::channel(String::new()).1,
+            watch::channel(None).1,
         ));
         let (intel_output, intel) = watch::channel(gamelog::LogIntel::default());
         let (game_log, chosen_log) = watch::channel(settings.chosen_log());

@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "StarWing",
         "width": 900,
         "height": 640,
@@ -24,6 +25,7 @@
       },
       {
         "label": "overlay",
+        "create": false,
         "title": "StarWing HUD",
         "url": "index.html#overlay",
         "width": 420,

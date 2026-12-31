@@ -89,6 +89,11 @@ fn main() {
             let wayland = core.wayland;
             app.manage(Mutex::new(core));
             app.manage(Remote::new(&handle));
+            // Not by Tauri itself (`create` is off in tauri.conf.json): it would open them before this,
+            // and a page that calls a command before the state is there ends the app.
+            for window in &app.config().app.windows {
+                WebviewWindowBuilder::from_config(&handle, window)?.build()?;
+            }
             if let Some(overlay) = app.get_webview_window("overlay")
                 && wayland
             {
@@ -198,6 +203,7 @@ fn main() {
             set_overlay_mode,
             list_monitors,
             set_anchor,
+            set_goal,
             say_spot,
             comms,
             suspend_hotkeys,
@@ -1209,6 +1215,12 @@ fn share_radio(app: AppHandle, radio: serde_json::Value) {
 #[tauri::command]
 fn set_anchor(app: AppHandle, place: String) {
     with_core(&app, |core| core.set_anchor(place));
+}
+
+/// Where NAVIGATE leads you, for your wingmates to see; none when it's off.
+#[tauri::command]
+fn set_goal(app: AppHandle, goal: Option<starwing_core::game::Goal>) {
+    with_core(&app, |core| core.set_goal(goal));
 }
 
 /// What became of the last `spot`, for the overlay.

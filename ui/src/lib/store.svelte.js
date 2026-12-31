@@ -174,28 +174,28 @@ export async function orgBoard(change = null) {
   if (!import.meta.env.DEV) return null;
   const blank = { qty: 1, quality: null, place: null, note: null, ends: null, parts: null, targetId: null, target: null, takerId: null, taker: null, state: 'open' };
   if (!fakeBoard) {
-    const from = (author, entry, at = 0) => ({ ...blank, id: crypto.randomUUID(), authorId: author === 'Kilo' ? '2' : '3', author, at: Date.now() - at * 60_000, ...entry });
+    const from = (author, entry, at = 0) => ({ ...blank, id: crypto.randomUUID(), authorId: author === 'Kestrel' ? '2' : '3', author, at: Date.now() - at * 60_000, ...entry });
     fakeBoard = [
-      from('Kilo', { kind: 'request', item: 'bp_craft_gmni_rifle_ballistic_01', targetId: '1', target: 'zeOreo', quality: 600, note: 'need it for Friday' }, 40),
-      from('Remlco', { kind: 'request', item: 'bp_craft_kbar_ballisticcannon_s2', qty: 2, state: 'taken', takerId: '2', taker: 'Kilo' }, 200),
-      from('Kilo', { kind: 'need', item: 'Aslarite', qty: 24, quality: 600 }),
-      from('Remlco', { kind: 'stock', item: 'Aslarite', qty: 9, quality: 720, place: 'Area18' }),
-      { ...from('Kilo', { kind: 'stock', item: 'Aslarite', qty: 6, quality: 852, place: 'Everus Harbor' }), authorId: '1', author: 'zeOreo' },
-      { ...from('Kilo', { kind: 'stock', item: 'Iron', qty: 30, quality: 346 }), authorId: '1', author: 'zeOreo' },
-      from('Kilo', { kind: 'stock', item: 'Iron', qty: 12, quality: 971, place: 'CRU-L1' }),
-      from('Kilo', { kind: 'stock', item: 'Aslarite', qty: 40, quality: 310 }),
-      from('Remlco', { kind: 'stock', item: 'Tungsten', qty: 12 }),
-      from('Remlco', { kind: 'job', item: 'Quantanium', qty: 32, place: 'ARC-L1', ends: Date.now() + 5_000_000 }),
-      from('Kilo', { kind: 'job', item: 'Beryl', qty: 64, place: 'CRU-L1', ends: Date.now() - 100_000 }),
-      from('Kilo', { kind: 'route', item: 'Gold', qty: 96, place: '[["Gold","HDMS-Norgaard","TDD - Trade and Development Division - Area 18"]]' }, 90),
-      from('Kilo', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
-      from('Remlco', { kind: 'marker', item: 'stanton1@12.5,-30', note: 'RALLY' }, 2),
-      from('Kilo', { kind: 'note', item: 'stanton1_lorville', place: 'pub_use1b_13165946_110', note: 'Gate 3 is stuck shut, land at Teasa' }, 3000),
-      from('Remlco', { kind: 'note', item: 'stanton1@14,-34', place: 'pub_euw1b_13165946_052', note: 'Wrecked Caterpillar, still full of Titanium' }, 900),
-      { ...from('Kilo', { kind: 'note', item: 'stanton1@4,-22', note: 'Good spot for Hadanite by foot' }, 20_000), authorId: '1', author: 'zeOreo' },
+      from('Kestrel', { kind: 'request', item: 'bp_craft_gmni_rifle_ballistic_01', targetId: '1', target: 'Vesper', quality: 600, note: 'need it for Friday' }, 40),
+      from('Lynx', { kind: 'request', item: 'bp_craft_kbar_ballisticcannon_s2', qty: 2, state: 'taken', takerId: '2', taker: 'Kestrel' }, 200),
+      from('Kestrel', { kind: 'need', item: 'Aslarite', qty: 24, quality: 600 }),
+      from('Lynx', { kind: 'stock', item: 'Aslarite', qty: 9, quality: 720, place: 'Area18' }),
+      { ...from('Kestrel', { kind: 'stock', item: 'Aslarite', qty: 6, quality: 852, place: 'Everus Harbor' }), authorId: '1', author: 'Vesper' },
+      { ...from('Kestrel', { kind: 'stock', item: 'Iron', qty: 30, quality: 346 }), authorId: '1', author: 'Vesper' },
+      from('Kestrel', { kind: 'stock', item: 'Iron', qty: 12, quality: 971, place: 'CRU-L1' }),
+      from('Kestrel', { kind: 'stock', item: 'Aslarite', qty: 40, quality: 310 }),
+      from('Lynx', { kind: 'stock', item: 'Tungsten', qty: 12 }),
+      from('Lynx', { kind: 'job', item: 'Quantanium', qty: 32, place: 'ARC-L1', ends: Date.now() + 5_000_000 }),
+      from('Kestrel', { kind: 'job', item: 'Beryl', qty: 64, place: 'CRU-L1', ends: Date.now() - 100_000 }),
+      from('Kestrel', { kind: 'route', item: 'Gold', qty: 96, place: '[["Gold","HDMS-Norgaard","TDD - Trade and Development Division - Area 18"]]' }, 90),
+      from('Kestrel', { kind: 'marker', item: 'stanton1_lorville', note: 'HOSTILE 2 Cutlasses at the gate' }, 6),
+      from('Lynx', { kind: 'marker', item: 'stanton1@12.5,-30', note: 'RALLY' }, 2),
+      from('Kestrel', { kind: 'note', item: 'stanton1_lorville', place: 'pub_use1b_13165946_110', note: 'Gate 3 is stuck shut, land at Teasa' }, 3000),
+      from('Lynx', { kind: 'note', item: 'stanton1@14,-34', place: 'pub_euw1b_13165946_052', note: 'Wrecked Caterpillar, still full of Titanium' }, 900),
+      { ...from('Kestrel', { kind: 'note', item: 'stanton1@4,-22', note: 'Good spot for Hadanite by foot' }, 20_000), authorId: '1', author: 'Vesper' },
     ];
   }
-  if (change) fakeBoard = boardAfter({ you: '1', manage: true, entries: fakeBoard }, change, 'zeOreo').entries;
+  if (change) fakeBoard = boardAfter({ you: '1', manage: true, entries: fakeBoard }, change, 'Vesper').entries;
   return { you: '1', manage: true, entries: fakeBoard };
 }
 let fakeBoard = null;
@@ -210,18 +210,18 @@ export async function orgOps(change = null) {
   const hour = 3_600_000;
   const said = (id, name, answer, role = null, note = null) => ({ id, name, answer, role, note });
   fakeOps ??= {
-    you: '1', plans: true, manage: true, wings: [{ id: 'w1', name: 'Helldivers', color: '#B45CFF' }, { id: 'w2', name: 'Night Owls', color: null }],
+    you: '1', plans: true, manage: true, wings: [{ id: 'w1', name: 'Lancers', color: '#B45CFF' }, { id: 'w2', name: 'Night Owls', color: null }],
     ops: [
-      { id: 'op1', authorId: '1', author: 'zeOreo', title: 'Onyx facility run', kind: 'COMBAT', starts: Date.now() + 2.2 * hour, minutes: 120, place: 'Everus Harbor', state: 'planned',
+      { id: 'op1', authorId: '1', author: 'Vesper', title: 'Onyx facility run', kind: 'COMBAT', starts: Date.now() + 2.2 * hour, minutes: 120, place: 'Everus Harbor', state: 'planned',
         brief: 'Meet at the hangars, load two Cutlasses.\nBring medpens and a P4. Nobody goes in alone.',
         roles: [{ name: 'Assault', slots: 4 }, { name: 'Medic', slots: 1 }, { name: 'Pilot', slots: 2 }],
         steps: [{ text: 'Form up at Everus Harbor', wingId: null, done: true }, { text: 'Clear the landing pads', wingId: 'w2', done: false }, { text: 'Hold the lab until the data is out', wingId: 'w1', done: false }],
-        answers: [said('2', 'Kilo', 'going', 'Pilot'), said('3', 'Remlco', 'going', 'Medic', '10 minutes late'), said('4', 'MichaelVital', 'maybe')] },
-      { id: 'op2', authorId: '2', author: 'Kilo', title: 'Aslarite for the rifles', kind: 'MINING', starts: Date.now() + 26 * hour, minutes: 180, place: 'ARC-L1', state: 'planned', brief: 'We are 15 SCU short.', roles: [{ name: 'Prospector', slots: 4 }], steps: [], answers: [said('1', 'zeOreo', 'going', 'Prospector')] },
-      { id: 'op3', authorId: '2', author: 'Kilo', title: 'Bunker training', kind: 'TRAINING', starts: Date.now() - 30 * hour, minutes: 60, place: null, state: 'done', brief: null, roles: [], steps: [], answers: [said('3', 'Remlco', 'going')] },
+        answers: [said('2', 'Kestrel', 'going', 'Pilot'), said('3', 'Lynx', 'going', 'Medic', '10 minutes late'), said('4', 'Halcyon', 'maybe')] },
+      { id: 'op2', authorId: '2', author: 'Kestrel', title: 'Aslarite for the rifles', kind: 'MINING', starts: Date.now() + 26 * hour, minutes: 180, place: 'ARC-L1', state: 'planned', brief: 'We are 15 SCU short.', roles: [{ name: 'Prospector', slots: 4 }], steps: [], answers: [said('1', 'Vesper', 'going', 'Prospector')] },
+      { id: 'op3', authorId: '2', author: 'Kestrel', title: 'Bunker training', kind: 'TRAINING', starts: Date.now() - 30 * hour, minutes: 60, place: null, state: 'done', brief: null, roles: [], steps: [], answers: [said('3', 'Lynx', 'going')] },
     ],
   };
-  if (change) fakeOps = opsAfter(fakeOps, change, 'zeOreo');
+  if (change) fakeOps = opsAfter(fakeOps, change, 'Vesper');
   return fakeOps;
 }
 let fakeOps = null;
@@ -358,7 +358,7 @@ export function nameOf(wing, memberId) {
 export async function orgRadio(change = null) {
   if (backed) return (await invoke('org_radio', { change })) ?? null;
   if (!import.meta.env.DEV || !new URLSearchParams(location.search).has('wings')) return null;
-  fakeRadio ??= [{ id: 'w1', name: 'Helldivers', code: 'HELLDVRS' }, { id: 'w2', name: 'Night Owls', code: null }];
+  fakeRadio ??= [{ id: 'w1', name: 'Lancers', code: 'LNCR4417' }, { id: 'w2', name: 'Night Owls', code: null }];
   if (change) fakeRadio = fakeRadio.map((wing) => (wing.id === change.wingId ? { ...wing, code: change.code } : wing));
   return { manage: true, wing: 'w1', wings: fakeRadio };
 }

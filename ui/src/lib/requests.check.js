@@ -3,7 +3,7 @@ import { covered, requestState } from './requests.js';
 
 assert.equal(requestState({ state: 'open', targetId: '1', target: 'Me' }, '1')[1], 'WAITING FOR YOU');
 assert.equal(requestState({ state: 'open', targetId: null }, '1')[1], 'OPEN TO ANYONE');
-assert.equal(requestState({ state: 'taken', takerId: '2', taker: 'Kilo' }, '1')[1], 'Kilo IS ON IT');
+assert.equal(requestState({ state: 'taken', takerId: '2', taker: 'Kestrel' }, '1')[1], 'Kestrel IS ON IT');
 assert.equal(requestState({ state: 'done', taker: null }, '1')[1], 'DELIVERED');
 
 const part = (name, quantity, quality) => ({ text: { name }, quantity, quality });

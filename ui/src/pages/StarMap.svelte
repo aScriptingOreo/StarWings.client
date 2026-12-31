@@ -555,16 +555,22 @@
       const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: plain(one.presence?.place ?? ''), hud: one.hud, ship, place, crew: one.presence?.crew, shard: one.presence?.shard, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
       const jump = ship?.jump;
       // Their own app names where the jump began; up to v0.1.14 it says the system, then what this window saw counts.
-      const before = place && place.kind !== 'star' ? place : locate(map, origins.get(id));
-      const to = jump && resolve(map, jump.to ?? one.presence?.qtCode, { system: before?.system });
-      if (!to) {
-        if (!jump && place && place.kind !== 'star') origins.set(id, place.id);
+      const known = heard.get(id);
+      if (!jump) {
+        // Out of the seat mid-jump the game says no more of the ship: the last word stands until it's due.
+        if (!ship && place?.kind === 'star' && known && Date.now() - known.at < known.jump.eta * 1000) return { ...pilot, ...known };
+        heard.delete(id);
+        if (place && place.kind !== 'star') origins.set(id, place.id);
         return pilot;
       }
-      const known = heard.get(id)?.jump;
-      if (known?.eta !== jump.eta || known?.left !== jump.left) heard.set(id, { jump, at: Date.now() });
+      const before = place && place.kind !== 'star' ? place : locate(map, origins.get(id));
+      // The game names only places on its own map: none for a mission's beacon or a party member.
+      const to = resolve(map, jump.to ?? one.presence?.qtCode, { system: before?.system });
+      const news = !known || known.jump.eta !== jump.eta || known.jump.left !== jump.left;
       // Seen only once they were under way: no line, just the ship at its destination.
-      return { ...pilot, to, from: before && before.system === to.system && before.id !== to.id ? before : null, ...heard.get(id) };
+      const flight = { jump, at: news ? Date.now() : known.at, ship, place: before ?? place, to, from: to && before && before.system === to.system && before.id !== to.id ? before : null };
+      heard.set(id, flight);
+      return { ...pilot, ...flight };
     });
   });
   // Everyone linked, by wing, in the list on the left; also those the map has no spot for.
@@ -592,12 +598,26 @@
     return project(camera, here.map((value, axis) => value + (to[axis] - value) * share));
   }
   let flying = $derived(flyers.find((pilot) => pilot.own));
+  /** What a card adds under someone: a jump the game doesn't name the end of, and where they say they're headed. */
+  const adds = (pilot, to) => [
+    ...(pilot.jump && !pilot.to ? [{ text: '→ Unmarked point', eta: running(pilot.jump, time.now - pilot.at).eta }] : []),
+    ...(pilot.hud?.goal && !pilot.own && pilot.hud.goal.id !== to?.id ? [{ nav: true, text: plain(pilot.hud.goal.name) }] : []),
+  ];
+  // Where your wingmates say they're headed: a faint line there.
+  let headed = $derived(
+    pilots.flatMap((pilot) => {
+      const goal = !pilot.own && pilot.hud?.goal && locate(map, pilot.hud.goal.id);
+      if (!goal || goal.system !== system || goal.id === pilot.to?.id || pilot.away) return [];
+      const start = flyers.find(({ people }) => people.some(({ id }) => id === pilot.id)) ?? (!pilot.to && pilot.place && (!pilot.place.radius || pilot.jump) ? pinAt(pilot.place) : null);
+      return start ? [{ id: pilot.id, start, end: pinAt(goal) }] : [];
+    }),
+  );
   // Everyone else, one mark per place, their ships under it.
   let mates = $derived.by(() => {
     const at = new Map();
     for (const pilot of ships) {
       // A log that only named the body is no position: not drawn.
-      const spot = !pilot.to && pilot.place && !pilot.place.radius && !pilot.place.loose && pinAt(pilot.place);
+      const spot = !pilot.to && pilot.place && (pilot.jump || (!pilot.place.radius && !pilot.place.loose)) && pinAt(pilot.place);
       if (!spot) continue;
       const { place } = pilot;
       // Below the spot: your own pin stands on top.
@@ -648,11 +668,12 @@
   } // px of line between a ship and its card
   let cards = $derived.by(() => {
     const high = (rows) => 4 + rows * 14;
+    const rows = (people, to) => Math.min(people.length, MOST) + (people.length > MOST) + people.slice(0, MOST).flatMap((pilot) => adds(pilot, to)).length;
     // `reach`: half the box the ships (or the mark) take up, where the line to the card starts.
     const all = [
-      ...flyers.map((pilot) => ({ id: `jump:${pilot.id}`, x: pilot.x, y: pilot.y, w: CARD, h: high(2 + Math.min(pilot.people.length, MOST) + (pilot.people.length > MOST)), reach: [SIZE / 2, SIZE / 2], people: pilot.people, jump: pilot })),
+      ...flyers.map((pilot) => ({ id: `jump:${pilot.id}`, x: pilot.x, y: pilot.y, w: CARD, h: high(2 + rows(pilot.people, pilot.to)), reach: [SIZE / 2, SIZE / 2], people: pilot.people, jump: pilot })),
       ...mates.filter(({ people }) => people.length).map(({ id, x, y, people, ships }) => ({
-        id: `at:${id}`, x, y: ships.length ? y + 12 + SIZE / 2 : y + 8, w: CARD, h: high(Math.min(people.length, MOST) + (people.length > MOST)), reach: ships.length ? [(ships.length * SIZE) / 2, SIZE / 2] : [6, 6], people,
+        id: `at:${id}`, x, y: ships.length ? y + 12 + SIZE / 2 : y + 8, w: CARD, h: high(rows(people)), reach: ships.length ? [(ships.length * SIZE) / 2, SIZE / 2] : [6, 6], people,
       })),
     ]
       .map((card) => ({ ...card, gap: Math.max(...card.reach) + LEAD }))
@@ -921,6 +942,9 @@
         {/if}
         {#if phase !== 'wires' && pin && goal && !flying && !course.some(({ to }) => to.id === bound.id)}<line class="route" x1={pin.x} y1={pin.y} x2={goal.x} y2={goal.y} />{/if}
         {#if phase !== 'wires'}
+          {#each headed as { id, start, end } (id)}
+            <line class="route headed" x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
+          {/each}
           {#each flyers.filter(({ start }) => start) as pilot (pilot.id)}
             <line class="route flown" x1={pilot.start.x} y1={pilot.start.y} x2={pilot.x} y2={pilot.y} />
             <line class="route ahead" x1={pilot.x} y1={pilot.y} x2={pilot.end.x} y2={pilot.end.y} />
@@ -1027,6 +1051,9 @@
                     <i>{label}</i><u style:color={value == null ? null : gauge(value)}>{value == null ? '--' : Math.round(value)}</u>
                   {/each}
                 </span>
+                {#each adds(pilot, card.jump?.to) as { nav, text, eta }}
+                  <span class="add" title={nav ? 'Where they say they are headed (NAVIGATE)' : "The game doesn't name where this jump ends"}>{#if nav}<i>NAV</i>{/if}<em class:to={!nav}>{text}</em>{#if eta != null}<b class="cyan">{countdown(eta)}</b>{/if}</span>
+                {/each}
               {/each}
               {#if card.people.length > MOST}<span class="dim">+{card.people.length - MOST} more</span>{/if}
               {#if card.jump}
@@ -1141,7 +1168,7 @@
           {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
           <div class="acts">
           <button onclick={() => visit(chosen)}>FOCUS</button>
-          <button class:on={lead.target?.id === chosen.id} title="Draws the way on the map, and the compass on the overlay leads you there" onclick={() => navigate(chosen)}>NAVIGATE</button>
+          <button class:on={lead.target?.id === chosen.id} title="Draws the way on the map, and the compass on the overlay leads you there. Your wing sees where you're headed." onclick={() => navigate(chosen)}>NAVIGATE</button>
           {#if chosen.site || chosen.ground}<button onclick={() => enter(chosen)}>CLOSE UP</button>{/if}
           {#each doors as [file, hash, text] (file)}
             <button disabled={opening?.file === file && !opening.failed} onclick={() => openInterior([file, hash], doors.length > 1 ? text : chosen.text.name)}>{doors.length > 1 ? plain(text).toUpperCase() : 'GO INSIDE'}</button>
@@ -1275,6 +1302,11 @@
     stroke-dasharray: 3 5;
     pointer-events: none;
   }
+  .headed {
+    stroke: var(--white);
+    stroke-opacity: 0.45;
+    stroke-dasharray: 1 5;
+  }
   .flown {
     stroke-dasharray: none;
     stroke-opacity: 0.5;
@@ -1389,8 +1421,12 @@
     margin-inline-start: auto;
     text-transform: uppercase;
   }
-  .card em.to {
+  .card span em.to {
     color: var(--cyan);
+    font-size: 12px;
+  }
+  .card .add em {
+    color: var(--white);
     font-size: 12px;
   }
   .card .away {
