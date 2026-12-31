@@ -3,6 +3,7 @@
   import NoData from './NoData.svelte';
   import Search from '../hud/Search.svelte';
   import Mark from '../hud/Mark.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Scanning from '../hud/Scanning.svelte';
   import { revealer } from '../lib/reveal.svelte.js';
   import { app, gameData, remembered, remember } from '../lib/store.svelte.js';
@@ -10,10 +11,12 @@
   import { queue } from '../lib/queue.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
   import { askFor, blueprintMenu } from '../lib/dialogs.svelte.js';
-  import { jump } from '../lib/missions.svelte.js';
+  import { jump, openOre } from '../lib/missions.svelte.js';
+  import Starters from '../hud/Starters.svelte';
+  import { looked } from '../lib/recent.js';
 
-  /** `mined`: material name -> ore id, for those that can be mined; `onfind(id)` opens it in FIND ORE. */
-  let { mined = new Map(), onfind } = $props();
+  // Material name -> ore id, for those that can be mined. Recipes ask for refined materials: both names lead to the ore.
+  let mined = $state.raw(new Map());
 
   // Blueprints from the game files (crafting.json); the math lives in lib/crafting.js.
   let data = $state(null);
@@ -22,6 +25,9 @@
     build;
     gameData('crafting')
       .then((pack) => (data = pack))
+      .catch((error) => console.error('game_data', error));
+    gameData('mining')
+      .then((pack) => (mined = new Map((pack?.elements ?? []).flatMap((ore) => [ore.refined?.name, ore.text?.name].filter(Boolean).map((name) => [name, ore.id])))))
       .catch((error) => console.error('game_data', error));
   });
 
@@ -52,6 +58,11 @@
   // Typed qualities per blueprint, by material path (lib/crafting.js); unset means 500.
   nav('blueprint', () => id, (was) => (id = was));
   let typed = $state({});
+  $effect(() => {
+    if (!jump.blueprint) return;
+    id = jump.blueprint;
+    jump.blueprint = null;
+  });
   // Opened from a request: in the qualities it asks for.
   $effect(() => {
     if (!jump.qualities) return;
@@ -68,7 +79,12 @@
   let best = $derived(blueprint && craft(blueprint.cost, everywhere(blueprint.cost, 1000)));
   // Enter or a pick re-prints the tables below (lib/move.js `show`).
   const reveal = revealer(350);
-  const replay = () => reveal.run();
+  const replay = () => {
+    if (blueprint) looked('crafting', { label: blueprint.text.name, id });
+    reveal.run();
+  };
+  const TRY = ['Gallant', 'P4-AR', 'Arclight', 'Karna', 'Pembroke'];
+  let examples = $derived(TRY.map((word) => items.filter((item) => item.name.includes(word)).sort((a, b) => a.name.length - b.name.length)[0]).filter(Boolean).map(({ id, name }) => ({ id, label: name })));
   // Hovering a material lights the stats its slot drives (and back).
   let lit = $state(null);
 
@@ -119,7 +135,7 @@
 {#if !data}
   <NoData />
 {:else}
-  <Section title="CRAFTING">
+  <Section title="CRAFTING" hint="Right-click a blueprint, here or anywhere else, to ask your org for one or to put its materials on your shopping list.">
     <Search {items} bind:value={id} onenter={replay} placeholder="Item, material or stat, e.g. gallant" />
     {#if blueprint}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -140,7 +156,7 @@
               <button class="open" title="Take it off the list" onclick={() => queue.set(one.id, 0)}>×</button>
             </div>
           {/each}
-          <button onclick={() => queue.clear()}>CLEAR</button>
+          <Sure onsure={() => queue.clear()}>CLEAR</Sure>
         </div>
         <table>
           <thead><tr><th></th><th>MATERIAL</th><th>AMOUNT</th><th>QUALITY</th><th></th></tr></thead>
@@ -151,7 +167,7 @@
                 <td>{need.text.name}</td>
                 <td>{amount(need)}</td>
                 <td class="dim">{need.quality ? `${need.quality}+` : '–'}</td>
-                <td>{#if mined.has(need.text.name)}<button class="open find" onclick={() => onfind(mined.get(need.text.name))}>Find ore</button>{/if}</td>
+                <td>{#if mined.has(need.text.name)}<button class="open find" onclick={() => openOre(mined.get(need.text.name))}>Find ore</button>{/if}</td>
               </tr>
             {/each}
           </tbody>
@@ -233,6 +249,8 @@
         </tbody>
       </table>
     </Section>
+  {:else}
+    <Starters id="crafting" text="Pick a blueprint to see what it takes, and how much better each material's quality makes it." {examples} onpick={(one) => ((id = one.id), replay())} />
   {/if}
   {/key}
     {/if}

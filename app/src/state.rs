@@ -356,6 +356,8 @@ pub struct Core {
     /// The latest word on it: what to do, or what became of it.
     spot_said: Option<Said>,
     pub telemetry_setup: bool,
+    /// What the setup's checklist can tick off by itself.
+    pub game_seen: GameSeen,
     live: Option<Live>,
     /// The last wing view before an access change, shown until the new link has a roster.
     held: Option<(WingView, std::time::Instant)>,
@@ -486,6 +488,7 @@ impl Core {
             game_log,
             passphrase,
             telemetry_setup,
+            game_seen: GameSeen::default(),
             live: None,
             held: None,
             steady: Default::default(),
@@ -1108,6 +1111,7 @@ impl Core {
                 tally: intel.tally.clone(),
                 spot: self.spot,
                 spot_said: self.spot_said.clone(),
+                game_seen: self.game_seen,
             },
             settings: self.settings.clone(),
             overlay_mode: self.overlay_mode,
@@ -1272,6 +1276,15 @@ struct LocalView {
     tally: starwing_core::gamelog::Tally,
     spot: Option<crate::spot::Spot>,
     spot_said: Option<Said>,
+    game_seen: GameSeen,
+}
+
+/// The game as seen from outside, without a passphrase. Only looked at while the telemetry setup is open.
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+pub struct GameSeen {
+    pub running: bool,
+    /// Game Telemetry is on: its port answers.
+    pub telemetry: bool,
 }
 
 #[derive(Clone, Serialize)]

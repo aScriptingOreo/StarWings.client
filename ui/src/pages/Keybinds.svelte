@@ -230,8 +230,8 @@
   }
   .chip[aria-pressed='true'],
   .on {
-    color: var(--amber);
-    background: #402600;
+    color: #000;
+    background: var(--orange);
   }
   .list {
     display: grid;

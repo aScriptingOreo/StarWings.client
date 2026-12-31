@@ -84,7 +84,7 @@
 {#if !data}
   <NoData />
 {:else}
-  <div class="pinned"><Section title="BLUEPRINTS">
+  <div class="pinned"><Section title="BLUEPRINTS" hint="Click one for its recipe. Right-click to ask your org for it, or to put its materials on your shopping list.">
     {#snippet stats()}{found.length} of {data.blueprints.length}{/snippet}
     <div class="filters">
       <input bind:value={query} placeholder="Blueprint, e.g. arrowhead" />

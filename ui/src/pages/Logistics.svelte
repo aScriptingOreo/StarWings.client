@@ -12,7 +12,7 @@
 
   // LOGISTICS: what the org has, wants made, refines and hauls. All but the hauls is typed in by members (lib/board.svelte.js).
   board.refresh();
-  const PAGES = [['materials', 'MATERIALS'], ['requests', 'REQUESTS'], ['refining', 'REFINING'], ['hauls', 'HAULS']];
+  const PAGES = [['materials', 'MATERIALS'], ['requests', 'REQUESTS'], ['refining', 'REFINERY JOBS'], ['hauls', 'HAULS']];
   const known = (id) => (PAGES.some(([page]) => page === id) ? id : 'materials');
   let page = $state(known(new URLSearchParams(location.search).get('page') ?? remembered('logisticsPage', 'materials')));
   $effect(() => remember('logisticsPage', page));

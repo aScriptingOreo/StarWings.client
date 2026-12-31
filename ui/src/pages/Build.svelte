@@ -165,7 +165,7 @@
     <div class="head">
       <Tag text={changed ? 'YOUR BUILD' : 'STOCK'} color={changed ? 'var(--cyan)' : 'var(--orange)'} size={11} />
       <span class="line"></span>
-      {#if changed}<button class="reset" onclick={onreset}>Reset</button>{/if}
+      {#if changed}<button class="reset" onclick={onreset}>RESET</button>{/if}
     </div>
     <div class="panels">
       {@render panel('power', 'POWER', power)}

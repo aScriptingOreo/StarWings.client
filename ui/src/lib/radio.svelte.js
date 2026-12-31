@@ -389,11 +389,28 @@ export function chime() {
   beep(1320, 1320, 0.14, 0.13);
 }
 
-function beep(from, to, loud = 0.06, after = 0) {
+/** Anyone else's line in chat: one soft note. */
+export const tick = () => beep(660, 660, 0.05);
+
+let until = 0; // when the last warning ends, on the audio clock
+/** A warning about your body (`HEARD` in lib/alerts.js): two notes, one warning after the other; for `air` a siren, at once. */
+export function warn(key) {
+  const now = context().currentTime;
+  if (key === 'air') {
+    for (let note = 0; note < 8; note++) beep(note % 2 ? 620 : 930, note % 2 ? 620 : 930, 0.3, note * 0.15, 'square');
+    return;
+  }
+  const after = Math.max(0, until - now);
+  beep(740, 740, 0.14, after);
+  beep(494, 494, 0.14, after + 0.17);
+  until = now + after + 0.6;
+}
+
+function beep(from, to, loud = 0.06, after = 0, type = 'sine') {
   const audio = context();
   const now = audio.currentTime + after;
   const gain = new GainNode(audio, { gain: loud });
-  const source = new OscillatorNode(audio, { frequency: from });
+  const source = new OscillatorNode(audio, { type, frequency: from });
   source.frequency.setValueAtTime(to, now + 0.05);
   gain.gain.setTargetAtTime(0, now + 0.09, 0.01);
   source.connect(gain).connect(audio.destination);

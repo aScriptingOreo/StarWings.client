@@ -8,6 +8,7 @@
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Section from '../hud/Section.svelte';
   import Status from '../hud/Status.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import { newCode, readCode, spoken } from '../lib/radio.js';
   import { MOST, radio, supported } from '../lib/radio.svelte.js';
@@ -87,7 +88,7 @@
   <Section title="RADIO" open={open.on} ontoggle={() => (open.on = !open.on)}>
     <div class="setup">
       <div>
-        <h4>DEVICES</h4>
+        <h4><b>1</b> YOUR DEVICES</h4>
         {@render device('Microphone', microphones, radio.input, radio.setInput, testMic)}
         <div class="meter" role="meter" aria-label="Microphone level" aria-valuemin="0" aria-valuemax="1" aria-valuenow={radio.heard ?? 0}><i style:transform="scaleX({radio.heard ?? 0})"></i></div>
         {#if linux}
@@ -105,7 +106,7 @@
         {#if radio.mic}<p class="notice">{radio.mic}</p>{/if}
       </div>
       <div>
-        <h4>PUSH TO TALK <Hint text={"Your microphone is only open while a talk key is down: wait for the tone, then speak. A Bluetooth headset's own microphone lowers its sound quality while you talk, so pick another one if you can. Discord still hears you too: set its Push to Mute to the same key if you don't want that."} /></h4>
+        <h4><b>2</b> A KEY TO TALK <Hint text={"Your microphone is only open while a talk key is down: wait for the tone, then speak. A Bluetooth headset's own microphone lowers its sound quality while you talk, so pick another one if you can. Discord still hears you too: set its Push to Mute to the same key if you don't want that."} /></h4>
         <div class="framed field">
           <span>Main talk key</span>
           <HotkeyInput value={keys.radio} onchange={(value) => setHotkey('radio', value)} />
@@ -119,7 +120,7 @@
         </label>
       </div>
       <div>
-        <h4>ADD A FREQUENCY <Hint text={"Everyone who enters the same code hears each other here, whichever Discord channel or org they are in. Whoever has a code can listen; to shut someone out, make a new one. Nothing is recorded."} /></h4>
+        <h4><b>3</b> A FREQUENCY <Hint text={"Everyone who enters the same code hears each other here, whichever Discord channel or org they are in. Whoever has a code can listen; to shut someone out, make a new one. Nothing is recorded."} /></h4>
         {#if radio.full}
           <p class="dim">That's the most you can have ({MOST}). Remove one to add another.</p>
         {:else}
@@ -130,6 +131,7 @@
               <button type="button" onclick={() => (code = newCode())}>MAKE A CODE</button>
             </div>
             <button disabled={!ready || known}>TUNE IN</button>
+            {#if !code && !radio.channels.length}<span class="hint">Type in a code you got, or make one and send it to the others.</span>{/if}
             {#if code && !ready}<span class="hint">8 letters and digits or more</span>{:else if known}<span class="hint">You already have this one</span>{/if}
           </form>
         {/if}
@@ -154,7 +156,7 @@
           </select>
           {#if wing.code}
             <button disabled={heard || radio.full} title={heard ? 'You are on it' : 'Listen in on this wing'} onclick={() => radio.add(wing.name, spoken(wing.code))}>{heard ? 'TUNED IN' : 'TUNE IN'}</button>
-            <button onclick={() => radio.give(wing.id, null)}>TAKE AWAY</button>
+            <Sure title="Its pilots drop off the frequency" onsure={() => radio.give(wing.id, null)}>TAKE AWAY</Sure>
           {/if}
         </div>
       {/each}
@@ -162,6 +164,7 @@
     </Section>
   {/if}
 
+  {#if !radio.channels.length}<p class="empty">Voice next to Discord: everyone on the same frequency hears each other, whatever channel or org they are in. Nothing here yet: take the three steps above.</p>{/if}
   <div class="cards">
     {#each radio.channels as channel (channel.id)}
       {@const link = radio.links[channel.id]}
@@ -204,7 +207,7 @@
             <button title="Copy the code: whoever has it can listen and talk" onclick={() => copy(channel)}>{copied === channel.id ? 'COPIED' : spoken(channel.code)}</button>
             <span class="gap"></span>
             <button onclick={() => radio.set(channel.id, { on: !channel.on })}>{channel.on ? 'TURN OFF' : 'TURN ON'}</button>
-            {#if !channel.wing}<button onclick={() => radio.drop(channel.id)}>REMOVE</button>{/if}
+            {#if !channel.wing}<Sure title="You need its code to come back" onsure={() => radio.drop(channel.id)}>REMOVE</Sure>{/if}
           </div>
         </div>
       </article>
@@ -241,12 +244,25 @@
   }
   .main.talks {
     color: #000;
-    background: var(--amber);
+    background: var(--orange);
   }
   h4 {
     margin: 0 0 4px;
     font-size: 13px;
     color: var(--orange);
+  }
+  h4 b {
+    display: inline-block;
+    width: 18px;
+    background: var(--orange);
+    color: #000;
+    text-align: center;
+  }
+  .empty {
+    max-width: 760px;
+    margin: 18px 12px;
+    font-size: 17px;
+    line-height: 1.35;
   }
   form {
     display: grid;
@@ -276,6 +292,10 @@
   }
   .person + .person {
     border-top: 1px solid rgba(255, 153, 0, 0.15);
+  }
+  .person [aria-pressed='true'] {
+    background: var(--orange);
+    color: #000;
   }
   .person button {
     width: 62px;

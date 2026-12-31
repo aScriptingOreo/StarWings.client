@@ -8,7 +8,8 @@
   import { revealer, endless } from '../lib/reveal.svelte.js';
   import Segments from '../hud/Segments.svelte';
   import BreakRock from './BreakRock.svelte';
-  import Crafting from './Crafting.svelte';
+  import Starters from '../hud/Starters.svelte';
+  import { looked } from '../lib/recent.js';
   import Timers from './Timers.svelte';
   import Keybinds from './Keybinds.svelte';
   import Trade from './Trade.svelte';
@@ -51,15 +52,14 @@
     ['find', 'FIND ORE'],
     ['break', 'BREAK ROCK'],
     ['ores', 'ORES'],
-    ['refining', 'REFINING'],
-    ['craft', 'CRAFTING'],
+    ['refining', 'REFINING METHODS'],
     ['trade', 'TRADE'],
     ['market', 'MARKET'],
     ['keys', 'KEYBINDS'],
     ['timers', 'TIMERS'],
   ];
-  const presetTool = preset.has('keys') ? 'keys' : preset.has('blueprint') ? 'craft' : preset.has('ore') ? 'find' : preset.has('scan') ? 'scan' : null;
-  // A tab remembered from older versions (LOCATION) opens SCAN.
+  const presetTool = preset.has('keys') ? 'keys' : preset.has('ore') ? 'find' : preset.has('scan') ? 'scan' : null;
+  // A tab remembered from older versions (LOCATION, CRAFTING) opens SCAN.
   const known = (id) => (TOOLS.some(([tab]) => tab === id) ? id : 'scan');
   let tool = $state(known(preset.get('tool') ?? presetTool ?? remembered('toolsTab', 'scan')));
   $effect(() => remember('toolsTab', tool));
@@ -69,6 +69,11 @@
   const PAGE = 24;
   let limit = $state(PAGE);
   const replay = () => reveal.run(() => (limit = PAGE));
+  const readScan = () => (looked('scan', { label: matches.length ? String(scan) : '', scan }), replay());
+  const findOre = () => (looked('ore', { label: oreName ?? '', ore }), replay());
+  const ORES = ['Quantainium', 'Gold', 'Bexalite', 'Taranite', 'Hadanite', 'Aphorite'];
+  // Something your scanner could really show: a few rocks of one kind.
+  let signals = $derived([...new Set((mining?.deposits ?? []).filter(({ modes }) => modes.includes('ship')).flatMap(({ signatures }) => signatures))].slice(0, 5).map((signature, at) => ({ label: String(signature * (at + 1)), scan: signature * (at + 1) })));
   const pick = (id) => (show(), (limit = PAGE), (tool = id));
   nav('tool', () => tool, pick);
   let strip = $state(0); // the pinned strip's height: search panels pin right under it
@@ -93,8 +98,6 @@
       }),
     ).values(),
   ]);
-  // Recipes ask for refined materials: both names lead to the ore.
-  let mined = $derived(new Map(ores.flatMap((element) => [element.refined?.name, element.text.name].filter(Boolean).map((name) => [name, element.id]))));
   let oreName = $derived(elements.get(ore)?.text.name);
 
   // SCAN: a cluster's radar signature is a whole number of rocks of one kind.
@@ -132,9 +135,7 @@
 
 <div style:--pin="{strip}px">
 <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={TOOLS} tab={tool} size={13} onselect={pick} /></div>
-{#if tool === 'craft'}
-  <Crafting {mined} onfind={(id) => ((ore = id), pick('find'))} />
-{:else if tool === 'trade'}
+{#if tool === 'trade'}
   <Trade />
 {:else if tool === 'market'}
   <Market />
@@ -149,7 +150,7 @@
     <div class="pinned"><Section title="SCAN">
       <div class="row">
         <span class="label">RADAR SIGNATURE</span>
-        <input type="number" min="0" step="1" placeholder="e.g. 9400" bind:value={scan} onkeydown={(event) => event.key === 'Enter' && replay()} />
+        <input type="number" min="0" step="1" placeholder="e.g. 9400" bind:value={scan} onkeydown={(event) => event.key === 'Enter' && readScan()} />
         <span class="total">{scan ? `${matches.length} fit${matches.length === 1 ? 's' : ''}` : ''}</span>
       </div>
     </Section></div>
@@ -168,6 +169,7 @@
           {/each}
         </div>
         {#if scan && !matches.length}<p class="dim">No rock kind adds up to {scan}.</p>{/if}
+        {#if !scan}<Starters id="scan" text="Your scanner shows a number over every signal. Type it here to see which rocks it is, and how many." examples={signals} onpick={(one) => ((scan = one.scan), readScan())} />{/if}
       {/key}
       {#if matches.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
     {/if}
@@ -175,7 +177,7 @@
   {:else if tool === 'find'}
     <div class="pinned"><Section title="FIND ORE">
       <div class="row">
-        <Search items={oreItems} bind:value={ore} onenter={replay} placeholder="Ore, rock or refined, e.g. quanta" />
+        <Search items={oreItems} bind:value={ore} onenter={findOre} placeholder="Ore, rock or refined, e.g. quanta" />
         <span class="total">{ore ? `${places.length} places` : ''}</span>
       </div>
     </Section></div>
@@ -209,6 +211,8 @@
         {/each}
       {/key}
       {#if places.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
+    {:else}
+      <Starters id="ore" text="Pick an ore to see where it is mined, best places first, by ship, ROC or hand." examples={oreItems.filter(({ name }) => ORES.some((ore) => name.startsWith(ore))).map(({ id, name }) => ({ label: name, ore: id }))} onpick={(one) => ((ore = one.ore), findOre())} />
     {/if}
 
   {:else if tool === 'break'}

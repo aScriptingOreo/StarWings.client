@@ -1,4 +1,5 @@
 <script>
+  import { placeText } from '../lib/hud.js';
   import Rich from '../hud/Rich.svelte';
   import Section from '../hud/Section.svelte';
   import Tag from '../hud/Tag.svelte';
@@ -25,7 +26,7 @@
       <div class="row">
         <b>{member.memberId === app.view.ownId ? 'You' : member.displayName}</b>
         <span>{shipOf(member)}</span>
-        <span class="dim">{from ? `from ${from}` : (member.presence?.place ?? '')}</span>
+        <span class="dim">{from ? `from ${from}` : placeText(member.presence?.place, member.presence?.placeCode)}</span>
         {#if cargo}<span>{total != null ? `${done}/${total} SCU ` : ''}{cargo}</span>{/if}
         {#if found(mission.title)}<button class="name grow dim" title="Open in MISSIONS" onclick={() => openMission(found(mission.title))}><Rich text={mission.title} /></button>
         {:else}<span class="grow dim"><Rich text={mission.title} /></span>{/if}

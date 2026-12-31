@@ -16,6 +16,27 @@ export function along(from, to, left) {
   return from.map((value, axis) => value + (to[axis] - value) * share);
 }
 
+/**
+ * The system from above, laid so that the way `from` → `to` (places) runs from 0,0 along x for `long` metres: `{ long, bodies }`,
+ * its star, planets and moons as `[{ id, kind, x, y, r, orbit: { x, y, r } }]`. Null when the way runs mostly up or down, where
+ * that would mislead.
+ */
+export function chart(map, from, to) {
+  const [dx, dy] = [to.at[0] - from.at[0], to.at[1] - from.at[1]];
+  const flat = Math.hypot(dx, dy);
+  if (!flat || flat < distance(from.at, to.at) * 0.3) return null;
+  const [cos, sin] = [dx / flat, dy / flat];
+  const spot = ([px, py]) => {
+    const [x, y] = [px - from.at[0], py - from.at[1]];
+    return { x: x * cos + y * sin, y: x * sin - y * cos };
+  };
+  const bodies = [...map.byId.values()].filter(({ system, kind, radius }) => system === from.system && radius && ['star', 'planet', 'moon'].includes(kind)).map((body) => {
+    const middle = map.byId.get(body.parent);
+    return { id: body.id, kind: body.kind, ...spot(body.at), r: body.radius, orbit: middle?.at ? { ...spot(middle.at), r: distance(body.at, middle.at) } : null };
+  });
+  return { long: flat, bodies };
+}
+
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => a.map((value) => value / (Math.hypot(...a) || 1));
 /** A model's axes (right, nose, up) with its nose along `way`, level under `up` (the system's plane) as far as that goes. */
@@ -109,6 +130,13 @@ export function chevrons(parts, width, height, every = 18) {
   }
   return path;
 }
+
+/**
+ * What a camera that follows a jump shows: `[middle, half its width]` in metres along a way `long`, `flown` of it done. The nearer
+ * end stays in view, so the view opens up to half way and closes in on the target; never closer than `least`. Not off yet
+ * (`flown` null): all of it.
+ */
+export const follow = (long, flown, least) => (flown == null ? [long / 2, long * 0.62] : [flown, Math.max(Math.min(least, long / 2), Math.min(flown, long - flown) * 1.3)]);
 
 /** Those flying as one: same way, no further apart on screen than their pictures are wide. One of each such group, yours if it's in there. */
 export function convoys(flyers, near) {

@@ -22,7 +22,7 @@
 </script>
 
 <div class="bar"><button class="main" onclick={() => askFor()}>+ REQUEST A CRAFT</button></div>
-<Section title="CRAFT REQUESTS">
+<Section title="CRAFT REQUESTS" hint="Click one for what it takes and who has it. Right-click for its recipe, or to put its materials on your shopping list.">
   {#snippet stats()}{requests.filter((one) => one.state === 'open' || one.state === 'taken').length} open{/snippet}
   {#each requests as one (one.id)}
     {@const [color, says] = requestState(one, you)}
@@ -35,7 +35,7 @@
       <Tag text={says} {color} size={11} />
     </div>
   {:else}
-    <p class="dim">No requests. Press the button, or right-click a blueprint in DATABASE › BLUEPRINTS or TOOLS › CRAFTING.</p>
+    <p class="dim">No requests. Press the button, or right-click a blueprint in DATABASE › BLUEPRINTS or CRAFTING.</p>
   {/each}
 </Section>
 {#if open}<RequestInfo request={open} onclose={() => (picked = '')} />{/if}

@@ -5,7 +5,7 @@
   import Mode from './Mode.svelte';
   import Cue from './Cue.svelte';
   import Glyph from './Glyph.svelte';
-  import { mode, state, health, level, fixed, failing, shieldFaces, GREY, MODE_COLORS } from '../lib/hud.js';
+  import { mode, state, health, level, fixed, failing, placeText, shieldFaces, GREY, MODE_COLORS } from '../lib/hud.js';
   import { plain } from '../lib/markup.js';
 
   /**
@@ -25,7 +25,7 @@
   let pods = $derived(ship ? [['FLARE', hud.decoys], ['NOISE', hud.noise]].filter(([, left]) => left != null) : []);
   let bad = $derived(failing(hud, presence?.ping));
   const loud = (text) => plain(text ?? '').toUpperCase();
-  let place = $derived(presence?.qt ? `QT ${loud(presence.qt)}` : [presence?.place, hud.goal?.name].filter(Boolean).map(loud).join(' → '));
+  let place = $derived(presence?.qt ? `QT ${placeText(presence.qt, presence.qtCode, true)}` : [placeText(presence?.place, presence?.placeCode, true), loud(hud.goal?.name)].filter(Boolean).join(' → '));
   const shade = (value) => (value == null ? GREY : level(value));
 </script>
 

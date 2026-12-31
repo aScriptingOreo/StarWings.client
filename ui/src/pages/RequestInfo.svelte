@@ -1,6 +1,7 @@
 <script>
   import Modal from '../hud/Modal.svelte';
   import Rich from '../hud/Rich.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import { board } from '../lib/board.svelte.js';
   import { amount, craft } from '../lib/crafting.js';
@@ -45,7 +46,7 @@
       <button onclick={() => go(() => openBlueprint(request.item, parts))}>OPEN IN CRAFTING</button>
       <button title="On your list in CRAFTING and the MATERIALS widget" onclick={() => queue.add(request.item, recipe.text.name, craft(recipe.cost, parts).materials)}>ON MY SHOPPING LIST</button>
     {/if}
-    {#if own || board.data.manage}<button onclick={() => go(() => board.remove(request.id))}>DELETE</button>{/if}
+    {#if own || board.data.manage}<Sure title="For everyone" onsure={() => go(() => board.remove(request.id))}>DELETE</Sure>{/if}
     {#if (request.state === 'open' && request.targetId === you) || (request.state === 'taken' && request.takerId === you)}<button onclick={() => does('drop')}>{request.targetId === you ? 'DECLINE' : 'LET GO'}</button>{/if}
     {#if request.state === 'open' && !own && (!request.targetId || request.targetId === you)}<button class="main" onclick={() => does('take')}>{request.targetId ? 'ACCEPT' : "I'LL MAKE IT"}</button>{/if}
     {#if request.state === 'taken' && (request.takerId === you || own)}<button class="main" onclick={() => does('done')}>DELIVERED</button>{/if}

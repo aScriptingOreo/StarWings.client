@@ -63,9 +63,9 @@
           {mode === 'layout' ? 'DRAG WIDGETS TO PLACE THEM · SHIFT IGNORES THE GRID · RIGHT-CLICK FOR MORE' : hotkeyText(settings.hotkeys.interact) || 'HOTKEY'} · ESC TO RETURN TO THE GAME
         </span>
         <button onclick={() => setMode(mode === 'layout' ? 'interactive' : 'layout')}>
-          {mode === 'layout' ? 'Done editing' : 'Edit layout'}
+          {mode === 'layout' ? 'DONE EDITING' : 'EDIT LAYOUT'}
         </button>
-        <button onclick={() => setMode('passive')}>Close</button>
+        <button onclick={() => setMode('passive')}>CLOSE</button>
       </div>
     {/if}
     {#if active && dialogs.menu}

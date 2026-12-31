@@ -1,7 +1,7 @@
 <script>
   /**
    * A right-click menu inside a positioned box `width` x `height`, opened at `x`, `y` in it.
-   * `items`: `[{ text, color, run }]`; one without `run` is a small heading. Arrows move, Enter picks, Esc or a
+   * `items`: `[{ text, color, run, sure }]`; one without `run` is a small heading, one with `sure` asks before it runs (as hud/Sure.svelte). Arrows move, Enter picks, Esc or a
    * press elsewhere closes.
    */
   let { x, y, width, height, title, items, onclose } = $props();
@@ -22,7 +22,8 @@
     const at = rows.indexOf(document.activeElement);
     rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length]?.focus();
   }
-  const pick = (item) => (onclose(), item.run());
+  let asking = $state.raw(null);
+  const pick = (item) => (item.sure && asking !== item ? (asking = item) : (onclose(), item.run()));
 </script>
 
 <svelte:window onpointerdowncapture={(event) => !menu?.contains(event.target) && onclose()} onblur={onclose} onresize={onclose} />
@@ -32,7 +33,7 @@
   style:left="{Math.max(0, Math.min(x, width - wide))}px" style:top="{Math.max(0, Math.min(y, height - tall))}px">
   <b>{title}</b>
   {#each items as item, index (index)}
-    {#if item.run}<button role="menuitem" style:color={item.color} onclick={() => pick(item)}>{item.text}</button>
+    {#if item.run}<button role="menuitem" style:color={asking === item ? 'var(--red)' : item.color} onclick={() => pick(item)}>{asking === item ? `SURE? ${item.text}` : item.text}</button>
     {:else}<i>{item.text}</i>{/if}
   {/each}
 </div>

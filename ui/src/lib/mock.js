@@ -163,7 +163,9 @@ export function mock() {
     local: {
       // `?foot` on foot, `?nogame` without the game.
       hud: new URLSearchParams(location.search).has('nogame') ? null : new URLSearchParams(location.search).has('foot') ? actor({ activity: 'On foot', health: 64 }) : ship({ crewHealth: 100, ...fly(12_000, 30_000, { altitude: 2400 }), ...(new URLSearchParams(location.search).get('jump') === 'own' && { jump: { to: 'Stanton1_Lorville', eta: 64, left: 2e10 } }) }),
-      receiving: !new URLSearchParams(location.search).has('elsewhere'),
+      // `?setup=0` to `2`: that many steps of the checklist done.
+      gameSeen: { running: new URLSearchParams(location.search).get('setup') > 0, telemetry: new URLSearchParams(location.search).get('setup') > 1 },
+      receiving: !['elsewhere', 'setup'].some((key) => new URLSearchParams(location.search).has(key)),
       elsewhere: new URLSearchParams(location.search).has('elsewhere'), // `?elsewhere`: playing on another device
       // `?at=Stanton1_Lorville&qt=GrimHEX_OC` place you on the map.
       presence: presence('Crusader', {
@@ -279,14 +281,26 @@ const fake = {
   guns: { gimbals_locked: false, staggered: true, precision_lines: true, lag_pips: false, single_pip: false, fading_pips: true, magnified: false, fallback_convergence: false },
   mode: 2, lights: true, doors: { open: 2, lock: 2 },
 };
+/** `?drive=idle`, `align` (then a jump), `beacon` (to a point without a name), else a jump; `&share=0.5` stands still there. */
+function fakeDrive() {
+  const params = new URLSearchParams(location.search);
+  const kind = params.get('drive');
+  const destination = kind === 'beacon' ? null : { id: 'Stanton1_Lorville', display_name: 'Lorville' };
+  const [LINING, LASTS, WAY] = [kind === 'align' ? 5 : 0, 40, 3.17e10];
+  const spent = ((Date.now() - performance.timeOrigin) / 1000) % (LINING + LASTS);
+  if (kind === 'idle') return { state: 2, spool: 0, calibration: 0, destination: null };
+  if (spent < LINING) return { state: 3, spool: Math.min(1, spent / 3), calibration: spent / LINING, destination };
+  const share = params.has('share') ? +params.get('share') : (spent - LINING) / LASTS;
+  return { state: 4, spool: 1, calibration: 1, destination, eta_seconds: (1 - share) * LASTS, remaining_distance_m: (1 - share) * WAY };
+}
 export function fakeFrame() {
   if (new URLSearchParams(location.search).has('nogame')) return null;
   const wave = (slow, from, to) => from + ((Math.sin(Date.now() / slow) + 1) / 2) * (to - from);
   const gauge = (current) => ({ current, max: 100 });
   return {
     vehicle: { state: {
-      name: 'Aegis Gladius', manufacturer: 'Aegis Dynamics', type: 1, lights: fake.lights, doors: fake.doors, health: 0.87, power: fake.power, shields: { level: 0.55, faces: [0.9, 0.18] }, master_mode: { mode: fake.mode, spooled: true },
-      annunciators: { pwr: 1, wpn: 1, thr: 4, shld: 2, cool: 1, qdrv: 1, radr: 1, prox: 1, hit: 6, misl: 1 }, quantum: { state: 4, spool: 1, calibration: 1, destination: { id: 'Stanton1_Lorville', display_name: 'Lorville' }, eta_seconds: 74, remaining_distance_m: 2.1e10 },
+      name: 'RSI Constellation Centaurus', manufacturer: 'Aegis Dynamics', type: 1, lights: fake.lights, doors: fake.doors, health: 0.87, power: fake.power, shields: { level: 0.55, faces: [0.9, 0.18] }, master_mode: { mode: fake.mode, spooled: true },
+      annunciators: { pwr: 1, wpn: 1, thr: 4, shld: 2, cool: 1, qdrv: 1, radr: 1, prox: 1, hit: 6, misl: 1 }, quantum: fakeDrive(),
       flight: { state: fake.state, settings: fake.settings, instruments: { speed: wave(3000, 180, 420), hydrogen_fuel: 0.71, quantum_fuel: 0.44, altitude: wave(5000, 2300, 2500), radar_altitude: 412, vertical_speed: wave(2000, -8, 12), atmospheric_density: 1.12, heading: wave(9000, 10, 80), g_meter: { current: wave(1500, 0.8, 7), max: 8.2 }, boost: { engaged: false, output: 0, reserves: wave(4000, 0.3, 1), critical: false } } },
     } },
     weapons: { preset_name: 'All Weapons', settings: fake.guns, weapons: [{ ready: true }, { ready: true }, { ready: false }], countermeasures: [{ kind: 1, amount: 42 }, { kind: 2, amount: 3 }] },

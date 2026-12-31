@@ -22,9 +22,9 @@
       {#each details.wings as wing (wing.id)}<option value={wing.id}>{wing.name}</option>{/each}
     </select>
   {:else if commander && !member.wingId && you.wingId}
-    <button onclick={() => assign(you.wingId)}>Add to my wing</button>
+    <button onclick={() => assign(you.wingId)}>ADD TO MY WING</button>
   {:else if commander && member.wingId && member.wingId === you.wingId}
-    <button onclick={() => assign(null)}>Remove from wing</button>
+    <button onclick={() => assign(null)}>REMOVE FROM WING</button>
   {/if}
 </div>
 

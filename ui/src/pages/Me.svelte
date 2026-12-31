@@ -13,12 +13,14 @@
   import LeaveButton from './LeaveButton.svelte';
   import LinkStatus from './LinkStatus.svelte';
   import Chrono from '../hud/Chrono.svelte';
+  import FirstFlight from './FirstFlight.svelte';
+  import Pay from './Pay.svelte';
   import Recap from './Recap.svelte';
   import Servers from './Servers.svelte';
   import Stash from './Stash.svelte';
   import Ready from '../hud/Ready.svelte';
   import { app, call, feedLine, remote } from '../lib/store.svelte.js';
-  import { ROLE_LABELS, GREY, callsReady, chronoSet, commsSource, seesOrg, mode, state as cardState, health, level, fixed, pingColor, shortShard } from '../lib/hud.js';
+  import { ROLE_LABELS, GREY, callsReady, chronoSet, commsSource, seesOrg, mode, state as cardState, health, level, fixed, pingColor, placeText, shortShard } from '../lib/hud.js';
   import { plain } from '../lib/markup.js';
 
   let view = $derived(app.view);
@@ -98,6 +100,8 @@
   </div>
 </Section>
 
+<FirstFlight />
+
 <div class="hero">
   <Section title={ship ? 'YOUR SHIP' : 'YOU'} {accent}>
     <div class="head">
@@ -121,7 +125,7 @@
             <p>Start Star Citizen and load into the universe.</p>
           {/if}
           {#if !remote && (view.local.denied || !view.settings.passphrase)}
-            <button onclick={() => call('open_telemetry_setup')}>Telemetry setup</button>
+            <button onclick={() => call('open_telemetry_setup')}>TELEMETRY SETUP</button>
           {/if}
         {:else if ship}
           <ShipTags {ship} />
@@ -151,11 +155,11 @@
   </Section>
 
   <Section title="LOCATION" accent="var(--cyan)">
-    <div class="place">{presence?.place ? plain(presence.place).toUpperCase() : 'UNKNOWN'}</div>
+    <div class="place">{placeText(presence?.place, presence?.placeCode) || 'UNKNOWN'}</div>
     {#if presence?.jurisdiction}<div class="label">{presence.jurisdiction.toUpperCase()}</div>{/if}
     {#if presence?.armistice}<div><Tag text="ARMISTICE ZONE" color="var(--green)" size={12} /></div>{/if}
     <dl>
-      {#if presence?.qt}<dt>QT TARGET</dt><dd class="cyan">{plain(presence.qt).toUpperCase()}</dd>{/if}
+      {#if presence?.qt}<dt>QT TARGET</dt><dd class="cyan">{placeText(presence.qt, presence.qtCode)}</dd>{/if}
       <dt>SERVER</dt><dd>{presence?.shard ? shortShard(presence.shard) : '--'}</dd>
       {#if presence?.shard && presence.shardSince}<dt>ON SERVER</dt><dd><ShardTime since={presence.shardSince} /></dd>{/if}
       {#if presence?.ping != null}<dt>PING</dt><dd style:color={pingColor(presence.ping)}>{presence.ping} MS</dd>{/if}
@@ -163,6 +167,8 @@
     </dl>
   </Section>
 </div>
+
+<Pay />
 
 <div class="pair">
   <Section title="CONTRACTS">

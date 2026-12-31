@@ -6,7 +6,7 @@
 <!-- Slanted edges interlock, so neighbours share a diagonal 2 px apart. -->
 <div class="tabs" style:font-size="{size}px">
   {#each tabs as [id, label] (id)}
-    <button class="tab" class:selected={tab === id} oncontextmenu={(event) => onmenu?.(event, id, label)} onclick={() => (onselect ? onselect(id) : (tab = id))}>{label}</button>
+    <button class="tab" class:selected={tab === id} title={onmenu && !['radio', 'settings'].includes(id) ? 'Right-click: in a window of its own' : null} oncontextmenu={(event) => onmenu?.(event, id, label)} onclick={() => (onselect ? onselect(id) : (tab = id))}>{label}</button>
   {/each}
 </div>
 

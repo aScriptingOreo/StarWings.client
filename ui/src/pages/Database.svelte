@@ -3,6 +3,7 @@
   import Missions from './Missions.svelte';
   import Vehicles from './Vehicles.svelte';
   import Blueprints from './Blueprints.svelte';
+  import Crafting from './Crafting.svelte';
   import Patch from './Patch.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import { jump } from '../lib/missions.svelte.js';
@@ -14,6 +15,7 @@
     ['finder', 'FINDER'],
     ['missions', 'MISSIONS'],
     ['blueprints', 'BLUEPRINTS'],
+    ['crafting', 'CRAFTING'],
     ['vehicles', 'VEHICLES'],
   ];
   // What the last patch changed; no tab until the server has two builds to compare.
@@ -25,9 +27,9 @@
       .catch(() => (changes = null));
   });
   let pages = $derived(changes ? [...PAGES, ['patch', 'PATCH']] : PAGES);
-  // `?tab=missions` and tabs remembered by older versions still open MISSIONS (App.svelte); `?find=` opens FINDER, `?vehicle=` VEHICLES, `?page=` any (previews).
+  // `?tab=missions` and tabs remembered by older versions still open MISSIONS (App.svelte); `?find=` opens FINDER, `?vehicle=` VEHICLES, `?blueprint=` CRAFTING, `?page=` any (previews).
   const asked = new URLSearchParams(location.search);
-  let page = $state(asked.has('page') ? asked.get('page') : asked.has('find') ? 'finder' : asked.has('vehicle') ? 'vehicles' : remembered('databaseTab', 'finder'));
+  let page = $state(asked.has('page') ? asked.get('page') : asked.has('find') ? 'finder' : asked.has('vehicle') ? 'vehicles' : asked.has('blueprint') ? 'crafting' : remembered('databaseTab', 'finder'));
   $effect(() => remember('databaseTab', page));
   let strip = $state(0); // the pinned strip's height: search panels pin right under it
   nav('database', () => page, (next) => (show(), (page = next)));
@@ -40,7 +42,7 @@
 
 <div style:--pin="{strip}px">
   <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={pages} tab={page} size={13} onselect={(id) => (show(), (page = id))} /></div>
-  {#if page === 'missions'}<Missions />{:else if page === 'blueprints'}<Blueprints />{:else if page === 'vehicles'}<Vehicles />{:else if page === 'patch' && changes}<Patch {changes} />{:else}<Finder />{/if}
+  {#if page === 'missions'}<Missions />{:else if page === 'blueprints'}<Blueprints />{:else if page === 'crafting'}<Crafting />{:else if page === 'vehicles'}<Vehicles />{:else if page === 'patch' && changes}<Patch {changes} />{:else}<Finder />{/if}
 </div>
 
 <style>

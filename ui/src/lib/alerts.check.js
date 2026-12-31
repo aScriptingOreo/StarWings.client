@@ -1,6 +1,7 @@
 // node ui/src/lib/alerts.check.js
 import assert from 'node:assert/strict';
-import { watcher, SHOWN } from './alerts.js';
+import { hearing, suffocation, towards, watcher, SHOWN } from './alerts.js';
+import { index } from './map.js';
 
 const T = Date.parse('2026-12-22T20:00:00Z');
 const view = (hud, extra = {}) => ({ settings: { alerts: { quantum: 0 } }, ownId: 'me', local: { hud, missions: [], ...extra.local }, wing: { feed: extra.feed ?? [] } });
@@ -20,6 +21,23 @@ const says = (hydrogen, ms) => texts(tank(view({ hydrogen }), T + ms));
 assert.deepEqual([says(60, 0), says(0, 1000), says(0, 2500), says(null, 2900), says(0, 3000), says(0, 4900)].flat(), [], 'powering down is not an empty tank');
 assert.deepEqual(says(0, 5000), ['HYDROGEN FUEL 0%'], 'two seconds at nothing is');
 assert.deepEqual(watcher()(view({ hydrogen: 12 }), T).length, 1, 'low warns at once');
+
+// No air around you: only blood oxygen that falls fast means no helmet, and it lasts until that recovers.
+const run = (...steps) => { const choking = suffocation(); return steps.map(([second, oxygen, breathable = false, life = null]) => choking({ oxygen, breathable, life }, T + second * 1000)); };
+assert.deepEqual(run([0, 100], [1, 100], [60, 99], [120, 97], [180, 94]), [false, false, false, false, false], 'sealed in, slowly down');
+assert.deepEqual(run([0, 100], [1, 98], [2, 95], [3, 60], [20, 60], [21, 63], [22, 64]), [false, false, true, true, true, false, false], 'until it rises');
+assert.deepEqual(run([0, 100, true], [1, 90, true], [2, 80], [3, 70], [4, 60, true]), [false, false, false, true, false], 'not where you can breathe');
+assert.deepEqual(run([0, 100], [1, 90], [2, 80, false, 'Dead'], [3, null]), [false, true, false, false], 'over when you are');
+const lungs = watcher();
+const ears = hearing();
+const breath = (oxygen, second, more) => { const plates = lungs(view({ oxygen, breathable: false, ...more }), T + second * 1000); return [texts(plates), ears(plates, T + second * 1000)]; };
+assert.deepEqual(breath(100, 0), [[], []]);
+assert.deepEqual(breath(90, 1), [['NO AIR: HELMET ON'], ['air']]);
+assert.deepEqual(breath(20, 3), [['NO AIR: HELMET ON'], []], 'one alarm, not a low one on top');
+assert.deepEqual(breath(10, 6), [['NO AIR: HELMET ON'], ['air']], 'again while it lasts');
+assert.deepEqual(breath(30, 7, { hunger: 10, thirst: 5 }), [['WATER 5%', 'FOOD 10%'], ['hunger', 'thirst']]);
+assert.deepEqual(breath(30, 8, { hunger: 10, thirst: 5 })[1], [], 'heard once');
+assert.deepEqual(watcher()({ ...view({ hunger: 1 }), settings: { alerts: { hunger: 0 } } }, T), [], 'off is off');
 
 const at = (ms) => new Date(T + ms).toISOString();
 const feed = [
@@ -53,4 +71,49 @@ assert.equal(give([rally, second], T + 2000 + SHOWN).length, 1, 'stays longer th
 assert.deepEqual(give([rally, second], T + 30_000), [], 'once');
 assert.deepEqual(give([rally, second, { ...rally, id: 'o3' }], T + 600_000), [], 'too old: the link was down');
 assert.deepEqual([give(null, T + 600_000), give([second], T + 600_000)].flat(), [], 'another org');
+// What a wingmate's jump means to you.
+const place = (id, more = {}) => ({ id, system: 'stanton', kind: 'station', parent: null, pos: [0, 0, 0], text: { name: id }, ...more });
+const map = index([
+  place('star', { kind: 'star', radius: 7e8 }),
+  place('hurston', { kind: 'planet', radius: 1e6, parent: 'star' }),
+  place('lorville', { parent: 'hurston', kind: 'city' }),
+  place('port', { parent: 'hurston' }),
+  place('crusader', { kind: 'planet', radius: 1e6, parent: 'star' }),
+  place('jumppoint_pyro_stanton', { system: 'pyro', kind: 'jump' }),
+  place('gateway', { system: 'pyro', parent: 'jumppoint_pyro_stanton' }),
+  place('jumppoint_pyro_nyx', { system: 'pyro', kind: 'jump' }),
+]);
+const way = (to, from = 'lorville') => towards(map, map.byId.get(from), map.byId.get(to));
+assert.deepEqual(['lorville', 'port', 'hurston', 'crusader', 'gateway', 'jumppoint_pyro_stanton', 'jumppoint_pyro_nyx', 'nowhere'].map((to) => way(to)),
+  ['YOUR LOCATION', 'HURSTON, NEAR YOU', 'HURSTON, NEAR YOU', null, 'YOUR SYSTEM', 'YOUR SYSTEM', null, null]);
+assert.equal(way('port', 'nowhere'), null, 'your own place unknown');
+
+const wing = watcher();
+const you = { system: 'stanton', shard: 'A' };
+const mate = (name, more) => ({ id: name, name, system: 'pyro', shard: 'A', ...more });
+const see = (mates, ms, extra = {}) => texts(wing(view({}, extra), T + ms, { mates, you }));
+assert.deepEqual(see([mate('Kestrel'), mate('Lynx', { system: 'stanton' })], 0), [], 'where they are at start is no news');
+assert.deepEqual(see([mate('Kestrel', { way: 'YOUR SYSTEM', eta: 100 }), mate('Lynx')], 1000), ['KESTREL QT TO YOUR SYSTEM · 2 MIN']);
+assert.deepEqual(see([mate('Kestrel', { way: 'YOUR SYSTEM', eta: 90 }), mate('Lynx')], 1000 + SHOWN), [], 'once a jump');
+assert.deepEqual(see([mate('Kestrel', { way: 'YOUR SYSTEM', eta: 30 }), mate('Lynx', { way: 'YOUR SYSTEM', eta: 42 })], 20_000), ['KESTREL, LYNX QT TO YOUR SYSTEM · 40 S'], 'together one plate');
+assert.deepEqual(see([mate('Kestrel', { system: null }), mate('Lynx')], 40_000), [], 'place unknown for a moment');
+assert.deepEqual(see([mate('Kestrel', { system: 'stanton' }), mate('Lynx')], 41_000), ['KESTREL IS IN YOUR SYSTEM']);
+assert.deepEqual(see([mate('Kestrel', { system: 'stanton', shard: 'B' })], 60_000), [], 'leaving yours is no news');
+assert.deepEqual(see([mate('Kestrel', { system: 'stanton' })], 61_000), ['KESTREL JOINED YOUR SERVER']);
+const moved = watcher();
+moved(view({}), T, { mates: [mate('Kestrel')], you });
+assert.deepEqual(moved(view({}), T + 1000, { mates: [mate('Kestrel')], you: { system: 'pyro', shard: 'A' } }), [], 'you came to them');
+const quiet = { ...view({}), settings: { alerts: { mates: 0 } } };
+assert.deepEqual(watcher()(quiet, T, { mates: [mate('Kestrel', { way: 'YOUR SYSTEM' })], you }), [], 'switched off');
+// Chat: what is there at the start is old, a call always shows, the rest only while no chat widget does.
+const talk = (alerts, chatOn) => {
+  const heard = watcher();
+  const look = (chat, ms) => texts(heard({ ...view({}), settings: { alerts, overlayWidgets: { chat: { on: chatOn } } } }, T + ms, { chat }));
+  const lines = [{ id: 'k', name: 'Kestrel', text: 'old', at: 1 }];
+  assert.deepEqual(look(lines, 0), []);
+  return look([...lines, { id: 'k', name: 'Kestrel', text: 'hi', at: 2 }, { id: 'l', name: 'Lynx', text: '@Vesper here', at: 3, calls: true }], 1000);
+};
+assert.deepEqual(talk({}, false), ['Lynx: @Vesper here', 'Kestrel: hi']);
+assert.deepEqual(talk({}, true), ['Lynx: @Vesper here']);
+assert.deepEqual(talk({ mention: 2, message: 0 }, false), [], 'sound alone');
 console.log('alerts ok');

@@ -1,6 +1,7 @@
 // What DISPLAYS can show of StarWing besides the overlay's widgets: tiles made for it, and whole tabs (`page_…`, `org`: only in one).
 import RadioTile from './RadioTile.svelte';
 import RockTile from './RockTile.svelte';
+import ShipTile from './ShipTile.svelte';
 import StarMap from './StarMap.svelte';
 import Org from './Org.svelte';
 import Me from './Me.svelte';
@@ -12,6 +13,7 @@ import Database from './Database.svelte';
 
 export const PANELS = [
   { id: 'rock', label: 'ROCK BREAKER', component: RockTile },
+  { id: 'ship', label: 'SHIP AND JUMP', component: ShipTile },
   { id: 'radio', label: 'RADIO', component: RadioTile },
   { id: 'page_map', label: 'STAR MAP', component: StarMap },
   { id: 'page_me', label: 'ME', component: Me, org: true },

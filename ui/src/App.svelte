@@ -7,6 +7,7 @@
   import SignIn from './pages/SignIn.svelte';
   import Pilot from './pages/Pilot.svelte';
   import OrgPicker from './pages/OrgPicker.svelte';
+  import Pay from './pages/Pay.svelte';
   import Recap from './pages/Recap.svelte';
   import Stash from './pages/Stash.svelte';
   import Me from './pages/Me.svelte';
@@ -37,7 +38,10 @@
   import { followSpot } from './lib/spot.svelte.js';
   import { followMarks, shareGoal } from './lib/goal.svelte.js';
   import { followRadio, shareRadio, followWings } from './lib/radio.svelte.js';
-  import { followMentions } from './lib/mentions.svelte.js';
+  import { followChat, followVitals } from './lib/mentions.svelte.js';
+  import { followPay } from './lib/pay.svelte.js';
+  import { followFlight } from './lib/flight.svelte.js';
+  import FirstFlight from './pages/FirstFlight.svelte';
   import Radio from './pages/Radio.svelte';
   import { nav, go } from './lib/nav.svelte.js';
 
@@ -103,8 +107,9 @@
     jump.tab = null;
   });
   $effect(followBoard);
+  if (!popped) $effect(followPay); // another device counts for itself
   // Once is enough: these act for you, or make a sound, in the main window on the PC StarWing runs on.
-  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followMentions, followOps]) $effect(follow);
+  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followVitals, followOps]) $effect(follow);
   // The radio and the settings are about the PC StarWing runs on: other devices don't get them.
   const here = ([id]) => !remote || (id !== 'radio' && id !== 'settings');
   // Right-click on a tab: a window of its own, for another screen. Not the radio (its audio runs in the main window) or the settings.
@@ -115,6 +120,7 @@
   // Without an org only ME (the org picker) and these exist. A tab that needs the org
   // shows ME until the org is back (it isn't yet at startup), without forgetting the pick.
   let tab = $derived(!here([picked]) ? 'me' : inOrg || ['fleet', 'radio', 'tools', 'database', 'map', 'displays'].includes(picked) ? picked : 'me');
+  $effect(() => view?.session && !locked && followFlight(tab));
   // Intel goes where there's room: beside the wings, or under them in a window higher than wide. On a phone it's a drawer.
   let [width, height] = $state([innerWidth, innerHeight]);
   let phone = $derived(width < 700);
@@ -192,6 +198,8 @@
         {:else if !inOrg}
           <Pilot />
           <OrgPicker />
+          <FirstFlight />
+          <Pay />
           <Recap />
           <Stash />
         {:else if tab === 'me'}

@@ -10,7 +10,7 @@
   import { arrive, leave, fold, show } from '../lib/move.js';
   import MemberControls from './MemberControls.svelte';
   import { app, call, orgAct, remembered, remember } from '../lib/store.svelte.js';
-  import { seesOrg, groupContracts, trouble } from '../lib/hud.js';
+  import { seesOrg, groupContracts, placeText, trouble } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
   import { plain } from '../lib/markup.js';
 
@@ -38,7 +38,7 @@
   let filtering = $derived(onlyTrouble || words.length > 0);
   const matches = (person, title) => {
     if (onlyTrouble && !trouble(person.hud)) return false;
-    const text = [person.name, title, plain(person.hud?.model ?? person.hud?.activity ?? ''), person.hud && plain(person.presence?.place ?? '')].join(' ').toLowerCase();
+    const text = [person.name, title, plain(person.hud?.model ?? person.hud?.activity ?? ''), person.hud && placeText(person.presence?.place, person.presence?.placeCode)].join(' ').toLowerCase();
     return words.every((word) => text.includes(word));
   };
 
@@ -133,13 +133,13 @@
     {#if creating}
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={newWing} placeholder="Wing name" autofocus onkeydown={(event) => event.key === 'Enter' && create()} />
-      <button disabled={!newWing.trim()} onclick={create}>Create</button>
-      <button onclick={() => (creating = false)}>Cancel</button>
+      <button disabled={!newWing.trim()} onclick={create}>CREATE</button>
+      <button onclick={() => (creating = false)}>CANCEL</button>
     {:else}
-      <button onclick={() => (creating = true)}>New wing</button>
+      <button onclick={() => (creating = true)}>NEW WING</button>
     {/if}
   {/if}
-  <button disabled={view.orgLoading} onclick={() => call('refresh_org')}>Refresh</button>
+  <button disabled={view.orgLoading} onclick={() => call('refresh_org')}>REFRESH</button>
 </div>
 
 {#if !details}

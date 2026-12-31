@@ -64,7 +64,7 @@ export const percent = (share) => `${share < 0.1 ? +(share * 100).toFixed(1) : M
  * A jump to another tab: App.svelte takes `tab`, Database `page`, Missions `mission` (from a contract
  * line) or `chip` (from FINDER), StarMap `place`.
  */
-export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null, logistics: null, qualities: null });
+export const jump = $state({ tab: null, page: null, mission: null, chip: null, place: null, logistics: null, blueprint: null, qualities: null });
 function openMissions() {
   jump.page = 'missions';
   jump.tab = 'database';
@@ -88,18 +88,23 @@ export function openLogistics(page) {
   jump.logistics = page;
   jump.tab = 'logistics';
 }
-/** A recipe in TOOLS > CRAFTING, which open on what they remember; `parts` sets its qualities (recipe path -> 0..1000). */
+/** A recipe in DATABASE > CRAFTING, which opens on what it remembers; `parts` sets its qualities (recipe path -> 0..1000). */
 export function openBlueprint(id, parts = null) {
   jump.qualities = parts && { id, parts };
-  remember('toolsTab', 'craft');
-  remember('craftBlueprint', id);
-  jump.tab = 'tools';
+  jump.blueprint = id;
+  jump.page = 'crafting';
+  jump.tab = 'database';
 }
 
 /** A vehicle in DATABASE > VEHICLES, by its id. */
 export const openVehicle = (id) => openLink({ vehicle: id });
 
-/** An ore in TOOLS > BREAK ROCK, by its id. */
+/** An ore in TOOLS > FIND ORE or BREAK ROCK, by its id. */
+export function openOre(ore) {
+  remember('toolsTab', 'find');
+  keep('toolsOre', ore);
+  jump.tab = 'tools';
+}
 export function openBreak(ore) {
   remember('toolsTab', 'break');
   if (ore) keep('toolsOre', ore);

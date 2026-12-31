@@ -3,6 +3,7 @@
   // window (lib/uex.js); distances and times come from the map and your ship's quantum drive. Rules in lib/trade.js.
   import Section from '../hud/Section.svelte';
   import Search from '../hud/Search.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import Notice from '../hud/Notice.svelte';
   import Scanning from '../hud/Scanning.svelte';
@@ -71,6 +72,11 @@
     return at ? data?.shops.find((shop) => shop.mapId === at.id)?.spot : null;
   });
 
+  // The rarer ones fold away; how many of them are set shows on the button.
+  const RARE = ['stop', 'fresh', 'loop', 'auto', 'docks', 'illegal', 'fill'];
+  let more = $state(remembered('tradeMore', false));
+  $effect(() => remember('tradeMore', more));
+  let set = $derived(RARE.filter((key) => (view === 'routes' || key === 'stop') && (asks[key] ?? USUAL[key]) !== USUAL[key]).length);
   let options = $derived({ ...asks, hold, budget: asks.budget ?? 0, stop: asks.stop ?? 0 });
   let found = $derived(data && hold > 0 && view === 'routes' ? runs(data, map, sums, options) : []);
   const today = (route) => priced(data, map, sums, route, options);
@@ -102,9 +108,15 @@
   const money = (value) => (value ? value.toLocaleString('en-US') : '–');
 </script>
 
+{#snippet saving(route)}
+  {#if isKept(route)}<Sure on ask="FORGET IT?" onsure={() => keepIt(route)}>SAVED</Sure>{:else}<button onclick={() => keepIt(route)}>SAVE</button>{/if}
+{/snippet}
 {#snippet actionsOf(route)}
-  <button aria-pressed={isKept(route)} class:on={isKept(route)} onclick={() => keepIt(route)}>{isKept(route) ? 'SAVED' : 'SAVE'}</button>
-  {#if activeOrg()}<button aria-pressed={Boolean(mineOut(route))} class:on={mineOut(route)} title="Your org sees it under SAVED & ORG for 14 days" onclick={() => share(route)}>{mineOut(route) ? 'SHARED WITH ORG' : 'SHARE WITH ORG'}</button>{/if}
+  {@render saving(route)}
+  {#if activeOrg()}
+    {#if mineOut(route)}<Sure on ask="STOP SHARING?" title="Your org sees it under SAVED & ORG for 14 days" onsure={() => share(route)}>SHARED WITH ORG</Sure>
+    {:else}<button title="Your org sees it under SAVED & ORG for 14 days" onclick={() => share(route)}>SHARE WITH ORG</button>{/if}
+  {/if}
 {/snippet}
 
 {#if data}
@@ -121,11 +133,7 @@
         <div class="framed"><span>SHIP</span><Search items={ships} bind:value={() => ship?.id ?? '', (id) => ((asks.ship = id), (asks.hold = null))} placeholder="Your ship" /></div>
         <label class="framed"><span>HOLD SCU</span><input type="number" min="1" max="100000" placeholder={String(sums?.cargo ?? '')} bind:value={asks.hold} /></label>
         <label class="framed"><span>BUDGET aUEC</span><input type="number" class="money" min="0" step="10000" placeholder="any" bind:value={asks.budget} /></label>
-        <label class="framed" title="Landing, loading and getting away again; counted at both ends"><span>MIN PER STOP</span><input type="number" min="0" max="120" bind:value={asks.stop} /></label>
-      </div>
-    {/if}
-    {#if view === 'routes'}
-      <div class="asks">
+        {#if view === 'routes'}
         {#each [['good', 'COMMODITY', goodItems, 'Any'], ['from', 'FROM', spots, 'Anywhere'], ['to', 'TO', spots, 'Anywhere']] as [key, label, items, any] (key)}
           <div class="framed">
             <span>{label}</span>
@@ -135,15 +143,23 @@
           </div>
         {/each}
         <label class="framed"><span>SYSTEM</span><select bind:value={asks.system}><option value="">All</option>{#each systems as system (system)}<option value={system}>Only {system}</option>{/each}</select></label>
-        <label class="framed" title="Leaves out prices nobody has confirmed for longer"><span>REPORTED</span><select bind:value={asks.fresh}><option value={1}>Last day</option><option value={3}>Last 3 days</option><option value={7}>Last week</option><option value={0}>Any time</option></select></label>
         <label class="framed"><span>BEST BY</span><select bind:value={asks.sort}><option value="hour">Profit per hour</option><option value="profit">Profit per run</option><option value="roi">Return on money</option><option value="each">Profit per SCU</option></select></label>
+        {/if}
+        <button aria-expanded={more} onclick={() => (more = !more)}>{more ? '▾' : '▸'} MORE{set ? ` (${set} SET)` : ''}</button>
       </div>
+    {/if}
+    {#if more && view !== 'goods'}
       <div class="asks checks">
+        <label class="framed" title="Landing, loading and getting away again; counted at both ends"><span>MIN PER STOP</span><input type="number" min="0" max="120" bind:value={asks.stop} /></label>
+        {#if view === 'routes'}
+        <label class="framed" title="Leaves out prices nobody has confirmed for longer"><span>REPORTED</span><select bind:value={asks.fresh}><option value={1}>Last day</option><option value={3}>Last 3 days</option><option value={7}>Last week</option><option value={0}>Any time</option></select></label>
         {#each [['loop', 'There and back', 'Adds the best load for the way back'], ['auto', 'Auto load only', 'Only shops that load your ship for you'], ['docks', 'Loading dock only', 'For ships too big for a pad'], ['illegal', 'Illegal goods', ''], ['fill', 'Ignore stock and demand', 'Fill the hold whatever was last reported']] as [key, label, title] (key)}
           <label {title}><input type="checkbox" bind:checked={asks[key]} /> {label}</label>
         {/each}
+        {/if}
       </div>
-    {:else if view === 'goods'}
+    {/if}
+    {#if view === 'goods'}
       <div class="asks checks">
         <input type="text" placeholder="Name, code or kind" aria-label="Filter commodities" bind:value={words} />
         <label><input type="checkbox" bind:checked={asks.illegal} /> Illegal goods</label>
@@ -198,8 +214,8 @@
         {#each posted as { entry, route } (entry.id)}
           <RouteCard route={today(route)} head="by {board.mine(entry) ? 'you' : entry.author}, {ago(entry.at)}" onopen={(name) => (opened = name)}>
             {#snippet actions()}
-              <button aria-pressed={isKept(route)} class:on={isKept(route)} onclick={() => keepIt(route)}>{isKept(route) ? 'SAVED' : 'SAVE'}</button>
-              {#if board.mine(entry) || board.data.manage}<button onclick={() => board.remove(entry.id)}>TAKE DOWN</button>{/if}
+              {@render saving(route)}
+              {#if board.mine(entry) || board.data.manage}<Sure title="Off your org's list" onsure={() => board.remove(entry.id)}>TAKE DOWN</Sure>{/if}
             {/snippet}
           </RouteCard>
         {/each}
@@ -253,10 +269,6 @@
   }
   .routes {
     --tall: 2;
-  }
-  .on {
-    background: var(--orange);
-    color: #000;
   }
   .label {
     display: block;

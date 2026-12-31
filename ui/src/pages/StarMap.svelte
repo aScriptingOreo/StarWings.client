@@ -16,6 +16,7 @@
   import MapScene from './MapScene.svelte';
   import Search from '../hud/Search.svelte';
   import Section from '../hud/Section.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import { coarse, pinch } from '../lib/pinch.js';
@@ -31,7 +32,7 @@
   import HangarClock from '../hud/HangarClock.svelte';
   import { PLACE as EXEC } from '../lib/hangar.js';
   import { askHangar } from '../lib/hangar.svelte.js';
-  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, project, resolve, stand, systemOf, touch, unproject, within } from '../lib/map.js';
+  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, project, resolve, spun, stand, systemOf, touch, unproject, within } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, typing } from '../lib/mapfx.js';
@@ -46,7 +47,7 @@
   import Notes from './Notes.svelte';
   import { board } from '../lib/board.svelte.js';
   import { notes } from '../lib/notes.svelte.js';
-  import { hhmm, level as gauge, mode, shortShard } from '../lib/hud.js';
+  import { hhmm, level as gauge, mode, placeText, shortShard } from '../lib/hud.js';
   import { hotkeyText } from '../lib/radio.js';
   import { nav } from '../lib/nav.svelte.js';
 
@@ -358,7 +359,7 @@
     });
   });
 
-  // Drag turns around the middle of the view, right drag moves along, the wheel zooms in on it. Capture starts with the drag, so
+  // Drag turns around the middle of the view, or a planet you're close to like a globe (`globe`), right drag moves along, the wheel zooms in on it. Capture starts with the drag, so
   // plain clicks still reach places.
   let drag = null;
   let slid = false; // the right button moved the map: no menu when it's let go
@@ -399,9 +400,25 @@
     const point = hit(spot);
     const cloud = point && spots.find((body) => GAS.has(body.id) && body.radius * camera.scale > half && distance(point, body.at) < body.radius * 1.001);
     if (point && whole(point)) return point; // a body seen from afar
-    const structures = [picked, ...near.map(({ id }) => id)].map((id) => id && locate(map, id)).filter((place) => place && !place.radius && place.kind !== 'star' && !place.loose && place.system === system);
-    const held = within(camera, spot, cloud ? null : point, structures.map((place) => ({ at: spotOf(place), size: sizeOf(place) })), { x: width / 2, y: height / 2 });
+    const held = within(camera, spot, cloud ? null : point, structures().map((place) => ({ at: spotOf(place), size: sizeOf(place) })), { x: width / 2, y: height / 2 });
     return held ?? (cloud ? unproject(camera, { ...spot, depth: 0 }) : null);
+  }
+  /** The place picked and those close by. */
+  const structures = () => [picked, ...near.map(({ id }) => id)].map((id) => id && locate(map, id)).filter((place) => place && !place.radius && place.kind !== 'star' && !place.loose && place.system === system);
+  const CLOSE_UP = 60; // px a place reaches from its middle to be what's looked at, instead of the planet it's on
+  /** The planet or moon under the pointer once it's bigger than the view, unless a place is looked at close up: `{ body, held }`, the spot of it at the pointer. */
+  function globe(spot) {
+    const near = (place) => distance(place.at, unproject({ ...camera, focal: 0 }, { x: 0, y: 0, depth: camera.focal })) - place.radius;
+    const body = spots.filter((place) => place.radius && place.kind !== 'star' && place.radius * camera.scale > half && touch(camera, place, spot)).sort((a, b) => near(a) - near(b))[0];
+    if (!body) return null;
+    const inView = structures().some((place) => {
+      const { x, y } = project(camera, spotOf(place));
+      const edge = Math.abs(project(camera, add(spotOf(place), [0, 0, sizeOf(place)])).y - y) + Math.abs(project(camera, add(spotOf(place), [sizeOf(place), 0, 0])).x - x);
+      return edge > CLOSE_UP && Math.abs(x) < width / 2 + edge && Math.abs(y) < height / 2 + edge;
+    });
+    if (inView) return null;
+    const point = !GAS.has(body.id) && hit(spot);
+    return { body, held: point && !afloat(body, point) ? point : add(body.at, touch(camera, body, spot)) };
   }
   /** The body `point` is on, while all of it fits the view. */
   const whole = (point) => spots.find((body) => body.radius && body.kind !== 'star' && body.radius * camera.scale <= half && distance(point, body.at) < body.radius * 1.05);
@@ -415,9 +432,11 @@
   }
   function down(event) {
     slid = false;
-    if (event.button === 1) return;
     const spot = pointer(event, event.currentTarget);
     const pan = event.button === 2;
+    // The middle button, or Shift, always turns and tilts.
+    const held = event.button !== 1 && !event.shiftKey && globe(spot);
+    if (held) return void (drag = { x: event.clientX, y: event.clientY, camera, moved: false, pan, point: held.held, spot, globe: held.body });
     const point = pan ? (grab(spot) ?? grab({ x: 0, y: 0 }) ?? camera.target) : pivot();
     if (!pan) pose = focused(camera, point); // the same picture, about what's turned round
     // A turn takes the camera's target to the depth of its middle (depth 0): the picture stays, and so does what it stands on.
@@ -433,6 +452,11 @@
       slid = drag.pan;
       land();
       event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (drag.globe) {
+      const { at, id } = drag.globe;
+      pose = spun(drag.camera, at, drag.point, drag.spot, { x: drag.spot.x + dx, y: drag.spot.y + dy }, GAS.has(id));
+      return;
     }
     const rate = 0.006 * drag.fine;
     // A turn counts from where it started; a pan stands anew on the ground it got to.
@@ -562,7 +586,7 @@
       const id = one.memberId;
       const place = one.own ? found : stand(map, one.hud, one.presence);
       const ship = one.hud?.type === 'Ship' ? one.hud : null;
-      const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: plain(one.presence?.place ?? ''), hud: one.hud, ship, place, crew: one.presence?.crew, shard: one.presence?.shard, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
+      const pilot = { id, name: one.displayName, own: Boolean(one.own), online: one.connected, wingId: one.wingId, says: placeText(one.presence?.place, one.presence?.placeCode), hud: one.hud, ship, place, crew: one.presence?.crew, shard: one.presence?.shard, away: Boolean(presence.shard && one.presence?.shard && one.presence.shard !== presence.shard) };
       const jump = ship?.jump;
       // Their own app names where the jump began; up to v0.1.14 it says the system, then what this window saw counts.
       const known = heard.get(id);
@@ -737,7 +761,8 @@
   let ordered = $state(remembered('mapOrders', true));
   $effect(() => remember('mapOrders', ordered));
   let markText = $state('');
-  const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${markText.trim()}`.trim() })) && (markText = '');
+  let orderText = $state('');
+  const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${orderText.trim()}`.trim() })) && (orderText = '');
   // A note is about the server you write it on, as your own Game.log names it (nothing from telemetry is stored on the
   // server), or about every one.
   let server = $state(null);
@@ -806,7 +831,7 @@
     const [x, y] = [event.clientX - box.left, event.clientY - box.top];
     const place = aimed(event.target, { x: x - width / 2, y: y - height / 2 });
     if (!place) {
-      const items = [{ text: 'WHOLE SYSTEM', run: () => overview() }, ...(you ? [{ text: 'LOCATE ME', run: () => visit(you) }] : [])];
+      const items = [{ text: 'WHOLE SYSTEM', run: () => overview() }, ...(you ? [{ text: 'MY POSITION', run: () => visit(you) }] : [])];
       return void (menu = { x, y, title: SYSTEMS.find(([id]) => id === system)[1], items });
     }
     const items = [{ text: 'FOCUS', run: () => visit(place) }];
@@ -819,7 +844,7 @@
     items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), (aside = 'right'), tick().then(() => noteField?.focus())) });
     const own = [...board.of('marker'), ...notes.all].filter((entry) => entry.item === place.id && notes.may(entry));
     if (own.length) items.push({ text: 'TAKE DOWN' });
-    for (const entry of own) items.push({ text: entry.own ? entry.note : `${mark(entry).kind} by ${entry.author}`, run: () => notes.remove(entry) });
+    for (const entry of own) items.push({ text: entry.own ? entry.note : `${mark(entry).kind} by ${entry.author}`, sure: true, run: () => notes.remove(entry) });
     const on = place.ground ? `${plain(map.byId.get(place.parent).text.name)} ` : '';
     menu = { x, y, title: on + plain(place.text.name), items };
   }
@@ -909,7 +934,7 @@
     <Tabs tabs={SYSTEMS} tab={system} size={13} onselect={(id) => overview(id)} />
     <Search {items} onpick={(item) => (item.ore ? ((seek = item.name), (aside = 'right')) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
     <button onclick={() => overview()}>SYSTEM</button>
-    <button disabled={!you} onclick={() => visit(you)}>LOCATE ME</button>
+    <button disabled={!you} title="Fly to where you are" onclick={() => visit(you)}>MY POSITION</button>
     <button class="notes" title="Everything you and your org wrote on the map, and notes from coordinates" onclick={() => (listing = true)}>NOTES ({notes.all.length})</button>
     <span class="layers">
       {#each LAYERS as [kind, label] (kind)}
@@ -926,6 +951,7 @@
         {@attach zooms}
         viewBox="{-width / 2} {-height / 2} {width || 1} {height || 1}"
         onpointerdown={down}
+        onmousedown={(event) => event.button === 1 && event.preventDefault()}
         onpointermove={move}
         onpointerup={up}
         onpointercancel={up}
@@ -1179,12 +1205,17 @@
               {#each [...board.of('marker'), ...notes.all].filter((entry) => entry.item === chosen.id) as entry (entry.id)}
                 {@const { kind, text, color } = mark(entry)}
                 <span class:away={elsewhere(entry, presence.shard)}><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {entry.kind === 'note' ? (entry.place ? shortShard(entry.place) : 'every server') : hhmm(entry.at)}</span>
-                  {#if notes.may(entry)}<button aria-label="Remove mark" onclick={() => notes.remove(entry)}>×</button>{/if}</span>
+                  {#if notes.may(entry)}<Sure label="Remove" title={entry.own ? 'Delete it' : 'Delete it for everyone'} onsure={() => notes.remove(entry)}>×</Sure>{/if}</span>
               {/each}
-              <input maxlength="120" placeholder={org ? 'A note, or words for an order' : 'A note'} aria-label="Text for the mark or note" bind:value={markText} bind:this={noteField} />
-              <span class="kinds">{#each org ? Object.entries(MARKS) : [] as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} sees it here for two hours" onclick={() => putMark(kind)}>{kind}</button>{/each}
-                <button disabled={!markText.trim()} title="{org && notes.sharing ? `For ${app.view.activeOrg.name}, until someone deletes it.` : 'Only you see it, until you delete it.'} Its server: {everywhere || !server ? 'every one' : shortShard(server)}." onclick={putNote}>NOTE</button></span>
-              {#if server}<label class="framed"><span>NOTE FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
+              {#if org}
+                <h4>ORDER FOR THE ORG, 2 HOURS</h4>
+                <input maxlength="100" placeholder="Words with it, if any" aria-label="Words for the order" bind:value={orderText} />
+                <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} gets it here and on the overlay" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
+              {/if}
+              <h4>NOTE, UNTIL IT'S DELETED</h4>
+              <span class="kinds"><input maxlength="120" placeholder="What's worth knowing here" aria-label="Note" bind:value={markText} bind:this={noteField} />
+                <button disabled={!markText.trim()} title="{org && notes.sharing ? `For ${app.view.activeOrg.name}, until someone deletes it.` : 'Only you see it, until you delete it.'} Its server: {everywhere || !server ? 'every one' : shortShard(server)}." onclick={putNote}>ADD NOTE</button></span>
+              {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
               {#if org}<label title="On: everyone in {app.view.activeOrg.name} sees it, for good; it can be deleted, not made yours alone again. Off: only you, on this device. You can share it later."><input type="checkbox" bind:checked={notes.sharing} /> Share with the org</label>{/if}
               {#if board.error}<span class="dim">{board.error}</span>{/if}
             </div>
@@ -1201,7 +1232,7 @@
         />
       {/if}
       </div>
-      <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom · DOUBLE-TAP close up · HOLD mark' : 'DRAG turn · RIGHT-DRAG move · WHEEL zoom · DOUBLE-CLICK close up · RIGHT-CLICK mark'}</span>
+      <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom · DOUBLE-TAP close up · HOLD mark' : 'DRAG turn · RIGHT-DRAG move · SHIFT-DRAG tilt · WHEEL zoom · DOUBLE-CLICK close up · RIGHT-CLICK mark'}</span>
       {#if interior}
         {#key interior}<Interior name={interior.name} shapes={interior.shapes} wings={interior.wings} onback={() => (interior = null)} />{/key}
       {/if}
@@ -1493,12 +1524,22 @@
     gap: 4px;
     margin-top: 6px;
   }
-  .marks button {
+  .marks :global(button) {
     padding: 0 8px;
   }
   .kinds {
     display: flex;
     gap: 4px;
+  }
+  .kinds input {
+    flex: 1;
+    min-width: 0;
+  }
+  .marks h4 {
+    margin: 6px 0 0;
+    color: var(--orange);
+    font-size: 11px;
+    letter-spacing: 0.06em;
   }
   .mate path {
     fill: var(--cyan);
@@ -1680,8 +1721,8 @@
     pointer-events: auto;
   }
   .exact.on {
-    border-color: var(--green);
-    color: var(--green);
+    background: var(--orange);
+    color: #000;
   }
   .mine {
     display: flex;

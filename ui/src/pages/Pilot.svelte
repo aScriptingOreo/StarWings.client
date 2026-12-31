@@ -13,8 +13,8 @@
     {/if}
     <span class="name">{view.session.name.toUpperCase()}</span>
     <span class="spacer"></span>
-    <button disabled={view.busy} title="Refresh organizations" onclick={() => call('refresh_profile')}>Refresh</button>
-    {#if !remote}<button onclick={() => call('sign_out')}>Sign out</button>{/if}
+    <button disabled={view.busy} title="Refresh organizations" onclick={() => call('refresh_profile')}>REFRESH</button>
+    {#if !remote}<button onclick={() => call('sign_out')}>SIGN OUT</button>{/if}
   </div>
 </Section>
 

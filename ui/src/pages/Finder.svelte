@@ -6,6 +6,8 @@
   import Search from '../hud/Search.svelte';
   import Rich from '../hud/Rich.svelte';
   import Scanning from '../hud/Scanning.svelte';
+  import Starters from '../hud/Starters.svelte';
+  import { looked } from '../lib/recent.js';
   import { show, shown } from '../lib/move.js';
   import { revealer, endless } from '../lib/reveal.svelte.js';
   import { app, gameData, liveFile, openUrl, remember, remembered } from '../lib/store.svelte.js';
@@ -46,7 +48,13 @@
   let only = $state(remembered('finderOnly', '')); // '', 'shop' or 'loot'
   $effect(() => remember('finderOnly', only));
   const reveal = revealer();
-  const run = () => reveal.run(() => ((query = text), (limit = PAGE)));
+  const apply = () => ((query = text), (limit = PAGE));
+  const run = () => {
+    looked('finder', { label: [...chips.map((chip) => chip.value), text.trim()].filter(Boolean).join(' + '), text, chips: $state.snapshot(chips) });
+    reveal.run(apply);
+  };
+  const again = (one) => ((text = one.text), (chips = one.chips ?? []), run());
+  const TRY = ['Arclight', 'Gold', 'Quantum drive', 'Lorville', 'Medical'].map((text) => ({ label: text, text }));
   const addChip = ({ kind, value }) => {
     if (!chips.some((chip) => chip.kind === kind && chip.value === value)) chips = [...chips, { kind, value }];
   };
@@ -104,7 +112,7 @@
   <div class="pinned"><Section title="FINDER" hint="Items come from the game files; players report shops and prices to UEX. Prices are in aUEC, commodities per SCU, and each shows the day it was last reported. Loot is where the game files can spawn it, best odds first; NPC drops and mission spawns aren't in there.">
     {#snippet stats()}{asked ? `${found.length} of ${data.items.length}` : `${data.items.length} entries`} · prices <button class="link" onclick={() => openUrl('https://uexcorp.space')}>UEX</button> {day(new Date(data.taken * 1000))}{/snippet}
     <div class="filters">
-      <Search {items} bind:query={text} free limit={10} onpick={addChip} onenter={run} placeholder="Item, ship, commodity, maker, place… then Enter" />
+      <Search {items} bind:query={text} free limit={10} onpick={addChip} onenter={run} ontype={apply} placeholder="Item, ship, commodity, maker, place…" />
       {#each chips as chip, at (chip.kind + chip.value)}
         <button class="chip" title="Remove" onclick={() => dropChip(at)}>
           <span class="kind">{chip.kind}</span><span>{chip.value}</span><span class="x">×</span>
@@ -188,6 +196,8 @@
     {/key}
     {#if !found.length}<p class="dim">Nothing matches.</p>{/if}
     {#if found.length > limit}<div class="more" use:endless={() => (limit += PAGE)}></div>{/if}
+  {:else}
+    <Starters id="finder" text="Where to buy, sell or loot anything in the game: type a name, a maker or a place." examples={TRY} onpick={again} />
   {/if}
   {#if opened}
     {#key opened}<ItemInfo item={opened} {data} {crafting} {missions} meta={detail(opened)} onclose={() => (opened = null)} />{/key}

@@ -30,6 +30,6 @@
   }
   button.on {
     color: #000;
-    background: var(--amber);
+    background: var(--orange);
   }
 </style>

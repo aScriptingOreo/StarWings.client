@@ -20,7 +20,7 @@
   {/each}
   {#if view.origin}
     <button class="gap" title="Pick a Discord server you manage and add the StarWing bot."
-      onclick={() => openUrl(`${view.origin}dashboard`)}>Create an organization on the web</button>
+      onclick={() => openUrl(`${view.origin}dashboard`)}>CREATE AN ORGANIZATION ON THE WEB</button>
   {/if}
 </Section>
 

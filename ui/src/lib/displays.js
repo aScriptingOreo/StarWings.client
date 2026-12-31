@@ -510,8 +510,8 @@ export const STARTERS = {
     ...keys(['v_power_toggle', 'v_power_toggle_thrusters', 'v_power_toggle_weapons'], 0, 0, 2), button('v_power_toggle_shields', 0, 1, 2),
     widget('lamps', 2, 1, 4, 1), ...reads('bar', ['hydrogen', 'quantumFuel', 'boost'], 0, 2, 2), ...reads('text', ['plants', 'coolers', 'lifeSupport', 'gravityGen', 'sensors', 'emitters'], 0, 3),
   ]],
-  QUANTUM: ['Fuel, spool and where the jump goes', 6, 4, [
-    value('quantumFuel', 'dial', 0, 0, 2, 2), value('destination', 'text', 2, 0, 4, 1), value('eta', 'text', 2, 1, 2, 1), value('left', 'text', 4, 1, 2, 1), ...reads('bar', ['spool', 'calibration'], 0, 2, 3),
+  QUANTUM: ['The jump on a small map, the ship itself between jumps, fuel and spool', 6, 4, [
+    widget('ship', 0, 0, 4, 3), value('quantumFuel', 'bar', 4, 0, 2, 1), value('spool', 'bar', 4, 1, 2, 1), value('calibration', 'bar', 4, 2, 2, 1),
     ...keys(['v_master_mode_set_nav', 'v_toggle_quantum_mode', 'v_invoke_ping'], 0, 3, 2),
   ]],
   LANDING: ['Down safely, and what the pad needs', 6, 4, [

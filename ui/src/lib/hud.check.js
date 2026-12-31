@@ -1,6 +1,10 @@
 // node ui/src/lib/hud.check.js
 import assert from 'node:assert/strict';
-import { AMBER, RED, chronoRuns, failing, groupContracts, shieldFaces, trouble } from './hud.js';
+import { AMBER, RED, chronoRuns, failing, groupContracts, placeText, shieldFaces, systemIn, trouble } from './hud.js';
+
+// Which system: a gateway is called after where it leads, not after where it is.
+for (const [code, system] of [['RR_JP_StantonPyro', 'STANTON'], ['LOC_rs_ext_stan-pyro_jp1', 'STANTON'], ['rs_ext_pyro-stan_jp1', 'PYRO'], ['rr_jp_nyxpyro', 'NYX'], ['RR_HUR_L1', 'STANTON'], ['rs_ext_cru-leo1', 'STANTON'], ['LOC_RR_S3_L1', 'STANTON'], ['RR_P3_LEO', 'PYRO'], ['Orison_LOC', 'STANTON'], ['GrimHEX_OC', 'STANTON'], ['levski_all-001', 'NYX'], ["Location_HT_A_SecurityPost_S_001 (Standish's Security)", 'NYX'], ['MISSION_QT_Quantum_Beacon_9', null], [null, null]]) assert.equal(systemIn(code), system, code);
+assert.deepEqual([placeText('Pyro Gateway', 'RR_JP_StantonPyro'), placeText('Pyro Gateway', 'rr_jp_nyxpyro', true), placeText('Pyro Gateway', 'rr_jp_stantonpyro', true), placeText('Stanton', 'StantonSolarSystem'), placeText('Mission beacon', 'mission_qt_1'), placeText(null, 'rr_p3_leo')], ['STANTON · PYRO GATEWAY', 'NYX · PYRO GATEWAY', 'STAN · PYRO GATEWAY', 'STANTON', 'MISSION BEACON', '']);
 
 const faces = (shieldFaces_, extra) => shieldFaces({ shieldFaces: shieldFaces_, shields: null, shieldsOff: false, ...extra });
 assert.deepEqual(faces([100, 80, 45, 10]), [100, 80, 45, 10]);

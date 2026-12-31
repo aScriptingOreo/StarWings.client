@@ -2,6 +2,7 @@
   import Lot from '../hud/Lot.svelte';
   import Modal from '../hud/Modal.svelte';
   import Hint from '../hud/Hint.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import { board } from '../lib/board.svelte.js';
   import { clock } from '../lib/clock.svelte.js';
@@ -46,7 +47,7 @@
             {:else}
               <div class="lot" class:low={!lot.fits} title={lot.fits ? '' : `Below ${row.quality}, the highest quality somebody needs`}>
                 <span>{count(lot.qty)}{unit}</span><span>{lot.quality == null ? 'quality not said' : `quality ${lot.quality}`}</span><span>{lot.place ?? ''}</span><span class="dim">{age(lot.at)}</span>
-                {#if board.data.manage}<button aria-label="Remove" title="Take it off the list" onclick={() => board.remove(lot.id)}>×</button>{/if}
+                {#if board.data.manage}<Sure label="Remove" title="Take it off the list, for everyone" onsure={() => board.remove(lot.id)}>×</Sure>{/if}
               </div>
             {/if}
           {/each}
@@ -64,7 +65,7 @@
               {#if need.state === 'open' && !board.mine(need)}<button onclick={() => board.move(need.id, 'take')}>I'LL BRING IT</button>{/if}
               {#if need.state === 'taken' && need.takerId === board.data.you}<button onclick={() => board.move(need.id, 'drop')}>LET GO</button>{/if}
               {#if need.state === 'taken' && (board.mine(need) || need.takerId === board.data.you)}<button onclick={() => board.move(need.id, 'done')}>DELIVERED</button>{/if}
-              {#if board.mine(need) || board.data.manage}<button aria-label="Remove" onclick={() => board.remove(need.id)}>×</button>{/if}
+              {#if board.mine(need) || board.data.manage}<Sure label="Remove" title="Take it off the list, for everyone" onsure={() => board.remove(need.id)}>×</Sure>{/if}
             {/if}
           </div>
         {/each}

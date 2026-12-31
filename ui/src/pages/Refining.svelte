@@ -1,5 +1,7 @@
 <script>
+  import { placeText } from '../lib/hud.js';
   import Section from '../hud/Section.svelte';
+  import Sure from '../hud/Sure.svelte';
   import { mines, totals } from '../lib/board.js';
   import { board } from '../lib/board.svelte.js';
   import { clock } from '../lib/clock.svelte.js';
@@ -31,7 +33,7 @@
 <Section title="MINING AND REFINING">
   {#snippet stats()}{miners.length} out, {jobs.length} {jobs.length === 1 ? 'job' : 'jobs'}{/snippet}
   {#each miners as { memberId, displayName, hud, presence } (memberId)}
-    <div class="row"><b>{displayName}</b><span>{hud.model}</span><span class="grow dim">{presence?.place ?? ''}</span></div>
+    <div class="row"><b>{displayName}</b><span>{hud.model}</span><span class="grow dim">{placeText(presence?.place, presence?.placeCode)}</span></div>
   {/each}
   <form onsubmit={refine}>
     <input class="item" list="ores" maxlength="100" placeholder="Ore" aria-label="Ore" bind:value={job.item} />
@@ -47,7 +49,7 @@
       <b>{count(one.qty)} SCU {one.item}</b>
       <span>{one.place ?? ''}</span>
       <span class="grow dim">{own(one) ? 'yours' : one.author}</span>
-      {#if mayClear(one)}<button onclick={() => board.remove(one.id)}>{one.ends <= clock.now ? 'COLLECTED' : 'REMOVE'}</button>{/if}
+      {#if mayClear(one)}{#if one.ends <= clock.now}<button onclick={() => board.remove(one.id)}>COLLECTED</button>{:else}<Sure title="Take it off the list, for everyone" onsure={() => board.remove(one.id)}>REMOVE</Sure>{/if}{/if}
     </div>
   {:else}
     <p class="dim">No refinery jobs. Type in what your terminal says; the game doesn't tell StarWing.</p>

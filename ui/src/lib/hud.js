@@ -1,5 +1,5 @@
 // HUD rules shared by every component: colors, modes, grouping.
-import { normal } from './markup.js';
+import { normal, plain } from './markup.js';
 
 export const ORANGE = '#ff9900';
 export const AMBER = '#ffc400';
@@ -35,6 +35,23 @@ export function shieldFaces({ shieldFaces: faces, shields, shieldsOff }) {
   if (faces.length >= 4) return faces.slice(0, 4);
   if (faces.length >= 2) return [faces[0], faces[1], undefined, undefined];
   return Array(4).fill(faces[0] ?? (shieldsOff ? 0 : (shields ?? null)));
+}
+
+/** The star system a place's code (`presence.placeCode`, `qtCode`) belongs to, or null: most say it, the rest by what is only there. */
+export function systemIn(code) {
+  const lower = (code ?? '').toLowerCase();
+  // A gateway names both ends, its own system first: `rr_jp_stantonpyro` stands in Stanton and is called Pyro Gateway.
+  const named = /stanton|stan-|pyro|nyx/.exec(lower)?.[0];
+  if (named) return named.startsWith('stan') ? 'STANTON' : named.toUpperCase();
+  if (/(?:^|_)(?:hur|cru|arc|mic|s\d)[-_]l|^(?:loc_|ooc_)?(?:area\d|grimhex|lorville|orison|newbabbage|new_babbage|crusader|hurston|arccorp|microtech|securitypostkareah|covalexshippinghub)/.test(lower)) return 'STANTON';
+  if (/rr_p\d/.test(lower)) return 'PYRO';
+  return /^(?:location|cluster)_ht_|delamar|glaciem|levski|keeger|^tsg_/.test(lower) ? 'NYX' : null;
+}
+/** A place as wingmates read it, its system first: `STANTON · PYRO GATEWAY`. `short`: `STAN`, where there's little room. */
+export function placeText(name, code, short = false) {
+  const text = plain(name ?? '').toUpperCase();
+  const system = text && systemIn(code);
+  return !system || text === system || text === `${system} SYSTEM` ? text : `${short ? system.slice(0, 4) : system} · ${text}`;
 }
 
 const SYSTEMS = ['PWR', 'WPN', 'THR', 'SHLD', 'COOL', 'QDRV', 'RADR'];

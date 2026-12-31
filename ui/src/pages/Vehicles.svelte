@@ -120,7 +120,7 @@
     {/if}
   {/snippet}
   <div class="slides">
-    <Slide title="VEHICLES" grow={shares.list} bind:width={widths.list} open={open.list} ontoggle={() => (open.list = !open.list)} count={shown.length}>
+    <Slide title="VEHICLES" hint="Every ship and ground vehicle in the game: its numbers, its modules, what it costs. PLEDGE or IN-GAME marks one as yours; what you own stands in FLEET." grow={shares.list} bind:width={widths.list} open={open.list} ontoggle={() => (open.list = !open.list)} count={shown.length}>
       <div class="vehicles">
       <Split id="vehicles" start={300} min={200} rest={240}>
         {#snippet first()}
@@ -336,7 +336,7 @@
     color: var(--amber);
   }
   .act.compare.on {
-    background: var(--amber);
+    background: var(--orange);
     color: #000;
   }
   .quick {
@@ -483,8 +483,8 @@
     color: var(--orange);
   }
   .owned button.on {
-    background: var(--green);
-    border-color: var(--green);
+    background: var(--orange);
+    border-color: var(--orange);
     color: #000;
   }
   .dim {

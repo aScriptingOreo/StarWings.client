@@ -5,7 +5,7 @@
   import { amount } from '../lib/crafting.js';
   import { queue } from '../lib/queue.svelte.js';
 
-  /** The crafting shopping list (TOOLS > CRAFTING); ticks work while the overlay takes the mouse. */
+  /** The crafting shopping list (DATABASE > CRAFTING); ticks work while the overlay takes the mouse. */
   let { background, mode } = $props();
   let needs = $derived(queue.needs);
 </script>

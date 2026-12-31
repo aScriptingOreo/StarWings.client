@@ -4,10 +4,12 @@
   import Status from '../hud/Status.svelte';
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
+  import { did, flight } from '../lib/flight.svelte.js';
+  import { jump } from '../lib/missions.svelte.js';
   import { calm, setCalm } from '../lib/calm.svelte.js';
   import { app, appVersion, call, openUrl, remember, remembered, setHotkey, setSettings } from '../lib/store.svelte.js';
   import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
-  import { GAUGES, limitsOf } from '../lib/alerts.js';
+  import { GAUGES, POPUP, SOUND, limitsOf } from '../lib/alerts.js';
 
   let view = $derived(app.view);
   let settings = $derived(view.settings);
@@ -22,9 +24,11 @@
     ['chronoToggle', 'Start / stop chrono'],
     ['readyYes', 'Ready'],
     ['readyNo', 'Not ready'],
-    ['locate', 'Recalibrate my position'],
+    ['locate', 'Update my position'],
     ['radio', 'Radio: hold to talk'],
   ];
+
+  const setLimit = (key, value) => setSettings({ alerts: { ...settings.alerts, [key]: value } });
 
   /** Which slides are open, as in DATABASE > VEHICLES. */
   let open = $state({ overlay: true, widgets: true, keys: true, app: true, game: false, account: false, ...remembered('settingsSlides', {}) });
@@ -76,7 +80,7 @@
         </select>
       </label>
       <div class="row">
-        <button onclick={() => call('set_overlay_mode', { mode: 'layout' })}>Edit overlay layout</button>
+        <button onclick={() => call('set_overlay_mode', { mode: 'layout' })}>EDIT OVERLAY LAYOUT</button>
       </div>
     {/if}
   {/if}
@@ -102,9 +106,21 @@
         </span>
       {/if}
     {/each}
-  {#if settings.overlayWidgets?.alerts?.on}
-    {@const limits = limitsOf(settings)}
-    {@const setLimit = (key, value) => setSettings({ alerts: { ...settings.alerts, [key]: value } })}
+  <h4 class="label">CHAT NOTIFICATIONS <Hint text="In game a pop-up is a plate on the overlay (widget ALERTS), otherwise a notification of your system. None while you look at StarWing. Ordinary messages get no plate while the chat widget is always up, and make a sound every few seconds at most." /></h4>
+  {#each [['mention', 'Someone calls you @'], ['message', 'Any other message']] as [key, label] (key)}
+    <label class="framed row"><span>{label}</span>
+      <select value={limitsOf(settings)[key]} onchange={(event) => setLimit(key, +event.currentTarget.value)}>
+        <option value={POPUP + SOUND}>Pop-up and sound</option>
+        <option value={POPUP}>Pop-up</option>
+        <option value={SOUND}>Sound</option>
+        <option value={0}>Off</option>
+      </select>
+    </label>
+  {/each}
+  {@const limits = limitsOf(settings)}
+  <h4 class="label">YOUR BODY <Hint text="Low oxygen, food and water, and an alarm while you suffocate. Heard also while the overlay is off; what you see of it is a plate of the widget ALERTS. The game doesn't say whether your helmet is on: the alarm goes by the oxygen in your blood falling where there is no air." /></h4>
+  <label><input type="checkbox" checked={Boolean(limits.vitals)} onchange={(event) => setLimit('vitals', +event.currentTarget.checked)} /> Warning tones</label>
+  <label><input type="checkbox" checked={Boolean(limits.air)} onchange={(event) => setLimit('air', +event.currentTarget.checked)} /> Suffocation alarm</label>
     <h4 class="label">ALERTS UNDER</h4>
       {#each Object.entries(GAUGES) as [key, [label]] (key)}
         <label class="framed row" title="0 turns it off"><span>{label} %</span>
@@ -112,7 +128,8 @@
             onchange={(event) => setLimit(key, Math.max(0, Math.min(95, Math.round(+event.currentTarget.value) || 0)))} />
         </label>
       {/each}
-      {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['blueprint', 'Contract drops a wanted blueprint'], ['order', 'Order on the map']] as [key, label] (key)}
+  {#if settings.overlayWidgets?.alerts?.on}
+      {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['mates', 'Wingmate coming to you'], ['blueprint', 'Contract drops a wanted blueprint'], ['order', 'Order on the map']] as [key, label] (key)}
         <label><input type="checkbox" checked={Boolean(limits[key])} onchange={(event) => setLimit(key, +event.currentTarget.checked)} /> {label}</label>
       {/each}
   {/if}
@@ -133,6 +150,7 @@
     <input type="checkbox" checked={calm()} onchange={(event) => setCalm(event.currentTarget.checked)} />
     No animations <Hint text="Lighter on the PC. Counts for the app and the overlay." />
   </label>
+  {#if flight.done.hidden}<div class="row"><button onclick={() => (did('hidden', false), (jump.tab = 'me'))}>SHOW FIRST FLIGHT AGAIN</button></div>{/if}
   <label>
     <input type="checkbox" checked={settings.intelBottom} onchange={(event) => setSettings({ intelBottom: event.currentTarget.checked })} />
     Intel under the wings <Hint text="In ORG VIEW, instead of in a column on the right. A window higher than wide always has it there." />
@@ -168,7 +186,7 @@
       value={view.local.denied ? 'PASSPHRASE REFUSED' : 'AWAITING 127.0.0.1:2942'}
       color={view.local.denied ? 'var(--red)' : 'var(--grey)'}
     >
-      <button onclick={() => call('open_telemetry_setup')}>Telemetry setup</button>
+      <button onclick={() => call('open_telemetry_setup')}>TELEMETRY SETUP</button>
     </Status>
   {/if}
   {#if view.local.logSource}
@@ -195,9 +213,9 @@
   {#if view.session}
     {#if view.origin}<Status label="SERVER" value={view.origin} />{/if}
     <div class="row">
-      {#if view.activeOrg}<button onclick={() => call('select_org', { orgId: null })}>Change organization</button>{/if}
+      {#if view.activeOrg}<button onclick={() => call('select_org', { orgId: null })}>CHANGE ORGANIZATION</button>{/if}
       {#if view.origin}
-        <button title="Link Discord servers, map Discord roles and create invites (admins)." onclick={() => openUrl(`${view.origin}dashboard`)}>Open web dashboard</button>
+        <button title="Link Discord servers, map Discord roles and create invites (admins)." onclick={() => openUrl(`${view.origin}dashboard`)}>OPEN WEB DASHBOARD</button>
       {/if}
     </div>
     <Pilot />

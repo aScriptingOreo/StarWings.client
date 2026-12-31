@@ -23,6 +23,6 @@
 
 <Status label="LINK" {value} {color}>
   {#if wing?.connection === 'replaced'}
-    <button onclick={() => call('connect_here')}>Connect here</button>
+    <button onclick={() => call('connect_here')}>CONNECT HERE</button>
   {/if}
 </Status>

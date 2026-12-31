@@ -59,21 +59,23 @@
   let briefed = $state({});
   const loadBriefings = async () => (briefings ??= await mapFile('briefings').catch(() => null));
   loadBriefings();
-  const reading = (mission, drops) => briefed[mission.id] ?? Boolean(briefings && mission.about !== undefined && !drops.length);
+  const reading = (mission, drops) => briefed[mission.id] ?? taste(mission, drops);
+  const taste = (mission, drops) => briefed[mission.id] === undefined && Boolean(briefings && mission.about !== undefined && !drops.length); // its first lines, unasked
   function brief(mission, drops) {
-    briefed[mission.id] = !reading(mission, drops);
+    briefed[mission.id] = taste(mission, drops) || !reading(mission, drops);
     loadBriefings();
   }
   // Cards drawn so far: more print in as the list scrolls (waterfall).
   const PAGE = 24;
   let limit = $state(PAGE);
 
-  // Typing only suggests; Enter (or a chip added or removed) commits the query: a short MATCHING
+  // Typing filters what is there in place. Enter (or a chip added or removed) shows it anew: a short MATCHING
   // plate, then the cards reveal one by one under status plates, like pilot cards (lib/move.js).
   let query = $state(untrack(() => text));
   nav('missions', () => ({ query, chips, onlyBlueprints, order }), (was) => (({ query, chips, onlyBlueprints, order } = was), (text = query), (limit = PAGE)));
   const reveal = revealer();
-  const search = () => reveal.run(() => ((query = text), (limit = PAGE)));
+  const apply = () => ((query = text), (limit = PAGE));
+  const search = () => reveal.run(apply);
   // The pack arriving after the page opened gets the same reveal.
   let arrived = untrack(() => Boolean(data));
   $effect(() => {
@@ -156,19 +158,19 @@
         .toLowerCase();
       return words.every((word) => haystack.includes(word));
     });
-    const key = ship ? (mission) => chance(data, mission, ship) : ORDER[order];
-    return key ? found.map((mission) => [key(mission), mission]).sort((a, b) => b[0] - a[0]).map(([, mission]) => mission) : found;
+    const key = ship ? (mission) => chance(data, mission, ship) : (ORDER[order] ?? ((mission) => Number(mission.drops.length > 0)));
+    return found.map((mission) => [key(mission), mission]).sort((a, b) => b[0] - a[0]).map(([, mission]) => mission);
   });
 </script>
 
 {#if !data}
   <NoData />
 {:else}
-  <div class="pinned"><Section title="MISSIONS">
+  <div class="pinned"><Section title="MISSIONS" hint="The game's servers work out what most contracts pay, so a card only names aUEC where the game files do. Missions with drops come first unless you sort them.">
     {#snippet stats()}{matches.length} of {cards.length}{/snippet}
     <div class="filters">
-      <Search items={suggestions} bind:query={text} free limit={10} onpick={addChip} onenter={search}
-        placeholder="Mission, blueprint, giver, system, faction… then Enter" />
+      <Search items={suggestions} bind:query={text} free limit={10} onpick={addChip} onenter={search} ontype={apply}
+        placeholder="Mission, blueprint, giver, system, faction…" />
       {#each chips as chip, index (chip.kind + chip.value)}
         <button class="chip" title="Remove" onclick={() => dropChip(index)}>
           <span class="kind">{chip.kind}</span><Rich text={chip.kind === 'BP' ? bpName(chip.value) : chip.kind === 'SHIP' ? (data.ships?.[chip.value]?.name ?? chip.name) : chip.name} /><span class="x">×</span>
@@ -177,7 +179,7 @@
       <label><input type="checkbox" bind:checked={onlyBlueprints} onchange={search} /> Blueprint drops only</label>
       <label class="framed"><span>SORT</span>
         <select bind:value={order} onchange={search} disabled={Boolean(ship)} title={ship ? 'Sorted by chance of the searched ship' : ''}>
-          <option value="">As listed</option>
+          <option value="">With drops first</option>
           <option value="rep">Most rep</option>
           <option value="pace">Most rep per minute</option>
           <option value="pay">Most aUEC (where the files say)</option>
@@ -221,7 +223,7 @@
         </header>
         <!-- The briefing takes the drops' place, so the card keeps its size. -->
         {#if reading(mission, list)}
-          <p class="briefing fill">{#if briefings}<Rich text={briefings.texts[mission.about]?.name ?? ''} />{:else}Loading…{/if}</p>
+          <p class="briefing" class:fill={!taste(mission, list)} class:taste={taste(mission, list)}>{#if briefings}<Rich text={briefings.texts[mission.about]?.name ?? ''} />{:else}Loading…{/if}</p>
         {:else}
         <div class="drops fill">
           {#each list as drop, index (index)}
@@ -254,21 +256,18 @@
           </div>
         {/if}
         {#if mission.about !== undefined}
-          <button class="brief" aria-expanded={reading(mission, list)} onclick={() => brief(mission, list)}>{reading(mission, list) ? '▾' : '▸'} BRIEFING{#if !list.length}<span class="dim">{' · NO DROPS'}</span>{/if}</button>
+          <button class="brief" aria-expanded={reading(mission, list) && !taste(mission, list)} onclick={() => brief(mission, list)}>{reading(mission, list) && !taste(mission, list) ? '▾' : '▸'} BRIEFING{#if !list.length}<span class="dim">{' · NO DROPS'}</span>{/if}</button>
         {/if}
         <footer>
-          <div>
-            <span class="label">aUEC</span>
-            {#if mission.aUEC}<span class="value">{aUEC(mission.aUEC)}</span>
-            {:else if mission.calculated}<span class="dim">Unknown</span>
-            {:else}<span class="dim">–</span>{/if}
-          </div>
-          <div class="rep">
-            <span class="label">REP</span>
-            {#each mission.rep.filter((rep) => rep.amount) as { faction, amount } (faction.name)}
-              <span class="value">+{amount}</span><span class="dim"><Rich text={faction.name} /></span>
-            {:else}<span class="dim">–</span>{/each}
-          </div>
+          {#if mission.aUEC}<div><span class="label">aUEC</span><span class="value">{aUEC(mission.aUEC)}</span></div>{/if}
+          {#if mission.rep.some((rep) => rep.amount)}
+            <div class="rep">
+              <span class="label">REP</span>
+              {#each mission.rep.filter((rep) => rep.amount) as { faction, amount } (faction.name)}
+                <span class="value">+{amount}</span><span class="dim"><Rich text={faction.name} /></span>
+              {/each}
+            </div>
+          {/if}
         </footer>
       </article>
     {/each}
@@ -325,6 +324,18 @@
     font-size: 13px;
     line-height: 1.35;
     user-select: text;
+  }
+  .briefing.taste {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    flex: 1 1 0;
+    max-height: 68px;
+    margin-bottom: auto;
+    overflow: hidden;
+    white-space: normal;
+    color: #a0a0a0;
   }
   .tile-grid {
     --tall: 2;
@@ -384,6 +395,7 @@
     gap: 0 6px;
   }
   .rep {
+    margin-left: auto;
     justify-content: flex-end;
     text-align: right;
   }

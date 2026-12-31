@@ -137,6 +137,8 @@ fn main() {
                 );
             });
             std::thread::spawn(move || ticker(handle));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || seek_game(&handle));
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
@@ -464,6 +466,27 @@ fn ticker(app: AppHandle) {
             last = view;
         }
         follow_game(&app);
+    }
+}
+
+/// While the telemetry setup is open: whether the game runs and its telemetry is on, for the checklist.
+fn seek_game(app: &AppHandle) {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if !app
+            .state::<Shared>()
+            .lock()
+            .expect("core lock")
+            .telemetry_setup
+        {
+            continue;
+        }
+        let telemetry = game::listening();
+        let seen = state::GameSeen {
+            running: telemetry || spot::game_open(),
+            telemetry,
+        };
+        app.state::<Shared>().lock().expect("core lock").game_seen = seen;
     }
 }
 
@@ -1460,9 +1483,22 @@ async fn org_ops(
         .map_err(|error| error.to_string())
 }
 
-/// A notification of the operating system, for the windows (an operation about to start).
+/// A notification of the operating system, for the windows (an operation about to start, a line in chat).
+/// `away`: not while the game or StarWing is in front, where it shows anyway.
 #[tauri::command]
-fn notify(app: AppHandle, title: String, body: String) {
+fn notify(app: AppHandle, title: String, body: String, away: Option<bool>) {
+    #[cfg(windows)]
+    let game = spot::game_in_front();
+    #[cfg(not(windows))]
+    let game = false;
+    let looking = || {
+        app.webview_windows()
+            .values()
+            .any(|window| window.is_focused().unwrap_or(false))
+    };
+    if away == Some(true) && (game || looking()) {
+        return;
+    }
     announce(&app, &title, &body);
 }
 

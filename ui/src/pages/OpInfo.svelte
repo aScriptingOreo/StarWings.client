@@ -1,5 +1,6 @@
 <script>
   import Modal from '../hud/Modal.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import { clock } from '../lib/clock.svelte.js';
   import { hhmm } from '../lib/hud.js';
@@ -14,7 +15,6 @@
   let me = $derived(op.answers.find((one) => one.id === you));
   let running = $derived(op.state === 'planned' || op.state === 'live');
   let wingOf = $derived(new Map(ops.data.wings.map((wing) => [wing.id, wing])));
-  let deleting = $state(false);
   const answer = (id, role = null) => ops.answer(op.id, id, role, me?.note ?? null);
   const turn = (state) => ops.save({ ...op, state });
   const tick = (at) => ops.save({ ...op, steps: op.steps.map((step, index) => (index === at ? { ...step, done: !step.done } : step)) });
@@ -70,8 +70,7 @@
   {#if ops.error}<p class="error">{ops.error}</p>{/if}
   {#snippet footer()}
     {#if mayEdit}
-      {#if deleting}<span class="error">Gone for everyone.</span><button onclick={() => (onclose(), ops.remove(op.id))}>REALLY DELETE</button><button onclick={() => (deleting = false)}>KEEP IT</button>
-      {:else}<button onclick={() => (deleting = true)}>DELETE</button>{/if}
+      <Sure title="For everyone" onsure={() => (onclose(), ops.remove(op.id))}>DELETE</Sure>
     {/if}
     {#if ops.data.plans}<button title="A copy one week later, to change and save" onclick={() => onedit(again(op, clock.now))}>AGAIN NEXT WEEK</button>{/if}
     {#if mayEdit}

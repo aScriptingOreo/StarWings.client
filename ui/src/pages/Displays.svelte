@@ -4,6 +4,7 @@
   import Hint from '../hud/Hint.svelte';
   import Modal from '../hud/Modal.svelte';
   import Notice from '../hud/Notice.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import DisplayAuto from './DisplayAuto.svelte';
   import DisplayPicker from './DisplayPicker.svelte';
@@ -54,13 +55,11 @@
   let adding = $state(preset.has('add') ? { x: 0, y: 0 } : null); // the cell something is picked for
   let making = $state(preset.has('new'));
   let chosen = $state(null); // tile id
-  let removing = $state(false);
   let tile = $derived(editing ? page?.tiles.find(({ id }) => id === chosen) : null);
   let on = $derived(page?.id); // on its own, or every edit of the page would let go of the tile
   $effect(() => {
     on;
     chosen = null;
-    removing = false;
   });
 
   // Turns the page once what you do has changed for a moment; after that your own pick stays until it changes again.
@@ -100,7 +99,6 @@
   }
   const drop = () => change({ ...page, tiles: page.tiles.filter(({ id }) => id !== chosen) });
   function remove() {
-    if (!removing) return void (removing = true);
     save(pages.filter(({ id }) => id !== page.id));
     editing = false;
   }
@@ -198,7 +196,7 @@
             <span class="framed count"><span>{name}</span><button aria-label="Fewer {name.toLowerCase()}" disabled={page[side] < 2 || !regrid(page, page.cols - (side === 'cols'), page.rows - (side === 'rows'))} onclick={() => change(regrid(page, page.cols - (side === 'cols'), page.rows - (side === 'rows')))}>-</button><b>{page[side]}</b><button aria-label="More {name.toLowerCase()}" disabled={page[side] >= MOST} onclick={() => change(regrid(page, page.cols + (side === 'cols'), page.rows + (side === 'rows')))}>+</button></span>
           {/each}
           <span class="framed count"><span>ORDER</span><button aria-label="Earlier" disabled={!place} onclick={() => shift(-1)}>◀</button><button aria-label="Later" disabled={place === pages.length - 1} onclick={() => shift(1)}>▶</button></span>
-          <button class="red" onclick={remove}>{removing ? 'AGAIN TO DELETE THE PAGE' : 'DELETE PAGE'}</button>
+          <Sure onsure={remove}>DELETE PAGE</Sure>
         {/if}
       </div>
     {/if}

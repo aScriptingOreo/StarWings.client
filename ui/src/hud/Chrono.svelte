@@ -70,9 +70,9 @@
     {#if controls}
       {#if wing?.comms}
         <div class="controls">
-          <button onclick={() => send(chrono?.running ? 'stop' : 'start')}>{chrono?.running ? 'Stop' : 'Start'}</button>
-          <button title="Back to the start (a countdown keeps its length)" onclick={() => send('reset')}>Reset</button>
-          <button title="Forget it" onclick={() => send('clear')}>Clear</button>
+          <button onclick={() => send(chrono?.running ? 'stop' : 'start')}>{chrono?.running ? 'STOP' : 'START'}</button>
+          <button title="Back to the start (a countdown keeps its length)" onclick={() => send('reset')}>RESET</button>
+          <button title="Forget it" onclick={() => send('clear')}>CLEAR</button>
           <span class="label">COUNTDOWN</span>
           {#each PRESETS as [label, value]}<button onclick={() => send('countdown', { ms: value })}>{label}</button>{/each}
           <input bind:value={custom} placeholder="h:mm:ss" title="90 = 90 s · 1:30 · 1:20:35" size="5"

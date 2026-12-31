@@ -20,7 +20,7 @@
       <p>Type the code StarWing shows on your PC: SETTINGS, APP, Remote access.</p>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={code} inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000" aria-label="Code" autofocus />
-      <button class="go" disabled={busy || code.replace(/\D/g, '').length < 6}>Connect</button>
+      <button class="go" disabled={busy || code.replace(/\D/g, '').length < 6}>CONNECT</button>
       {#if said}<p class="bad" role="alert">{said}</p>{/if}
     </form>
   </Intro>

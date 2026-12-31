@@ -7,19 +7,19 @@
 </script>
 
 <div class="center">
-  <Intro step={1} title="Pilot authentication">
+  <Intro step={1} title="Sign in">
     <div class="body">
       {#if view.pairing}
         <p>Match this code in your browser.</p>
         <div class="code">{view.pairing.code}</div>
         <div class="row">
-          <button onclick={() => openUrl(view.pairing.url)}>Open sign-in page</button>
-          <button onclick={() => call('cancel_sign_in')}>Cancel</button>
+          <button onclick={() => openUrl(view.pairing.url)}>OPEN SIGN-IN PAGE</button>
+          <button onclick={() => call('cancel_sign_in')}>CANCEL</button>
         </div>
       {:else}
-        <p>Sign in with Discord to use StarWing.</p>
+        <p>Your Discord servers tell StarWing which org you fly with. It sees your name and your server list, never your messages.</p>
         <button class="go" disabled={view.busy} onclick={() => call('sign_in', { server })}>
-          {view.busy ? 'Signing in…' : 'Sign in with Discord'}
+          {view.busy ? 'SIGNING IN…' : 'SIGN IN WITH DISCORD'}
         </button>
       {/if}
       <!-- Only self-hosters and development need another server. -->

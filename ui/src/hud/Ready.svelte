@@ -70,14 +70,14 @@
       </div>
       {#if controls && open && wing?.comms && voter}
         <div class="controls">
-          <button class:picked={mine === true} onclick={() => answer(true)}>Ready</button>
-          <button class:picked={mine === false} onclick={() => answer(false)}>Not ready</button>
+          <button class:picked={mine === true} onclick={() => answer(true)}>READY</button>
+          <button class:picked={mine === false} onclick={() => answer(false)}>NOT READY</button>
         </div>
       {/if}
     </Panel>
   </div>
 {:else if controls && canCall && wing?.comms}
-  <button onclick={() => call('comms', { command: { type: 'readyCall' } })}>Call ready check</button>
+  <button onclick={() => call('comms', { command: { type: 'readyCall' } })}>CALL READY CHECK</button>
 {:else if idle}
   <div class="muted">No ready check running.</div>
 {/if}

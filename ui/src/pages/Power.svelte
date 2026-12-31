@@ -78,10 +78,6 @@
     color: #000;
     background: var(--orange);
   }
-  .auto.on {
-    background: var(--green);
-    border-color: var(--green);
-  }
   .left {
     margin: 0 auto;
     color: var(--green);

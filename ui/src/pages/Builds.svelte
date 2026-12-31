@@ -1,5 +1,6 @@
 <script>
   import Section from '../hud/Section.svelte';
+  import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import Grip from '../hud/Grip.svelte';
   import { copyText, orgBuilds, remember, remembered } from '../lib/store.svelte.js';
@@ -118,7 +119,7 @@
         <button onclick={() => load(build)}>LOAD</button>
         <button onclick={() => copy(build)}>COPY</button>
         {#if library?.publish}<button class="cyan" onclick={() => publish(build)} title="Every member of {org.name} sees it">PUBLISH</button>{/if}
-        <button class="red" title="Delete from this PC" onclick={() => (saved = saved.filter((other) => other !== build))}>×</button>
+        <Sure label="Delete" title="Delete from this PC" onsure={() => (saved = saved.filter((other) => other !== build))}>×</Sure>
       </div>
     {:else}
       <p class="dim">Nothing saved yet. Builds stay on this PC.</p>
@@ -134,7 +135,7 @@
           <button onclick={() => load(build)}>LOAD</button>
           <button onclick={() => copy(build)}>COPY</button>
           <button onclick={() => keep(build)} title="Keep a copy in your builds">SAVE</button>
-          {#if library?.publish}<button class="red" title="Take down for everyone" onclick={() => refresh({ remove: build.id })}>×</button>{/if}
+          {#if library?.publish}<Sure label="Take down" title="Take down for everyone" onsure={() => refresh({ remove: build.id })}>×</Sure>{/if}
         </div>
       {:else}
         <p class="dim">{missing ? "The StarWing server doesn't have org builds yet. They arrive with its next update." : library ? 'No org builds yet.' : 'Loading…'}{library && !library.publish ? ' Ops and admins publish them.' : ''}</p>
@@ -236,10 +237,6 @@
   .row button.cyan {
     border-color: var(--cyan);
     color: var(--cyan);
-  }
-  .row button.red {
-    border-color: var(--red);
-    color: var(--red);
   }
   .dim {
     color: var(--grey);

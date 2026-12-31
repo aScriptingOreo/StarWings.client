@@ -284,6 +284,7 @@ pub struct ShipHud {
     pub oxygen: Option<f32>,
     pub hunger: Option<f32>,
     pub thirst: Option<f32>,
+    pub breathable: Option<bool>,
     pub mode: Option<&'static str>,
     pub spooled: bool,
     pub landed: bool,
@@ -513,6 +514,9 @@ fn ship_hud(
         oxygen: vitals.and_then(|vitals| gauge(vitals.oxygen.as_ref())),
         hunger: vitals.and_then(|vitals| gauge(vitals.hunger.as_ref())),
         thirst: vitals.and_then(|vitals| gauge(vitals.thirst.as_ref())),
+        breathable: actor
+            .and_then(|actor| actor.environment.as_ref())
+            .map(|environment| environment.breathable_atmosphere),
         ..Default::default()
     };
     if let Some(vehicle) = vehicle {
@@ -939,6 +943,17 @@ fn gauge(gauge: Option<&Gauge>) -> Option<f32> {
 /// Where the game listens. The override is for a preview server beside a live game.
 pub fn endpoint() -> String {
     std::env::var("STARWING_GAME").unwrap_or(GAME_ENDPOINT.into())
+}
+
+/// Whether something answers on the game's telemetry port, which it opens with Game Telemetry on. Sends nothing.
+pub fn listening() -> bool {
+    let endpoint = endpoint();
+    endpoint
+        .trim_start_matches("http://")
+        .parse()
+        .is_ok_and(|address| {
+            std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok()
+        })
 }
 
 /// Reads the game's feed with the passphrase from the game's options, reconnecting when it changes.

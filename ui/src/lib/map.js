@@ -176,6 +176,41 @@ export function touch(camera, place, spot) {
   return under < 0 || t <= 0 ? null : from(camera.focal * (1 - t));
 }
 
+const REACH = 3; // times further than the ground at the held spot moves: near the horizon a pixel is many kilometres
+/**
+ * `camera` carried round a body's middle `at`, like a globe turned by hand: `held`, a spot on it the pointer had at `from`, is
+ * under it at `spot`. How high the camera is and how it looks at the ground stay. `free`: it stays level with the system instead
+ * (gas giants), so the spot follows only about, and it stops over the poles.
+ */
+export function spun(camera, at, held, from, spot, free = false) {
+  const off = (point) => point.map((value, axis) => value - at[axis]);
+  const ball = { at, radius: Math.hypot(...off(held)) };
+  const { depth } = project(camera, held);
+  const radian = camera.scale * (nearer(camera, depth) ?? 1) * ball.radius; // px the held spot moves for one
+  const [dx, dy] = [spot.x - from.x, spot.y - from.y];
+  const middle = project({ ...camera, focal: 0 }, at);
+  const round = (view) => ({ ...view, target: anchored({ ...view, focal: 0 }, at, middle) });
+  if (free) return round(footed(camera, null, 0, dx / radian, dy / radian));
+  const seen = unit(touch(camera, ball, spot) ?? off(unproject(camera, { ...spot, depth })));
+  const goal = unit(off(held));
+  const axis = [seen[1] * goal[2] - seen[2] * goal[1], seen[2] * goal[0] - seen[0] * goal[2], seen[0] * goal[1] - seen[1] * goal[0]];
+  const sine = Math.hypot(...axis);
+  if (sine < 1e-12) return camera;
+  const pole = axis.map((value) => value / sine);
+  const angle = Math.min(Math.atan2(sine, dot(seen, goal)), (REACH * Math.hypot(dx, dy)) / radian);
+  const carry = (way) => {
+    const cross = [pole[1] * way[2] - pole[2] * way[1], pole[2] * way[0] - pole[0] * way[2], pole[0] * way[1] - pole[1] * way[0]];
+    return way.map((value, i) => value * Math.cos(angle) + cross[i] * Math.sin(angle) + pole[i] * dot(pole, way) * (1 - Math.cos(angle)));
+  };
+  const { toward, right, over } = facings(camera);
+  const [c, s] = [Math.cos(camera.roll ?? 0), Math.sin(camera.roll ?? 0)];
+  const top = carry(over.map((value, i) => value * c + right[i] * s));
+  const [x, y, z] = carry(toward);
+  const turned = { ...camera, yaw: Math.atan2(-x, -y), pitch: Math.asin(Math.max(-1, Math.min(1, z))) };
+  const now = facings(turned);
+  return round({ ...turned, roll: Math.atan2(dot(top, now.right), dot(top, now.over)) });
+}
+
 /** `camera` with its target as deep as `point`, seeing the very same picture: what's turned about or zoomed on. */
 export function focused(camera, point) {
   if (!camera.focal) return camera;
@@ -236,7 +271,9 @@ export function locate(map, id) {
 /** What to call the place an id stands for: its name, for a spot of open ground with the body it is on. Null when unknown. */
 export function called(map, id) {
   const place = locate(map, id);
-  return place && (place.ground ? `${map.byId.get(place.parent).text.name} ${place.text.name}` : place.text.name);
+  if (place?.ground) return `${map.byId.get(place.parent).text.name} ${place.text.name}`;
+  // Two systems have a Pyro Gateway.
+  return place && (/gateway/i.test(place.text.name) ? `${place.text.name} (${place.system[0].toUpperCase()}${place.system.slice(1)})` : place.text.name);
 }
 
 /** The planet or moon a place is on or around, itself included; null in open space. */

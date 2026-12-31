@@ -9,13 +9,20 @@
    * `value` is the picked id. With `free`, typing is a filter of its own (`query`): nothing is
    * highlighted until the arrows move, so Enter keeps the text; `onpick` gets picks and the box
    * clears. `onenter` runs on Enter and on every pick (pages replay their results). Arrows move,
-   * Enter/Tab pick, Esc closes. Names may carry game markup (lib/markup.js): matched without it, drawn coloured.
+   * Enter/Tab pick, Esc closes.
+   * `ontype` runs a moment after the typing stops, so results follow it without Enter. Names may carry game markup (lib/markup.js): matched without it, drawn coloured.
    */
-  let { items, value = $bindable(''), query = $bindable(''), placeholder = 'Search', limit = 8, free = false, onpick, onenter } = $props();
+  let { items, value = $bindable(''), query = $bindable(''), placeholder = 'Search', limit = 8, free = false, onpick, onenter, ontype } = $props();
 
   let open = $state(false);
   let picked = $state(0);
   const reset = () => ((open = true), (picked = free ? -1 : 0));
+  let pause;
+  function type() {
+    reset();
+    clearTimeout(pause);
+    if (ontype) pause = setTimeout(ontype, 250);
+  }
 
   // The picked name shows in the box, also when the items arrive after the value (data loads late).
   $effect(() => {
@@ -48,6 +55,7 @@
 
   function pick({ item }) {
     open = false;
+    clearTimeout(pause);
     if (onpick) onpick(item);
     if (free) query = '';
     else {
@@ -58,6 +66,7 @@
   }
 
   function keydown(event) {
+    if (event.key === 'Enter') clearTimeout(pause);
     if (event.key === 'Enter' && (!open || !matches.length || picked < 0)) {
       open = false;
       return void onenter?.();
@@ -84,7 +93,7 @@
     {placeholder}
     bind:value={query}
     onfocus={(event) => (event.currentTarget.select(), reset())}
-    oninput={reset}
+    oninput={type}
     onblur={() => (open = false)}
     onkeydown={keydown}
   />

@@ -1,5 +1,6 @@
 <script>
   import Modal from '../hud/Modal.svelte';
+  import Sure from '../hud/Sure.svelte';
   import { elsewhere } from '../lib/board.js';
   import { board } from '../lib/board.svelte.js';
   import { groundMap, needBody } from '../lib/ground.svelte.js';
@@ -18,7 +19,6 @@
   let query = $state('');
   let here = $state(false);
   let sort = $state('at');
-  let asking = $state(null); // the note about to be deleted: they are kept for good, so it takes a second press
   // Writing one from coordinates.
   const SYSTEMS = { stanton: 'Stanton', pyro: 'Pyro', nyx: 'Nyx' };
   let adding = $state(false);
@@ -44,12 +44,11 @@
     const kept = await notes.add({ item: code, note: text.trim(), place: everywhere ? null : server, share: Boolean(org && notes.sharing), spot });
     busy = false;
     if (!kept) return;
-    if (!code) said = `Kept for you, not on the map yet: StarWing doesn't know how far ${body.text.name} has turned. Press the position hotkey once at any outpost or settlement there and it appears.`;
+    if (!code) said = `Kept for you, not on the map yet: StarWing doesn't know how far ${body.text.name} has turned. Use the hotkey "Update my position" once at any outpost or settlement there and it appears.`;
     [typed, text, copied] = ['', '', ''];
     if (code) onvisit(code);
   }
   const waits = ({ spot }) => `${over(map, spot.system, spot.point)?.text.name ?? SYSTEMS[spot.system]}, place not known yet`;
-  let handing = $state(null); // the note about to be shared: there is no way back, so it takes a second press
   const COLUMNS = { text: 'NOTE', where: 'PLACE', server: 'SERVER', author: 'BY', at: 'WRITTEN' };
   let match = $derived(matcher(query));
   let rows = $derived(
@@ -93,13 +92,11 @@
             <td class="when">{row.written} {hhmm(row.at)}</td>
             <td class="end">
               {#if row.own && org}
-                {#if handing === row.id}<button class="sure" onclick={() => notes.share(row)} onblur={() => (handing = null)}>FOR GOOD?</button>
-                {:else}<button disabled={!row.item} title="Everyone in {org} sees it from then on. It can be deleted, but not made yours alone again." onclick={() => (handing = row.id)}>SHARE</button>{/if}
+                {#if row.item}<Sure ask="FOR GOOD?" title="Everyone in {org} sees it from then on. It can be deleted, but not made yours alone again." onsure={() => notes.share(row)}>SHARE</Sure>{/if}
               {/if}
               <button disabled={!map || !row.item || !called(map, row.item)} title="The compass on the overlay leads you there" onclick={() => goal.set(row.item, row.text)}>{goal.target?.id === row.item ? 'ON THE WAY' : 'NAVIGATE'}</button>
               {#if notes.may(row)}
-                {#if asking === row.id}<button class="sure" onclick={() => notes.remove(row)} onblur={() => (asking = null)}>DELETE?</button>
-                {:else}<button aria-label="Delete note" title={row.own ? 'Delete it' : 'Delete it for everyone'} onclick={() => (asking = row.id)}>×</button>{/if}
+                <Sure label="Delete note" title={row.own ? 'Delete it' : 'Delete it for everyone'} onsure={() => notes.remove(row)}>×</Sure>
               {/if}
             </td>
           </tr>
@@ -107,7 +104,7 @@
       </tbody>
     </table>
   {:else}
-    <p class="dim">{notes.all.length ? 'No match.' : 'No notes yet. Pick a place on the map, write one and press NOTE.'}</p>
+    <p class="dim">{notes.all.length ? 'No match.' : 'No notes yet. Pick a place on the map, write one and press ADD NOTE.'}</p>
   {/if}
 </Modal>
 
@@ -169,10 +166,6 @@
   td button:not(.go) {
     padding: 0 6px;
     font-size: 12px;
-  }
-  .sure {
-    border-color: var(--red);
-    color: var(--red);
   }
   .away {
     opacity: 0.5;

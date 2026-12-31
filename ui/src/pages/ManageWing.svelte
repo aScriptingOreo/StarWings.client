@@ -1,14 +1,14 @@
 <script>
   import { untrack } from 'svelte';
+  import Sure from '../hud/Sure.svelte';
   import { orgAct } from '../lib/store.svelte.js';
   import { WING_COLORS } from '../lib/hud.js';
 
-  /** Rename, recolor and delete, for admins and ops. Delete takes a second click. */
+  /** Rename, recolor and delete, for admins and ops. Delete asks first (hud/Sure.svelte). */
   let { wing } = $props();
 
   // The draft starts from the saved name; Org.svelte re-creates this when the name changes.
   let name = $state(untrack(() => wing.name));
-  let deleting = $state(false);
   const edit = (change) => orgAct({ type: 'editWing', wingId: wing.id, ...change });
   let trimmed = $derived(name.trim());
 </script>
@@ -16,7 +16,7 @@
 <div class="manage">
   <div class="row">
     <input bind:value={name} />
-    <button disabled={!trimmed || trimmed === wing.name} onclick={() => edit({ name: trimmed })}>Rename</button>
+    <button disabled={!trimmed || trimmed === wing.name} onclick={() => edit({ name: trimmed })}>RENAME</button>
   </div>
   <div class="row">
     <span class="label">COLOR</span>
@@ -30,18 +30,10 @@
         onclick={() => edit({ color: hex })}
       ></button>
     {/each}
-    {#if wing.color}<button onclick={() => edit({ color: null })}>Default</button>{/if}
+    {#if wing.color}<button onclick={() => edit({ color: null })}>DEFAULT</button>{/if}
   </div>
   <div class="row">
-    {#if deleting}
-      <span class="warn">Its pilots become unassigned.</span>
-      <button onclick={() => orgAct({ type: 'deleteWing', wingId: wing.id })}>
-        Confirm delete
-      </button>
-      <button onclick={() => (deleting = false)}>Cancel</button>
-    {:else}
-      <button onclick={() => (deleting = true)}>Delete wing</button>
-    {/if}
+    <Sure ask="SURE? ITS PILOTS BECOME UNASSIGNED" onsure={() => orgAct({ type: 'deleteWing', wingId: wing.id })}>DELETE WING</Sure>
   </div>
 </div>
 
@@ -65,9 +57,5 @@
   .swatch.current {
     outline: 2px solid var(--white);
     outline-offset: 2px;
-  }
-  .warn {
-    color: var(--amber);
-    font-size: 12px;
   }
 </style>

@@ -75,6 +75,19 @@ pub fn watch(on: impl Fn() -> bool, found: impl Fn(Spot)) {
     }
 }
 
+/// Whether the game has a window at all.
+#[cfg(windows)]
+pub fn game_open() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let class: Vec<u16> = "CryENGINE\0".encode_utf16().collect();
+    // SAFETY: the class name ends in a null; a null title matches any.
+    !unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }.is_null()
+}
+#[cfg(not(windows))]
+pub fn game_open() -> bool {
+    false
+}
+
 /// Whether the game's window is the one with focus.
 #[cfg(windows)]
 pub fn game_in_front() -> bool {

@@ -1,4 +1,4 @@
-// The crafting shopping list (TOOLS > CRAFTING, and the MATERIALS overlay widget). Kept in localStorage, which
+// The crafting shopping list (DATABASE > CRAFTING, and the MATERIALS overlay widget). Kept in localStorage, which
 // both windows share: `storage` fires in the other one, so a tick on the overlay shows in the app.
 import { remember, remembered } from './store.svelte.js';
 import { needs } from './crafting.js';

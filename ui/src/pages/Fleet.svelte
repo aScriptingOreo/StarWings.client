@@ -140,6 +140,8 @@
     if (now.includes(id) !== on) setSettings({ wishlist: on ? [...now, id] : now.filter((one) => one !== id) });
   };
   let wished = $state('');
+  let wishful = $state(remembered('fleetWishes', false)); // the list folds, its totals stay on the title line
+  $effect(() => remember('fleetWishes', wishful));
   let wishing = $derived({ usd: wishes.reduce((sum, id) => sum + (dollars[id] ?? 0), 0), auec: wishes.map(priceOf).filter(Number.isFinite).reduce((sum, price) => sum + price, 0) });
   let choices = $derived((list ?? []).map((vehicle) => ({ id: vehicle.id, name: vehicle.text.name, kind: vehicle.role?.name, terms: [vehicle.role?.name, vehicle.career?.name].filter(Boolean) })));
   let typed = $state('');
@@ -189,20 +191,7 @@
   <div class="bar">
     {#if org}<Tabs tabs={[['mine', 'MY HANGAR'], ['org', `${org.name.toUpperCase()} FLEET`]]} tab={whose} size={13} onselect={switched} />{/if}
     {#if sum}{@render tools()}{/if}
-    {#if !sum?.ships}<span class="spacer"></span>{/if}
-    {#if org}
-      <label title="Members of {org.name} see what you own, and each ship you add or remove. Untick to take it back and keep it to yourself.">
-        <input type="checkbox" checked={all.sharing} onchange={(event) => all.share(event.currentTarget.checked)} />
-        Share mine with {org.name}
-      </label>
-    {/if}
-    {#if whose === 'mine'}
-      <label class="file" title="FleetYards, Star Citizen Hangar XPLORer or the SC Hangar Extension: any JSON or CSV that names ships. Read on this PC only.">
-        <input type="file" accept=".json,.csv,.txt" onchange={read} />
-        <span>IMPORT</span>
-      </label>
-      <button disabled={!Object.keys(all.fleet).length} title="A file FleetYards imports, saved to your Downloads" onclick={write}>EXPORT</button>
-    {/if}
+    {#if !sum?.ships}<span class="spacer"></span>{@render files()}{/if}
   </div>
   {#if note}<p class="note" class:bad>{note}</p>{/if}
   {#if all.shareError}<p class="note bad">{all.shareError}</p>{/if}
@@ -216,7 +205,7 @@
       {:else}<p class="dim">Nothing matches.</p>{/if}
     {/if}
     {#if sum.ships}
-      <Section title="STRENGTH">
+      <Section title="STRENGTH" actions={files} hint={[POWER, lacking.length && `Nothing here for: ${lacking.join(', ').toLowerCase()}.`, sum.unknown && `${ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.`].filter(Boolean).join('\n\n')}>
         <div class="figures">
           <div class="figure main" title={POWER}><b>{times(sum.power)}<i>×</i></b><span>STOCK GLADIUS POWER</span></div>
           <div class="figure"><b>{sum.ships}</b><span>{sum.ships === 1 ? 'SHIP' : 'SHIPS'}</span></div>
@@ -227,8 +216,6 @@
           <div class="figure" title="Ships marked IN-GAME, at the cheapest shop for each (UEX).{worth.unsold ? ` ${worth.unsold} no shop sells.` : ''}"><b>{finder ? figure(worth.total) : '…'}</b><span>aUEC, BOUGHT IN GAME{worth.unsold ? ` · ${worth.unsold} NOT SOLD` : ''}</span></div>
           <div class="figure" title="Ships marked PLEDGE, at the RSI store's standard price, no warbond (UEX).{store.unsold ? ` ${store.unsold} were never sold for dollars.` : ''}"><b>{finder ? usd(store.total) : '…'}</b><span>USD, PLEDGED{store.unsold ? ` · ${store.unsold} NOT SOLD` : ''}</span></div>
         </div>
-        {#if lacking.length}<p class="dim">Nothing here for: {lacking.join(', ').toLowerCase()}.</p>{/if}
-        {#if sum.unknown}<p class="dim">{ship(sum.unknown)} without numbers yet (not in the game files): counted, but not in the totals.</p>{/if}
       </Section>
     {/if}
 
@@ -252,7 +239,7 @@
     {/if}
 
     {#if whose === 'mine'}
-      <Section title="WISHLIST" accent="var(--cyan)" hint="Ships you want. Only you see them: they are never shared with an org and count in no total. Got one? PLEDGE or IN-GAME moves it to your hangar.">
+      <Section title="WISHLIST" accent="var(--cyan)" open={wishful} ontoggle={() => (wishful = !wishful)} hint="Ships you want. Only you see them: they are never shared with an org and count in no total. Got one? PLEDGE or IN-GAME moves it to your hangar.">
         {#snippet stats()}{#if wishes.length}{ship(wishes.length)}{wishing.usd ? ` · ${usd(wishing.usd)}` : ''}{wishing.auec ? ` · ${figure(wishing.auec)} aUEC` : ''} · PRICES UEX{/if}{/snippet}
         <div class="add"><Search items={choices.filter(({ id }) => !wishes.includes(id))} bind:query={wished} free placeholder="Wish for a ship" onpick={(item) => wish(item.id, true)} /></div>
         {#if wishes.length}
@@ -316,6 +303,22 @@
   {/if}
 {/if}
 
+<!-- Sharing, importing, exporting: on STRENGTH's title line, or in the bar while the hangar is empty. -->
+{#snippet files()}
+    {#if org}
+      <label title="Members of {org.name} see what you own, and each ship you add or remove. Untick to take it back and keep it to yourself.">
+        <input type="checkbox" checked={all.sharing} onchange={(event) => all.share(event.currentTarget.checked)} />
+        Share mine with {org.name}
+      </label>
+    {/if}
+    {#if whose === 'mine'}
+      <label class="file" title="FleetYards, Star Citizen Hangar XPLORer or the SC Hangar Extension: any JSON or CSV that names ships. Read on this PC only.">
+        <input type="file" accept=".json,.csv,.txt" onchange={read} />
+        <span>IMPORT</span>
+      </label>
+      <button disabled={!Object.keys(all.fleet).length} title="A file FleetYards imports, saved to your Downloads" onclick={write}>EXPORT</button>
+    {/if}
+{/snippet}
 {#snippet tools()}
     {#if whose === 'mine'}
       <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, nextHow(all.fleet, item.id), 1)} /></div>
@@ -582,7 +585,7 @@
   }
   .ways [aria-pressed='true'],
   .ways [aria-pressed='true']:hover {
-    background: var(--green);
+    background: var(--orange);
     color: #0b0b0b;
   }
   .flag {

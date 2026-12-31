@@ -304,8 +304,8 @@
     opacity: 0.5;
   }
   .chip[aria-pressed='true'] {
-    border-color: var(--green);
-    color: var(--green);
+    background: var(--orange);
+    color: #000;
   }
   input[type='number'] {
     width: 130px;

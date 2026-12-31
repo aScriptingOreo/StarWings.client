@@ -1,6 +1,6 @@
 // node ui/src/lib/pilots.check.js
 import assert from 'node:assert/strict';
-import { along, chevrons, clock, convoys, heading, online, running, seat, vessels } from './pilots.js';
+import { along, chart, chevrons, clock, convoys, follow, heading, online, running, seat, vessels } from './pilots.js';
 
 assert.deepEqual(running({ eta: 100, left: 1000 }, 25_000), { eta: 75, left: 750 });
 assert.deepEqual(running({ eta: 5, left: 10 }, 60_000), { eta: 0, left: 0 });
@@ -10,6 +10,15 @@ assert.deepEqual(along([0, 0, 0], [100, 0, 0], 25), [75, 0, 0]);
 assert.deepEqual(along([0, 0, 0], [100, 0, 0], 900), [0, 0, 0]); // further than the line is long: at its start
 assert.deepEqual(along([0, 0, 0], [100, 0, 0], null), [100, 0, 0]);
 assert.deepEqual(along([5, 5, 5], [5, 5, 5], 3), [5, 5, 5]);
+
+// The way on the small map runs along x, whichever way it goes in the system.
+const spots = [['star', 'star', [0, 0, 0], null], ['here', 'planet', [0, -100, 0], 'star'], ['there', 'planet', [0, 100, 0], 'star'], ['up', 'planet', [1, -100, 90], 'star']].map(([id, kind, at, parent]) => ({ id, kind, at, parent, system: 'x', radius: 5 }));
+const sky = { byId: new Map(spots.map((spot) => [spot.id, spot])) };
+const { long, bodies } = chart(sky, spots[1], spots[2]);
+assert.deepEqual([long, ...bodies.slice(0, 3).map(({ x, y }) => [Math.round(x), Math.round(y) + 0])], [200, [100, 0], [0, 0], [200, 0]]);
+assert.deepEqual([bodies[1].orbit.x, bodies[1].orbit.r], [100, 100]);
+assert.equal(chart(sky, spots[1], spots[3]), null);
+assert.deepEqual([follow(100, null, 1), follow(100, 0, 4), follow(100, 50, 4), follow(100, 90, 4), follow(100, 100, 900)], [[50, 62], [0, 4], [50, 65], [90, 13], [100, 50]]);
 
 const dot = (a, b) => a.reduce((sum, value, axis) => sum + value * b[axis], 0);
 for (const way of [[0, 3, 0], [1, 2, 3], [0, 0, 5], [0, 0, -5]]) {

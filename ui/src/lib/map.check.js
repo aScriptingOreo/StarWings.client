@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, project, resolve, stand, systemOf, touch, unproject, within } from './map.js';
+import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, level as footing, project, resolve, spun, stand, systemOf, touch, unproject, within } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -156,6 +156,40 @@ for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton
   assert.ok(Math.abs(Math.hypot(...hit) - 100) < 1e-6);
   const back = project({ ...eye, target: [0, 0, 0] }, hit);
   assert.ok(Math.abs(back.x - 60) < 1e-6 && Math.abs(back.y + 90) < 1e-6);
+}
+// A globe turned by hand: the held spot follows the pointer, height and tilt stay, over the poles too.
+{
+  const ball = { at: [5e8, -2e8, 1e7], radius: 1e6 };
+  const off = (point) => point.map((value, axis) => value - ball.at[axis]);
+  const eyeOf = (view) => unproject({ ...view, focal: 0 }, { x: 0, y: 0, depth: view.focal });
+  const tilt = (view) => project({ ...view, focal: 0, target: [0, 0, 0], scale: 1 }, footing(off(view.target)).up).depth;
+  const upright = (view) => footed(view, footing(off(view.target)).up, closeness(ball.radius * view.scale, 400));
+  for (const [scale, pitch, spot, way] of [[0.002, 1.2, [100, 50], [-160, 90]], [0.05, 0.9, [-200, 150], [300, 40]], [0.0006, 1.4, [60, 60], [90, 120]], [0.001, 1.3, [0, 0], [0, 390]]]) {
+    let view = { yaw: 0.8, pitch, scale, focal: 966, target: [ball.at[0] + ball.radius * 0.6, ball.at[1], ball.at[2] + ball.radius * 0.8] };
+    view = upright(view);
+    const from = { x: spot[0], y: spot[1] };
+    const to = { x: from.x + way[0], y: from.y + way[1] };
+    const held = touch(view, ball, from).map((value, axis) => value + ball.at[axis]);
+    const next = spun(view, ball.at, held, from, to);
+    const seen = project(next, held);
+    const wrong = `${scale}: ${JSON.stringify([seen, to, tilt(view), tilt(next)])}`;
+    assert.ok(Math.hypot(seen.x - to.x, seen.y - to.y) < 1, wrong);
+    assert.ok(Math.abs(distance(eyeOf(next), ball.at) - distance(eyeOf(view), ball.at)) < 1, wrong);
+    assert.ok(Math.abs(tilt(next) - tilt(view)) < 1e-6, wrong);
+    // Still upright: standing it on the ground again changes nothing.
+    if (closeness(ball.radius * scale, 400) === 1) assert.ok(Math.abs(Math.sin(upright(next).roll - next.roll)) < 1e-6, wrong);
+    assert.deepEqual(spun(view, ball.at, held, from, from), view, 'no move, no change');
+  }
+  // Level with the system (a gas giant): round the middle, about as far as the pointer goes, and no further than the pole.
+  const over = { yaw: 0.3, pitch: 0.7, scale: 0.002, focal: 966, roll: 0, target: [ball.at[0] - ball.radius * 0.8 * Math.sin(0.3), ball.at[1] - ball.radius * 0.8 * Math.cos(0.3), ball.at[2] + ball.radius * 0.6] };
+  const held = touch(over, ball, { x: 0, y: 0 }).map((value, axis) => value + ball.at[axis]);
+  for (const to of [{ x: 0, y: 60 }, { x: 70, y: -40 }, { x: 0, y: 9000 }]) {
+    const next = spun(over, ball.at, held, { x: 0, y: 0 }, to, true);
+    assert.ok(next.roll === 0 && next.pitch <= Math.PI / 2);
+    assert.ok(Math.abs(distance(eyeOf(next), ball.at) - distance(eyeOf(over), ball.at)) < 1);
+    const seen = project(next, held);
+    if (to.y < 9000) assert.ok(Math.hypot(seen.x - to.x, seen.y - to.y) < 25, JSON.stringify([seen, to]));
+  }
 }
 // Near a station with its planet far behind: a pointer beside the hull holds the station's depth, not the planet.
 {

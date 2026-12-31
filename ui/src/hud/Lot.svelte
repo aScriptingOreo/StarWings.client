@@ -1,5 +1,6 @@
 <script>
   import Quality from './Quality.svelte';
+  import Sure from './Sure.svelte';
   import { board } from '../lib/board.svelte.js';
   import { lately } from '../lib/marks.js';
 
@@ -9,8 +10,8 @@
   let now = $derived({ qty: lot.qty, quality: lot.quality, place: lot.place, ...draft });
   const send = lately(() => {
     const change = draft;
-    if (change?.qty === 0) board.remove(lot.id);
-    else if (change) board.edit(lot, change);
+    if (change?.qty === 0) return; // none left: REMOVE says so, and asks
+    if (change) board.edit(lot, change);
     draft = null;
   }, 700);
   function change(next) {
@@ -30,8 +31,8 @@
   </span>
   <Quality value={now.quality} {steps} onpick={(quality) => change({ quality })} />
   <input class="place" maxlength="100" placeholder="Where it lies" aria-label="Where it lies" value={now.place ?? ''} onchange={(event) => change({ place: event.currentTarget.value.trim() || null })} />
-  {#if now.qty === 0}<span class="gone">REMOVING…</span>{/if}
-  <button type="button" title="Take it off the list" onclick={() => ((draft = null), board.remove(lot.id))}>REMOVE</button>
+  {#if now.qty === 0}<span class="gone">NONE LEFT? PRESS REMOVE</span>{/if}
+  <Sure title="Take it off the list" onsure={() => ((draft = null), board.remove(lot.id))}>REMOVE</Sure>
 </div>
 
 <style>
