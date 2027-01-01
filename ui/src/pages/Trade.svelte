@@ -161,7 +161,7 @@
     {/if}
     {#if view === 'goods'}
       <div class="asks checks">
-        <input type="text" placeholder="Name, code or kind" aria-label="Filter commodities" bind:value={words} />
+        <input type="search" placeholder="Name, code or kind" aria-label="Filter commodities" bind:value={words} />
         <label><input type="checkbox" bind:checked={asks.illegal} /> Illegal goods</label>
       </div>
     {/if}

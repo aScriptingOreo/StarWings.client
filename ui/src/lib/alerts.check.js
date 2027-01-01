@@ -18,8 +18,9 @@ assert.equal(look(view({ oxygen: 10 }), T + 22_000).length, 1, 'recovered, then 
 
 const tank = watcher();
 const says = (hydrogen, ms) => texts(tank(view({ hydrogen }), T + ms));
-assert.deepEqual([says(60, 0), says(0, 1000), says(0, 2500), says(null, 2900), says(0, 3000), says(0, 4900)].flat(), [], 'powering down is not an empty tank');
-assert.deepEqual(says(0, 5000), ['HYDROGEN FUEL 0%'], 'two seconds at nothing is');
+assert.deepEqual([says(60, 0), says(0, 1000), says(0, 60_000)].flat(), [], 'a tank at 0 never warns');
+assert.deepEqual(says(12, 61_000), ['HYDROGEN FUEL 12%']);
+assert.deepEqual([says(0, 80_000), says(12, 81_000)].flat(), [], 'nor does coming back from 0 warn again');
 assert.deepEqual(watcher()(view({ hydrogen: 12 }), T).length, 1, 'low warns at once');
 
 // No air around you: only blood oxygen that falls fast means no helmet, and it lasts until that recovers.

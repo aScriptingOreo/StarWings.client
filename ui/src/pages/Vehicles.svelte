@@ -126,7 +126,7 @@
         {#snippet first()}
         <Section title="LIST">
           <div class="filters">
-            <input class="find" bind:value={query} placeholder="Ship, maker, role…" />
+            <input type="search" class="find" bind:value={query} placeholder="Ship, maker, role…" />
             <select bind:value={only}>
               <option value="">All vehicles</option>
               <option value="mine">My fleet ({Object.keys(fleet).length})</option>

@@ -1,5 +1,6 @@
 // An item's window in FINDER (pages/ItemInfo.svelte): its numbers from items.json and parts.json, and the
 // facts and prose in the game's own description. Checked by `node ui/src/lib/iteminfo.check.js`.
+import { applied } from './crafting.js';
 import { shown, versus } from './loadout.js';
 
 /** The game's description: its `Label: value` lines, and the prose under them. */
@@ -34,6 +35,17 @@ export function kills(gun) {
     return { shots, seconds: gun.rate ? ((shots - 1) * 60) / gun.rate : null };
   };
   return { parts: BODY.map(([part]) => part), rows: ARMORS.map(([armor, stops]) => [armor, BODY.map(([, worn, bare]) => cell(hit * (stops ? worn * (1 - stops) : bare)))]) };
+}
+
+/** A personal weapon as crafted: its numbers with the stat changes from `craft(…).result` worked in. */
+export function forged(gun, result) {
+  const change = (property) => result.find((stat) => stat.property === property) ?? { kind: 'mul', value: 1 };
+  const damage = change('gpp_weapon_damage');
+  return {
+    ...gun,
+    dmg: Object.fromEntries(Object.entries(gun.dmg ?? {}).map(([kind, value]) => [kind, applied(value, damage)])),
+    rate: gun.rate && applied(gun.rate, change('gpp_weapon_firerate')),
+  };
 }
 
 /** Everything the files say in numbers: `[label, value]`, what matters most for its kind first. `part` is its parts.json entry, for ship modules. */

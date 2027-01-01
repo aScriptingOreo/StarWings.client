@@ -1,4 +1,5 @@
 // Overlay alerts: which plates the readings call for, and when each one shows (overlay/AlertsWidget.svelte).
+import { layoutsOf } from './layouts.js';
 import { bodyOf, chain } from './map.js';
 import { plain } from './markup.js';
 
@@ -82,8 +83,6 @@ export function dressing(press) {
 export const SHOWN = 8000;
 /** A gauge has to climb this far over its limit before it can warn again, so one hovering there doesn't nag. */
 const REARM = 5;
-/** An empty tank warns once it has read 0 this long: a ship powering up or down shows 0 for a moment. */
-const EMPTY = 2000;
 /** Older wing events (a reconnect replays them) are history, not alerts. */
 const FRESH = 30_000;
 /** An order says where to go, so it stays up longer. One this old is history: it came in while the link was down. */
@@ -116,7 +115,6 @@ const within = (seconds) => (seconds == null ? '' : ` · ${seconds < 90 ? `${Mat
 export function watcher() {
   const low = new Set();
   const choking = suffocation();
-  const empty = new Map(); // tank -> since when it reads 0
   const seen = new Set();
   let shown = [];
   let contracts = null;
@@ -133,9 +131,8 @@ export function watcher() {
     else shown = shown.filter(({ key }) => key !== 'air');
     for (const [key, [label, color, read]] of Object.entries(GAUGES)) {
       const value = read(hud);
-      if (value !== 0 || !['hydrogen', 'quantum'].includes(key)) empty.delete(key);
-      else if (!empty.has(key)) empty.set(key, now);
-      if (now - empty.get(key) < EMPTY) continue;
+      // A tank at 0 is mostly no reading (powering up or down, ships without one), and a real one warned on its way there.
+      if (value === 0 && ['hydrogen', 'quantum'].includes(key)) continue;
       if (value == null || !limits[key] || value >= limits[key] + REARM) low.delete(key);
       else if (value < limits[key] && !low.has(key)) {
         low.add(key);
@@ -149,12 +146,12 @@ export function watcher() {
       seen.add(id);
       if (now - Date.parse(event.at) > FRESH || memberId === view.ownId) continue;
       const who = (nameOf(memberId) ?? 'A wingmate').toUpperCase();
-      if (event.kind === 'down' && limits.down) raise(now, id, `${who} IS DOWN`, 'var(--red)');
+      if (event.kind === 'down' && limits.down) raise(now, id, `${who} IS DOWN`, 'var(--red)', { say: 'down' });
       if (event.kind === 'ship_lost' && event.who && limits.hostile) raise(now, id, `${who} LOST A SHIP TO ${event.who.toUpperCase()}`, 'var(--red)');
     }
     for (const { id, name, text, at, calls } of spoken(chat)) {
       // The chat widget shows the rest already, if it's up.
-      const chatting = view.settings?.overlayWidgets?.chat;
+      const chatting = layoutsOf(view).chat;
       if (calls ? limits.mention & POPUP : limits.message & POPUP && !(chatting?.on && !chatting.onUpdate)) raise(now, `chat${id}${at}`, `${name}: ${text}`, calls ? 'var(--amber)' : 'var(--cyan)', { tag: calls ? 'CALLS YOU' : 'CHAT' });
     }
     for (const { id, name, way = null, system, shard } of mates) {

@@ -145,12 +145,12 @@ export function struck(whole, radius, eye, toward) {
 const still = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 /**
  * A place's close-up as `place` in lib/scene.js wants it. On a body, x and y lie flat at the place while heights count
- * from the body's middle: `curved` puts them where they really are. `id` is the place's, `offset` where it is from that middle (null in space). `parts`: `at` from the place, in the system's axes.
+ * from the body's middle: `curved` puts them where they really are. `id` is the place's, `offset` where it is from that middle (null afloat). `parts`: `at` from the place, in the system's axes.
  */
 export function settle(id, offset, { parts: rows, shapes, terrain, marks, space }) {
   const flat = space || !offset;
-  const { east, north, up } = flat ? {} : level(offset);
-  const axes = flat ? still : [east, north, up];
+  const { east, north, up } = offset ? level(offset) : {};
+  const axes = offset ? [east, north, up] : still;
   const far = flat ? 0 : Math.hypot(...offset);
   const [mx, my, mz] = marks?.find(([one]) => one === id)?.slice(1) ?? [0, 0, 0]; // several places can share a close-up
   const curved = ([x, y, z]) => (flat ? [x, y, z] : [x, y, Math.sqrt(Math.max(0, (far + z) ** 2 - x * x - y * y)) - far]);

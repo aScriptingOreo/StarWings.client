@@ -1,4 +1,5 @@
 <script>
+  import { layoutsOf, patched } from '../lib/layouts.js';
   import Countdowns from '../hud/Countdowns.svelte';
   import HangarClock from '../hud/HangarClock.svelte';
   import Section from '../hud/Section.svelte';
@@ -14,8 +15,8 @@
   let now = $derived(hangar.now);
   const COMING = 8;
   const time = (at) => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  let widget = $derived(app.view.settings.overlayWidgets.timers);
-  const show = (on) => setSettings({ overlayWidgets: { ...app.view.settings.overlayWidgets, timers: { ...widget, on } } });
+  let widget = $derived(layoutsOf(app.view).timers);
+  const show = (on) => setSettings(patched(app.view, 'timers', { on }));
   let name = $state('');
   let length = $state('');
   let ms = $derived(span(length));

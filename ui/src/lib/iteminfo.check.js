@@ -1,6 +1,6 @@
 // `node ui/src/lib/iteminfo.check.js`
 import assert from 'node:assert/strict';
-import { described, kills, numbers, volume } from './iteminfo.js';
+import { described, forged, kills, numbers, volume } from './iteminfo.js';
 
 const { facts, prose } = described('Item Type: Heavy Armor\nTemp. Rating: -70 / 100 °C\n\nWhen it counts: wear it.\nReally.');
 assert.deepEqual(facts, [['Item Type', 'Heavy Armor'], ['Temp. Rating', '-70 / 100 °C'], ['When it counts', 'wear it.']]);
@@ -26,4 +26,11 @@ assert.deepEqual(p4.rows[0], ['No armor', [{ shots: 3, seconds: 0.2 }, { shots: 
 assert.deepEqual(p4.rows[3][1].map((cell) => cell.shots), [10, 14, 18]); // 10.8, 7.2 and 5.76 a shot
 assert.equal(kills({ dmg: { stun: 50 } }), null);
 assert.equal(kills({ dmg: { phys: 90 }, radius: 5 }), null);
+// Crafted: 12 × 1.1 = 13.2 a shot takes an unarmored torso in 4 instead of 5, at 660 a minute.
+const better = [{ property: 'gpp_weapon_damage', kind: 'mul', value: 1.1 }, { property: 'gpp_weapon_firerate', kind: 'mul', value: 1.1 }];
+const crafted = kills(forged({ dmg: { phys: 12 }, rate: 600 }, better)).rows[0][1][1];
+assert.equal(crafted.shots, 4);
+assert.ok(Math.abs(crafted.seconds - 180 / 660) < 1e-9);
+assert.deepEqual(kills(forged({ dmg: { phys: 12 }, rate: 600 }, [])), p4);
+assert.equal(kills(forged({ dmg: { energy: 75 } }, better)).rows[0][1][1].seconds, null); // charged: no rate
 console.log('ok');

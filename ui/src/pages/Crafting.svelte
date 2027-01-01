@@ -2,12 +2,15 @@
   import Section from '../hud/Section.svelte';
   import NoData from './NoData.svelte';
   import Search from '../hud/Search.svelte';
+  import Kills from '../hud/Kills.svelte';
+  import { load as loadItems } from './ItemInfo.svelte';
+  import { forged, kills } from '../lib/iteminfo.js';
   import Mark from '../hud/Mark.svelte';
   import Sure from '../hud/Sure.svelte';
   import Scanning from '../hud/Scanning.svelte';
   import { revealer } from '../lib/reveal.svelte.js';
   import { app, gameData, remembered, remember } from '../lib/store.svelte.js';
-  import { amount, applied, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
+  import { amount, applied, blended, craft, everywhere, totals, DEFAULT_QUALITY } from '../lib/crafting.js';
   import { queue } from '../lib/queue.svelte.js';
   import { nav } from '../lib/nav.svelte.js';
   import { askFor, blueprintMenu } from '../lib/dialogs.svelte.js';
@@ -67,9 +70,27 @@
   $effect(() => {
     if (!jump.qualities) return;
     typed[jump.qualities.id] = jump.qualities.parts;
+    delete mixes[jump.qualities.id];
     jump.qualities = null;
   });
   let qualities = $derived(typed[id] ?? {});
+  // Several lots in one slot, by blueprint and material path: what they average out to is that material's typed quality.
+  let mixes = $state({});
+  let mixed = $derived(mixes[id] ?? {});
+  function mix(path, lots) {
+    mixes[id] = { ...mixed, [path]: lots };
+    const { quality } = blended(lots ?? []);
+    if (quality != null) setQuality(path, quality);
+  }
+  const tidy = (quantity) => +Math.max(0, quantity || 0).toFixed(4);
+  /** One more lot, with what is still missing. */
+  const another = (material, lots) => mix(material.path, [...lots, { quantity: tidy(material.quantity - blended(lots).quantity), quality: material.quality }]);
+  const setLot = (path, lots, at, next) => mix(path, lots.map((lot, index) => (index === at ? { ...lot, ...next } : lot)));
+  /** How far the lots are from what the recipe takes: `0.02 SCU MISSING`, or nothing. */
+  function off(material, lots) {
+    const gap = tidy(Math.abs(material.quantity - blended(lots).quantity));
+    return gap ? `${amount({ kind: material.kind, quantity: gap })} ${blended(lots).quantity < material.quantity ? 'MISSING' : 'TOO MUCH'}` : '';
+  }
   const setQuality = (path, value) => (typed[id] = { ...qualities, [path]: value });
   let out = $derived(blueprint && craft(blueprint.cost, qualities));
   let sum = $derived(out ? totals(out.materials) : []);
@@ -77,6 +98,15 @@
   // Every stat at quality 0 and 1000 everywhere: the ends of its quality bar.
   let worst = $derived(blueprint && craft(blueprint.cost, everywhere(blueprint.cost, 0)));
   let best = $derived(blueprint && craft(blueprint.cost, everywhere(blueprint.cost, 1000)));
+  // Personal weapons: shots to kill, as crafted and stock. Their numbers are in the lazy items.json.
+  let armory = $state.raw(null);
+  let weapon = $derived(!!blueprint?.category.startsWith('FPS Weapons'));
+  $effect(() => {
+    if (weapon) loadItems(build).then((file) => (armory = file)).catch((error) => console.error('items', error));
+  });
+  let gun = $derived(weapon ? armory?.items[blueprint.text.key]?.gun : null);
+  let stock = $derived(kills(gun));
+  let deadly = $derived(stock && kills(forged(gun, out.result)));
   // Enter or a pick re-prints the tables below (lib/move.js `show`).
   const reveal = revealer(350);
   const replay = () => {
@@ -116,6 +146,7 @@
   const affects = (slotPath) => out.slots.find((slot) => slot.path === slotPath)?.effects.map((e) => name(e.property)).join(', ') ?? '';
 
   function setAll(value) {
+    delete mixes[id];
     typed[id] = Object.fromEntries(out.materials.map((material) => [material.path, value]));
   }
   function hasChoice(node) {
@@ -181,24 +212,48 @@
   {:else}
   {#key reveal.round}
   {#if blueprint && out}
-    <Section title="MATERIALS">
+    <Section title="MATERIALS" hint="MIX puts several lots in one slot. They average by quantity: 0.06 SCU at 900 and 0.02 SCU at 500 count as 800.">
       <table>
         <thead>
           <tr><th>SLOT</th><th>MATERIAL</th><th>AMOUNT</th><th>MIN QUALITY</th><th>QUALITY</th><th>AFFECTS</th></tr>
         </thead>
         <tbody>
           {#each out.materials as material (material.path)}
+            {@const lots = mixed[material.path]}
             <tr class:lit={lit === material.slotPath} onmouseenter={() => (lit = material.slotPath)} onmouseleave={() => (lit = null)}>
               <td class="dim">{material.slot?.name ?? ''}</td>
               <td>{material.text.name}</td>
               <td>{amount(material)}</td>
               <td class="dim">{material.minQuality || '–'}</td>
               <td>
-                <input class="quality" class:low={material.quality < material.minQuality} type="number" min="0" max="1000" step="1"
-                  value={material.quality} onchange={(event) => setQuality(material.path, clampQuality(event.currentTarget.value))} />
+                <span class="framed">
+                  <input class="quality" class:low={material.quality < material.minQuality} type="number" min="0" max="1000" step="1" aria-label="Quality" readonly={!!lots} title={lots ? 'The average of the lots below' : null}
+                    value={material.quality} onchange={(event) => setQuality(material.path, clampQuality(event.currentTarget.value))} />
+                  <button class="mix" class:on={lots} aria-pressed={!!lots} title="Several lots of different quality in this slot" onclick={() => (lots ? mix(material.path, undefined) : another(material, []))}>MIX</button>
+                </span>
               </td>
               <td class="dim">{affects(material.slotPath)}</td>
             </tr>
+            {#if lots}
+              <tr class:lit={lit === material.slotPath}>
+                <td></td>
+                <td colspan="5">
+                  <div class="lots">
+                    {#each lots as lot, at (at)}
+                      <span class="framed">
+                        <span>{material.kind === 'resource' ? 'SCU' : '×'}</span>
+                        <input class="quality" type="number" min="0" step={material.kind === 'resource' ? 'any' : 1} aria-label="Amount" value={lot.quantity} onchange={(event) => setLot(material.path, lots, at, { quantity: tidy(+event.currentTarget.value) })} />
+                        <span>QUALITY</span>
+                        <input class="quality" class:low={lot.quality < material.minQuality} type="number" min="0" max="1000" step="1" aria-label="Quality" value={lot.quality} onchange={(event) => setLot(material.path, lots, at, { quality: clampQuality(event.currentTarget.value) })} />
+                        {#if lots.length > 1}<button class="mix" aria-label="Take this lot out" onclick={() => mix(material.path, lots.filter((_, index) => index !== at))}>×</button>{/if}
+                      </span>
+                    {/each}
+                    <button class="mix" onclick={() => another(material, lots)}>+ LOT</button>
+                    {#if off(material, lots)}<span class="value">{off(material, lots)}</span>{/if}
+                  </div>
+                </td>
+              </tr>
+            {/if}
           {/each}
           <tr>
             <td></td><td class="dim">All materials</td><td></td><td></td>
@@ -249,6 +304,12 @@
         </tbody>
       </table>
     </Section>
+
+    {#if deadly}
+      <Section title="TIME TO KILL" hint="Shots, then seconds from the first to the last, in the qualities set above. For 100 health, every shot and pellet hitting, up close, without reloading. Body and armor numbers are the game's own; the health isn't in the files.">
+        <Kills {deadly} {stock} />
+      </Section>
+    {/if}
   {:else}
     <Starters id="crafting" text="Pick a blueprint to see what it takes, and how much better each material's quality makes it." {examples} onpick={(one) => ((id = one.id), replay())} />
   {/if}
@@ -311,6 +372,23 @@
   .quality {
     width: 80px;
     padding: 1px 6px;
+  }
+  .lots {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .mix {
+    padding: 1px 9px;
+    font-size: 12px;
+  }
+  .mix.on {
+    color: #000;
+    background: var(--orange);
+  }
+  .framed .low {
+    background: rgba(255, 48, 48, 0.18);
   }
   .quality.low {
     border-color: var(--red);

@@ -73,6 +73,12 @@ function combine(kind, total, value) {
   return kind === 'mul' ? total * value : total + value;
 }
 
+/** Several lots of one material in one slot, `[{ quantity, quality }]`: how much, and the quality they average out to by quantity (null when empty). */
+export function blended(lots) {
+  const quantity = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+  return { quantity, quality: quantity ? Math.round(lots.reduce((sum, lot) => sum + lot.quantity * lot.quality, 0) / quantity) : null };
+}
+
 /** Every material at one quality: `craft(cost, everywhere(cost, 1000))` is the best case. */
 export function everywhere(cost, quality) {
   return Object.fromEntries(craft(cost).materials.map((material) => [material.path, quality]));

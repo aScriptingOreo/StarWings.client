@@ -18,7 +18,8 @@ const GROUND = `
 precision highp sampler2DArray;
 uniform vec3 noon, eye, heart, rightward, upward, toward;
 uniform vec2 span, influence, spin, lens;
-uniform float start, radius, base, focal, every, local, tiling, stretch, sea;
+uniform vec4 star; // where it stands, and how much of the light is its own
+uniform float sectors, start, radius, base, focal, every, local, tiling, stretch, sea;
 uniform bool detail;
 uniform sampler2D skin, relief, climate, table, kinds, shifts;
 uniform sampler2DArray tiles, hues;
@@ -201,17 +202,36 @@ void main() {
   // The lamp over the viewer's left shoulder, over whatever ground is looked at.
   vec3 lamp = normalize(0.9 * n - 0.75 * rightward + 0.35 * upward + 0.45 * toward);
   float light = 0.28 + 1.0 * max(dot(up, lamp), 0.0);
+  if (star.w > 0.0) {
+    vec3 sun = normalize(star.xyz - spotted);
+    light = mix(light, 0.14 + 1.15 * max(dot(normalize(n + up), sun), 0.0) * smoothstep(-0.05, 0.15, dot(n, sun)), star.w);
+  }
   vec3 color = (wet ? vec3(0.02, 0.12, 0.2) : colour(n)) * light * mix(0.45, 1.0, clamp(dot(n, normalize(eye - spotted)) * 2.5, 0.0, 1.0));
   if (every > 0.0 && !wet) {
     float step_ = max(fwidth(h), 1e-3), off = abs(fract(h / every - 0.5) - 0.5) * every / step_;
     color = mix(color, vec3(1.0, 0.77, 0.0), 0.35 * clamp(1.4 - off, 0.0, 1.0) * clamp(every / step_ / 6.0 - 0.5, 0.0, 1.0));
+  }
+  if (sectors > 0.0) {
+    // Lines of lib/sectors.js, each step three times as fine, as far as its sectors are wide enough on screen.
+    globe(own(n));
+    float south = (1.570796327 - atan(n.z, length(n.xy))) * 3.819718634, fine = 1.0;
+    vec2 at = vec2(fract(noon.z + turned + atan(spin.y, spin.x) / 6.283185307) * 24.0, south);
+    vec2 pixel = max(vec2(fwidth(turned) * 24.0, fwidth(south)), 1e-9);
+    float line = 0.0;
+    for (int i = 0; i < 4; i++) {
+      vec2 off = abs(fract(at * fine - 0.5) - 0.5) / fine / pixel;
+      float shown = i == 0 ? smoothstep(4.0, 20.0, 1.0 / pixel.y) : smoothstep(75.0, 95.0, 1.0 / fine / max(pixel.x, pixel.y));
+      line = max(line, shown * (i == 0 ? 0.2 : 0.1) * clamp(1.0 - min(off.x, off.y), 0.0, 1.0));
+      fine *= 3.0;
+    }
+    color = mix(color, vec3(dot(color, vec3(0.333)) > 0.4 ? 0.0 : 0.8), line); // dark on snow
   }
   // Snow must not outshine the names over it.
   fill = vec4(color / (1.0 + 0.85 * color), 1.0);
 }`;
 
 // Planets and moons as nets of lines, and the orbits: thin air, but what stands before them covers them. `share` of every
-// line is drawn so far; `strength`: how strong the near half and the far one are.
+// line is drawn so far; `strength`: how strong the near half and the far one are. Inside each net a ball (BALL, SOLID) lit by the star, which hides what's behind.
 const NET = `#include <common>
 #include <logdepthbuf_pars_vertex>
 in float part;
@@ -222,6 +242,25 @@ void main() {
   side = dot(mat3(modelMatrix) * position, toward);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   #include <logdepthbuf_vertex>
+}`;
+const BALL = `#include <common>
+#include <logdepthbuf_pars_vertex>
+out vec3 n, spotted;
+void main() {
+  n = position;
+  spotted = (modelMatrix * vec4(position, 1.0)).xyz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+const SOLID = `#include <logdepthbuf_pars_fragment>
+uniform vec3 color, sun;
+uniform float glow;
+in vec3 n, spotted;
+out vec4 fill;
+void main() {
+  #include <logdepthbuf_fragment>
+  float light = glow > 0.0 ? glow : 0.07 + 0.3 * max(dot(normalize(n), normalize(sun - spotted)), 0.0);
+  fill = vec4(color * light, 0.94);
 }`;
 const THREAD = `#include <logdepthbuf_pars_fragment>
 uniform vec3 color;
@@ -253,11 +292,32 @@ const flatCircle = (t) => [Math.cos(t), Math.sin(t), 0];
 const MERIDIANS = [0, 30, 60, 90, 120, 150].map((lon) => (lon * Math.PI) / 180).map((lon) => (t) => [Math.cos(t) * Math.cos(lon), Math.cos(t) * Math.sin(lon), Math.sin(t)]);
 const PARALLELS = [-60, -30, 0, 30, 60].map((lat) => (lat * Math.PI) / 180).map((lat) => (t) => [Math.cos(lat) * Math.cos(t), Math.cos(lat) * Math.sin(t), Math.sin(lat)]);
 
+// The sectors' lines on a globe without ground: every 15 degrees.
+const turns = (count, line) => Array.from({ length: count }, (_, i) => line((i * Math.PI) / 12));
+const GRID = [
+  ...turns(12, (lon) => (t) => [Math.cos(t) * Math.cos(lon), Math.cos(t) * Math.sin(lon), Math.sin(t)]),
+  ...turns(11, (south) => (t) => [Math.sin(south + Math.PI / 12) * Math.cos(t), Math.sin(south + Math.PI / 12) * Math.sin(t), Math.cos(south + Math.PI / 12)]),
+];
+
 const range = (metres) => {
   let [low, high] = [Infinity, -Infinity];
   for (const value of metres) [low, high] = [Math.min(low, value), Math.max(high, value)];
   return [low, high - low || 1];
 };
+
+const DIM = 0.35; // how bright the sky is: markers and panels have to read over it
+const SKY = `
+precision highp float;
+uniform sampler2D picture;
+uniform vec3 rightward, upward, toward;
+uniform vec2 lens;
+in vec2 spot;
+out vec4 fill;
+void main() {
+  vec3 ray = normalize(rightward * spot.x * lens.x + upward * spot.y * lens.y - toward);
+  vec2 uv = vec2(atan(ray.y, ray.x) / 6.2831853 + 0.5, acos(clamp(ray.z, -1.0, 1.0)) / 3.1415927);
+  fill = vec4(max(texture(picture, uv).rgb * ${DIM}, vec3(0.0157)), 1.0);
+}`;
 
 /** `world` draws a view, `skin` and `place` put a planet's looks and a place's meshes up for it, `pick` finds what it shows, `end` frees it all. */
 export function world(canvas) {
@@ -269,14 +329,51 @@ export function world(canvas) {
   const planets = new THREE.Scene();
   const built = new THREE.Scene();
   const probe = { value: 0 };
-  const shared = { probe, eye: { value: new THREE.Vector3() }, rightward: { value: new THREE.Vector3() }, upward: { value: new THREE.Vector3() }, toward: { value: new THREE.Vector3() }, lens: { value: new THREE.Vector2() }, focal: { value: 1 } };
+  const shared = { probe, eye: { value: new THREE.Vector3() }, rightward: { value: new THREE.Vector3() }, upward: { value: new THREE.Vector3() }, toward: { value: new THREE.Vector3() }, lens: { value: new THREE.Vector2() }, focal: { value: 1 }, sectors: { value: 0 } };
+
+  // Behind everything, one triangle over the whole view.
+  const behind = new THREE.Scene();
+  const sky = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, fragmentShader: SKY,
+    vertexShader: 'out vec2 spot; void main() { spot = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    uniforms: { picture: { value: null }, rightward: shared.rightward, upward: shared.upward, toward: shared.toward, lens: shared.lens },
+  });
+  const screen = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  behind.add(Object.assign(new THREE.Mesh(screen, sky), { frustumCulled: false }));
+  /** The sky from now on: a picture (ImageBitmap) all around, top = up, its middle the way of X, Y right of it. Null for none. */
+  function under(picture) {
+    sky.uniforms.picture.value?.dispose();
+    const texture = picture && new THREE.Texture(picture);
+    if (texture) Object.assign(texture, { wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, generateMipmaps: false, flipY: false, needsUpdate: true });
+    sky.uniforms.picture.value = texture;
+  }
 
   const nets = new THREE.Scene();
-  const [net, circle] = [circles([...MERIDIANS, ...PARALLELS], 96), circles([flatCircle], 256)];
+  const [net, circle, grid] = [circles([...MERIDIANS, ...PARALLELS], 96), circles([flatCircle], 256), circles(GRID, 96)];
   const thread = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, vertexShader: NET, fragmentShader: THREAD,
     uniforms: { toward: shared.toward, color: { value: new THREE.Color() }, strength: { value: new THREE.Vector2() }, share: { value: 1 } },
   });
+  const ball_ = new THREE.SphereGeometry(0.995, 96, 48); // just under the lines
+  const solid = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, transparent: true, vertexShader: BALL, fragmentShader: SOLID,
+    uniforms: { color: { value: new THREE.Color() }, sun: { value: new THREE.Vector3() }, glow: { value: 0 } },
+  });
+  const tint = (uniform, color) => uniform.value.setRGB(...[1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16) / 255), THREE.LinearSRGBColorSpace);
+  /** The body inside a net; they share a material like the lines do. */
+  function fillIn(matrix, color, glow) {
+    const body = new THREE.Mesh(ball_, solid);
+    body.matrixAutoUpdate = false;
+    body.matrix.copy(matrix);
+    body.frustumCulled = false;
+    body.renderOrder = -1;
+    body.onBeforeRender = () => {
+      tint(solid.uniforms.color, color);
+      solid.uniforms.glow.value = glow;
+      solid.uniformsNeedUpdate = true;
+    };
+    nets.add(body);
+  }
   /** `geometry` as lines, placed by `matrix`. They share a material: each tells it its own just before it's drawn. */
   function spin(geometry, matrix, color, strength, share) {
     const lines = new THREE.LineSegments(geometry, thread);
@@ -284,7 +381,7 @@ export function world(canvas) {
     lines.matrix.copy(matrix);
     lines.frustumCulled = false;
     lines.onBeforeRender = () => {
-      thread.uniforms.color.value.setRGB(...[1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16) / 255), THREE.LinearSRGBColorSpace);
+      tint(thread.uniforms.color, color);
       thread.uniforms.strength.value.set(...strength);
       thread.uniforms.share.value = share;
       thread.uniformsNeedUpdate = true;
@@ -299,6 +396,7 @@ export function world(canvas) {
     ...Object.fromEntries(['start', 'radius', 'base', 'every', 'local', 'tiling', 'stretch', 'sea', 'far_', 'over'].map((name) => [name, { value: 0 }])),
     ...Object.fromEntries(['skin', 'relief', 'climate', 'table', 'kinds', 'shifts', 'tiles', 'hues'].map((name) => [name, { value: null }])),
     net: { value: new THREE.Vector4() },
+    star: { value: new THREE.Vector4() },
     turn: { value: new THREE.Matrix3() },
     detail: { value: false },
     places: { value: 0 },
@@ -412,9 +510,9 @@ export function world(canvas) {
    * `view` is the camera of lib/map.js, `width` and `tall` px. `balls` (`skin`, `radius`, `at`, `base`: about how high the ground
    * is in the middle of the view, `every` m between contours) and `sites` (`place`, `parts` with `at`, `axes` and `width`,
    * `at`, `axes`, `patch`, `ball` it stands on, `share` drawn so far). `wires` are bodies as nets of lines and `rings` orbits
-   * (`at`, `radius`, `color`), `share` of them drawn. Every `at` counts from what the camera looks at.
+   * (`at`, `radius`, `color`, `glow` for a star), `star` where the light comes from (null: none), `share` of them drawn. `sectors`: with the lines of lib/sectors.js, on the bodies `grids` (`at`, `radius`) as nets. Every `at` counts from what the camera looks at.
    */
-  function draw({ view, width, tall, balls, sites, wires, rings, share: plotted }) {
+  function draw({ view, width, tall, balls, sites, wires, rings, grids = [], sectors = false, star = null, share: plotted }) {
     renderer.setSize(width, tall, false);
     const [cos, sin, up, along] = [Math.cos(view.yaw), Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch)];
     const toward = new THREE.Vector3(-sin * along, -cos * along, up);
@@ -428,7 +526,7 @@ export function world(canvas) {
 
     // Far enough for any of it: the depth buffer counts in logarithms, so near things keep their precision.
     let far = distance * 4;
-    for (const ball of [...balls, ...wires, ...rings]) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...ball.at)) + ball.radius);
+    for (const ball of [...balls, ...wires, ...rings, ...grids]) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...ball.at)) + ball.radius);
     for (const site of sites) far = Math.max(far, eye.distanceTo(new THREE.Vector3(...site.at)) + 20_000);
     camera.fov = (2 * Math.atan(tall / 2 / view.focal) * 180) / Math.PI;
     camera.aspect = width / tall;
@@ -447,6 +545,7 @@ export function world(canvas) {
     shared.toward.value.copy(toward);
     shared.lens.value.set(width / 2 / view.focal, tall / 2 / view.focal);
     shared.focal.value = view.focal;
+    shared.sectors.value = sectors ? 1 : 0;
 
     planets.clear();
     for (const ball of balls) {
@@ -472,6 +571,9 @@ export function world(canvas) {
         u.span.value.set(...(skin.fine?.span ?? skin.span));
         u.influence.value.set(...(skin.fine?.influence ?? [0, 0]));
         u.radius.value = radius;
+        // The star's light while it's a globe; from closer up the lamp takes over: no place in the dark, and the files don't say what time it is there.
+        const wide = (radius * view.focal) / gap / Math.min(width, tall);
+        u.star.value.set(...(star ?? [0, 0, 0]), star ? Math.max(0, Math.min(1, (1.6 - wide) / 0.9)) : 0);
         u.base.value = base;
         u.every.value = ball.every;
         u.local.value = skin.fine?.local ?? 0;
@@ -553,7 +655,10 @@ export function world(canvas) {
     nets.clear();
     const placed = new THREE.Matrix4();
     for (const { at, radius, color } of rings) spin(circle, placed.makeScale(radius, radius, radius).setPosition(...at), color, [0.22, 0.22], plotted);
-    for (const { at, radius, color } of wires) {
+    for (const { at, radius } of grids) spin(grid, placed.makeScale(radius, radius, radius).setPosition(...at), '#cccccc', [0.14, 0], plotted);
+    solid.uniforms.sun.value.set(...(star ?? [0, 0, 0]));
+    for (const { at, radius, color, glow = 0 } of wires) {
+      fillIn(placed.makeScale(radius, radius, radius).setPosition(...at), color, glow);
       spin(net, placed.makeScale(radius, radius, radius).setPosition(...at), color, [0.45, 0.12], plotted);
       // Its outline: the circle where the eye's lines touch the ball.
       const heart = new THREE.Vector3(...at);
@@ -573,6 +678,7 @@ export function world(canvas) {
   function paint() {
     renderer.autoClear = false;
     renderer.clear();
+    if (sky.uniforms.picture.value && !probe.value) renderer.render(behind, camera);
     renderer.render(planets, camera);
     renderer.render(built, camera);
     if (!probe.value) renderer.render(nets, camera); // no hold for the pointer
@@ -606,9 +712,10 @@ export function world(canvas) {
 
   return {
     world: draw,
+    under,
     skin,
     place,
     pick,
-    end: () => (net.dispose(), circle.dispose(), thread.dispose(), renderer.dispose(), renderer.forceContextLoss()),
+    end: () => (under(null), sky.dispose(), screen.dispose(), ball_.dispose(), solid.dispose(), net.dispose(), circle.dispose(), grid.dispose(), thread.dispose(), renderer.dispose(), renderer.forceContextLoss()),
   };
 }

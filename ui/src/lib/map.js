@@ -1,6 +1,8 @@
 // The MAP tab's math (pages/StarMap.svelte): places from the map files, Game.log codes → places, projection.
 // Positions are metres along the system's axes, z up. Checked by `node ui/src/lib/map.check.js`.
 
+import { sectorOf } from './sectors.js';
+
 const plainKey = (text) => text.toLowerCase().replace(/[^a-z]/g, '');
 
 /**
@@ -126,6 +128,11 @@ const RADIAN = Math.PI / 180;
 
 /** Gas giants: their clouds are nothing to get hold of (Orison floats 79 km over Crusader's). Nothing in the files says which. */
 export const GAS = new Set(['stanton2', 'pyro5']);
+/**
+ * Whether what's at `point` floats free of `body`. Nearer than this the game stands everything up straight over the ground, also in
+ * orbit and over clouds (Orison, laser platforms, Nyx I's terraformers, checked in its files); stations start at 1.102.
+ */
+export const afloat = (body, point) => distance(point, body.at) > body.radius * 1.1;
 /** 0 with a body (its radius `px` on screen) no bigger than the view's `half`, 1 from twice that: how much being near it holds the camera. */
 export const closeness = (px, half) => Math.min(1, Math.max(0, Math.log2(px / half)));
 /** A camera's directions in the system: to the viewer, and the screen's right and up without its `roll`. */
@@ -179,10 +186,9 @@ export function touch(camera, place, spot) {
 const REACH = 3; // times further than the ground at the held spot moves: near the horizon a pixel is many kilometres
 /**
  * `camera` carried round a body's middle `at`, like a globe turned by hand: `held`, a spot on it the pointer had at `from`, is
- * under it at `spot`. How high the camera is and how it looks at the ground stay. `free`: it stays level with the system instead
- * (gas giants), so the spot follows only about, and it stops over the poles.
+ * under it at `spot`. How high the camera is and how it looks at the ground stay.
  */
-export function spun(camera, at, held, from, spot, free = false) {
+export function spun(camera, at, held, from, spot) {
   const off = (point) => point.map((value, axis) => value - at[axis]);
   const ball = { at, radius: Math.hypot(...off(held)) };
   const { depth } = project(camera, held);
@@ -190,7 +196,6 @@ export function spun(camera, at, held, from, spot, free = false) {
   const [dx, dy] = [spot.x - from.x, spot.y - from.y];
   const middle = project({ ...camera, focal: 0 }, at);
   const round = (view) => ({ ...view, target: anchored({ ...view, focal: 0 }, at, middle) });
-  if (free) return round(footed(camera, null, 0, dx / radian, dy / radian));
   const seen = unit(touch(camera, ball, spot) ?? off(unproject(camera, { ...spot, depth })));
   const goal = unit(off(held));
   const axis = [seen[1] * goal[2] - seen[2] * goal[1], seen[2] * goal[0] - seen[0] * goal[2], seen[0] * goal[1] - seen[1] * goal[0]];
@@ -210,6 +215,16 @@ export function spun(camera, at, held, from, spot, free = false) {
   const now = facings(turned);
   return round({ ...turned, roll: Math.atan2(dot(top, now.right), dot(top, now.over)) });
 }
+
+/** `camera` with the body around `at` moved `share` (0 to 1) of the way to the middle of the view, its eye as far from it as before. */
+export function centred(camera, at, share) {
+  const { x, y, depth } = project({ ...camera, focal: 0 }, at);
+  const left = 1 - share;
+  const far = Math.sqrt((camera.focal - depth) ** 2 + (x * x + y * y) * (1 - left * left));
+  return { ...camera, target: anchored({ ...camera, focal: 0 }, at, { x: x * left, y: y * left, depth: camera.focal - far }) };
+}
+/** How much a planet or moon `shown` times as big as the view belongs in its middle: all of it as a globe, none as a speck or as the ground. */
+export const central = (shown) => Math.min(1, Math.max(0, Math.log2(shown / 0.35) / 1.5)) * Math.min(1, Math.max(0, Math.log2(6 / shown) / 1.5));
 
 /** `camera` with its target as deep as `point`, seeing the very same picture: what's turned about or zoomed on. */
 export function focused(camera, point) {
@@ -265,15 +280,27 @@ export function locate(map, id) {
   const across = Math.cos(lat * RADIAN) * radius;
   const pos = [across * Math.cos(lon * RADIAN), across * Math.sin(lon * RADIAN), Math.sin(lat * RADIAN) * radius];
   const side = (value, plus, minus) => `${Math.abs(value).toFixed(2)}° ${value < 0 ? minus : plus}`;
-  return { id, kind: 'poi', ground: true, high: high == null ? null : Number(high), system: place.system, parent: body, pos, at: add(place.at, pos), text: { name: `${side(lat, 'N', 'S')} ${side(lon, 'E', 'W')}` } };
+  return { id, kind: 'poi', ground: true, high: high == null ? null : Number(high), system: place.system, parent: body, pos, at: add(place.at, pos), degrees: `${side(lat, 'N', 'S')} ${side(lon, 'E', 'W')}`, text: { name: `Sector ${sectorOf(pos)}` } };
 }
 
-/** What to call the place an id stands for: its name, for a spot of open ground with the body it is on. Null when unknown. */
+/** What to call the place an id stands for: its name, for a spot of open ground its body and sector. Null when unknown. */
 export function called(map, id) {
   const place = locate(map, id);
-  if (place?.ground) return `${map.byId.get(place.parent).text.name} ${place.text.name}`;
+  if (place?.ground === true) return `${map.byId.get(place.parent).text.name} ${sectorOf(place.pos)}`;
   // Two systems have a Pyro Gateway.
   return place && (/gateway/i.test(place.text.name) ? `${place.text.name} (${place.system[0].toUpperCase()}${place.system.slice(1)})` : place.text.name);
+}
+
+/** The sector (lib/sectors.js) a place on the ground is in, with `digits` digits; null off the ground, or while where it is isn't loaded. */
+export function sectorAt(map, place, digits) {
+  const body = place && !place.radius && !place.loose ? bodyOf(map, place) : null;
+  return body && !afloat(body, place.at) ? sectorOf(place.at.map((value, axis) => value - body.at[axis]), digits) : null;
+}
+/** Where an order is, to say it: `called`, a named place with its sector ("Lorville, F2-5"). */
+export function ordered(map, id) {
+  const place = locate(map, id);
+  const sector = place?.ground === true ? null : sectorAt(map, place, 1);
+  return place && called(map, id) + (sector ? `, ${sector}` : '');
 }
 
 /** The planet or moon a place is on or around, itself included; null in open space. */

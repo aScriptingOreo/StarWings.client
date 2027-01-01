@@ -7,7 +7,8 @@
   import { parseSpot, placed } from '../lib/notes.js';
   import { notes } from '../lib/notes.svelte.js';
   import { over } from '../lib/spot.js';
-  import { app, remembered } from '../lib/store.svelte.js';
+  import { starts } from '../lib/spot.svelte.js';
+  import { app } from '../lib/store.svelte.js';
   import { day, matcher } from '../lib/days.js';
   import { hhmm, shortShard } from '../lib/hud.js';
   import { called } from '../lib/map.js';
@@ -40,7 +41,7 @@
     said = '';
     const spot = { system, point, exact, at: exact ? last.at : new Date(copied).getTime() || Date.now() };
     if (body) await needBody(body.id);
-    const { code } = placed(groundMap(app.view.dataVersion) ?? map, spot, remembered('days', {}));
+    const { code } = placed(groundMap(app.view.dataVersion) ?? map, spot, starts());
     const kept = await notes.add({ item: code, note: text.trim(), place: everywhere ? null : server, share: Boolean(org && notes.sharing), spot });
     busy = false;
     if (!kept) return;
@@ -61,7 +62,7 @@
 
 <Modal title="MAP NOTES" sub="{org ? `${org}: ${board.of('note').length}. ` : ''}Only you: {notes.all.filter(({ own }) => own).length}. They stay until deleted." wide {onclose}>
   <div class="bar">
-    <input placeholder="Note, place, server or name" aria-label="Filter notes" bind:value={query} />
+    <input type="search" placeholder="Note, place, server or name" aria-label="Filter notes" bind:value={query} />
     {#if shard}<label><input type="checkbox" bind:checked={here} /> My server only</label>{/if}
     <button class:on={adding} aria-expanded={adding} onclick={() => (adding = !adding)}>FROM COORDINATES</button>
   </div>

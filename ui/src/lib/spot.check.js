@@ -1,6 +1,6 @@
 // node ui/src/lib/spot.check.js
 import assert from 'node:assert/strict';
-import { better, codeOf, measure, over, recognise, systemAt } from './spot.js';
+import { better, codeOf, joined, measure, over, recognise, sunAt, systemAt } from './spot.js';
 import { distance, index, locate } from './map.js';
 
 const HURSTON = { id: 'stanton1', system: 'stanton', kind: 'planet', parent: null, pos: [12_850_457_093, 0, 0], radius: 1e6, text: { name: 'Hurston' } };
@@ -53,12 +53,33 @@ assert.equal(better(HURSTON, { start: 10, off: 50 }, { start: 10.01, off: 20 }),
 assert.equal(better(HURSTON, { start: 10, off: 10 }, { start: 10.01, off: 20 }), true);
 assert.equal(better(HURSTON, { start: 90, off: 50 }, { start: 10, off: 20 }), true);
 
+// Shared turns fill in for what this device hasn't measured, guessed, or measured before the day was reset.
+const mine = { a: { start: 10, at: 5 }, b: { start: 20, at: 5, guess: 'x' }, c: { start: 179.5, at: 5 }, d: { start: 40, at: 5 } };
+const theirs = { a: { start: 90, at: 9 }, b: { start: 21, at: 1 }, c: { start: -179.9, at: 9 }, e: { start: 50, at: 1 } };
+assert.deepEqual(Object.values(joined(mine, theirs)).map(({ start }) => start), [90, 21, 179.5, 50, 40]);
+
 // Over a gas giant: turned back by its day, the height kept.
 {
   const giant = { ...HURSTON, id: 'stanton2', radius: 7e6 };
   const deck = [HURSTON.pos[0] + 7.5e6, 0, 0];
   const code = codeOf(index([giant]), 'stanton', { at: Date.UTC(2020, 0, 1), point: deck }, { stanton2: { start: 0 } });
   assert.ok(distance(locate(map, code).at, deck) < 100, code);
+}
+
+// The sun: straight over a spot at the equator it sets a quarter turn later; on the far side it rises then.
+{
+  const body = { id: 'stanton1', at: [1e9, 0, 0], radius: 1e6 };
+  const [epoch, quarter] = [Date.UTC(2020, 0, 1), (2.48 * 3_600_000) / 4];
+  const sun = (spot, start = 0, when = epoch, star = [0, 0, 0]) => sunAt(body, spot.map((value, axis) => value * 1e6 + body.at[axis]), star, { stanton1: { start } }, when);
+  const is = (got, day, left) => assert.ok(got.day === day && Math.abs(got.left - left) < 1000, JSON.stringify(got));
+  is(sun([-1, 0, 0]), true, quarter); // faces the star
+  is(sun([1, 0, 0]), false, quarter);
+  is(sun([-1, 0, 0], 0, epoch + quarter * 0.5), true, quarter * 0.5);
+  is(sun([-1, 0, 0], 0, epoch + quarter * 1.5), false, quarter * 1.5); // half way into the first half of the night
+  is(sun([-1, 0, 0], 45), true, quarter * 0.5); // turned on by the measured start
+  // The star high over the north: the far north never sees it set, the far south never sees it rise.
+  assert.ok(sun([-0.5, 0, 0.87], 0, epoch, [0, 0, 1e9]).left === null && sun([-0.5, 0, 0.87], 0, epoch, [0, 0, 1e9]).day);
+  assert.deepEqual([sun([-0.5, 0, -0.87], 0, epoch, [0, 0, 1e9]).day, sunAt(body, body.at, [0, 0, 0], {}, now).unknown], [false, true]);
 }
 
 const space = { at: now, point: [5e9, -2e9, 1e6] };

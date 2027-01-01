@@ -25,7 +25,7 @@
   import { isCall } from '../lib/target.js';
   import { callable, ownName } from '../lib/mentions.svelte.js';
   import { openLink } from '../lib/missions.svelte.js';
-  import { goal, marking } from '../lib/goal.svelte.js';
+  import { answerRally, goal, marking } from '../lib/goal.svelte.js';
   import { hotkeyText } from '../lib/radio.js';
   import { callsReady, chronoCommand, hhmm, readyCommand, seesOrg, serverNow } from '../lib/hud.js';
 
@@ -69,6 +69,7 @@
     ['/ready', 'answer READY (no check running: call one, commanders and up)'],
     ['/hold', 'answer NOT READY'],
     ...(app.view?.activeOrg ? [['/mark', 'keep where you stand as a map note: /mark its name']] : []),
+    ...(app.view?.activeOrg ? [['/rally', 'head for the newest rally: shows the jump that ends closest to it']] : []),
     ...(goal.target ? [['/nav off', `stop leading the way to ${goal.target.name}`]] : []),
     ['/c 90', 'arm a countdown (seconds, m:ss or h:mm:ss)'],
     ['/c go', 'start'],
@@ -149,6 +150,11 @@
       marking.start((named[1] ?? '').slice(0, 120));
       draft = '';
       return tell(exactSpot ? 'NOW TYPE /showlocation IN THE GAME CHAT' : `NOW PRESS ${hotkeyText(hotkeys.locate)} IN GAME, PASTE IN CHAT, ENTER`);
+    }
+    if (/^\/rally$/i.test(text)) {
+      draft = '';
+      answerRally().then((said) => (call('say_spot', { text: said }), tell(said.toUpperCase())));
+      return;
     }
     if (/^\/nav off$/i.test(text)) {
       goal.stop();

@@ -27,6 +27,24 @@ const spun = ([x, y, z], angle) => {
   return [x * cos - y * sin, x * sin + y * cos, z];
 };
 
+/**
+ * The sun over a spot of `body` (`at`, map coordinates) at `now`: `{ day, left }`, `left` the ms until it sets or rises,
+ * null where it never does; `{ unknown: true }` while nobody measured where the body's day starts; null if it doesn't turn.
+ * A level horizon, no hills and no planet in the way.
+ */
+export function sunAt(body, at, star, starts, now) {
+  if (!DAYS[body.id]) return null;
+  if (!starts[body.id]) return { unknown: true };
+  const tall = ([x, y, z]) => Math.atan2(z, Math.hypot(x, y));
+  const [spot, sun] = [at, star].map((point) => point.map((value, axis) => value - body.at[axis]));
+  const noon = wrap(degrees(spot) + starts[body.id].start + turned(body.id, now) - degrees(sun)); // degrees past it
+  const edge = -Math.tan(tall(spot)) * Math.tan(tall(sun));
+  if (Math.abs(edge) >= 1) return { day: edge < 0, left: null };
+  const half = (Math.acos(edge) * 180) / Math.PI; // from noon to sunset
+  const day = Math.abs(noon) < half;
+  return { day, left: (((((day ? half : -half) - noon) % 360) + 360) % 360) / 360 * DAYS[body.id] * 3_600_000 };
+}
+
 /** The body `point` is on or low over, in `system`. */
 export function over(map, system, point) {
   const far = (place) => Math.hypot(...point.map((value, axis) => value - place.at[axis])) / place.radius;
@@ -76,6 +94,14 @@ export function better(body, next, kept) {
   if (next.off <= kept.off) return true;
   return apart(body, next.start, kept.start) > 2 * WITHIN;
 }
+
+/**
+ * The turns to go by: this device's own measurement, unless that is a guess or a later shared one says the day was reset.
+ */
+export const joined = (own, shared) => ({
+  ...shared,
+  ...Object.fromEntries(Object.entries(own).filter(([id, mine]) => !shared[id] || (!mine.guess && (mine.at >= shared[id].at || Math.abs(wrap(mine.start - shared[id].start)) < 2)))),
+});
 
 /**
  * The spot as a place's id (`locate` in lib/map.js): on the ground, or in open space; null over a body whose day isn't

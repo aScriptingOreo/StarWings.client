@@ -194,8 +194,8 @@
       row-gap: 2px;
     }
   }
-  /* Narrower than all tabs in a row: one line, the tabs in a list under it. */
-  @media (max-width: 800px) {
+  /* Narrower than all tabs in a row, or a phone on its side: one line, the tabs in a list under it. */
+  @media (max-width: 800px), (max-width: 1180px) and (pointer: coarse) {
     header {
       position: relative;
       flex-wrap: nowrap;
@@ -269,6 +269,12 @@
     .list .on {
       background: var(--orange);
       color: #000;
+    }
+  }
+  /* A phone: every pixel goes to the page. */
+  @media (pointer: coarse) and (max-width: 1180px) {
+    .title {
+      display: none;
     }
   }
   /* Status plate look (app.css `.plate`) in one tone, `--c`. Blinks on purpose: an update

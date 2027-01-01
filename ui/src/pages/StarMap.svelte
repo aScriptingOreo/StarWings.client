@@ -8,20 +8,18 @@
 
 <script>
   import { tick, untrack } from 'svelte';
-  import { cubicInOut } from 'svelte/easing';
   import NoData from './NoData.svelte';
   import Notice from '../hud/Notice.svelte';
   import Deposits from './Deposits.svelte';
   import Interior from './Interior.svelte';
   import MapScene from './MapScene.svelte';
   import Search from '../hud/Search.svelte';
-  import Section from '../hud/Section.svelte';
   import Sure from '../hud/Sure.svelte';
-  import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import { coarse, pinch } from '../lib/pinch.js';
   import { plain } from '../lib/markup.js';
   import Jump, { load as loadVehicles } from '../hud/Jump.svelte';
+  import Sun from '../hud/Sun.svelte';
   import Menu from '../hud/Menu.svelte';
   import Badge from '../hud/Badge.svelte';
   import ShipIcon from '../hud/ShipIcon.svelte';
@@ -32,15 +30,18 @@
   import HangarClock from '../hud/HangarClock.svelte';
   import { PLACE as EXEC } from '../lib/hangar.js';
   import { askHangar } from '../lib/hangar.svelte.js';
-  import { GAS, add, anchored, bodyOf, called, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, project, resolve, spun, stand, systemOf, touch, unproject, within } from '../lib/map.js';
+  import { sector, sectorsIn } from '../lib/sectors.js';
+  import { GAS, add, afloat, anchored, bodyOf, called, central, centred, chain, closeness, declutter, distance, facing, focused, footed, groundCode, index, length, level, locate, merge, ordered as orderedAt, project, resolve, sectorAt, spun, stand, systemOf, touch, unproject, within } from '../lib/map.js';
   import { familiesOf, furnish, terrain, unpack } from '../lib/site.js';
   import { calm, lasting } from '../lib/calm.svelte.js';
   import { blink, typing } from '../lib/mapfx.js';
+  import { context } from '../lib/radio.svelte.js';
+  import { arrived, blip, clunk, motor } from '../lib/servo.js';
   import { spotSays } from '../lib/spot.svelte.js';
-  import { goal as lead, led, marking, nameOf, whereabouts } from '../lib/goal.svelte.js';
+  import { answerRally, goal as lead, led, marking, nameOf, whereabouts } from '../lib/goal.svelte.js';
   import { plotted } from '../lib/route.js';
-  import Rail from '../hud/Rail.svelte';
-  import { app, gameData, logShards, mapFile, setExactSpot, remember, remembered, remote } from '../lib/store.svelte.js';
+  import Pane from '../hud/Pane.svelte';
+  import { app, call, gameData, logShards, mapFile, popped, setExactSpot, remember, remembered, remote } from '../lib/store.svelte.js';
   import { indexed, placesOf, rocksAt } from '../lib/mining.js';
   import { jump, openBreak, percent } from '../lib/missions.svelte.js';
   import { MARKS, elsewhere, mark } from '../lib/board.js';
@@ -66,7 +67,7 @@
   });
   let systems = {}; // id → system file
   let bodies = {}; // id → body file
-  let asked = new Set();
+  let asked = new Map(); // body → its file on the way, or there
   let shapes = {}; // links to the buildings several places share, by family
   async function load(now) {
     const root = await mapFile('map');
@@ -75,14 +76,16 @@
     if (now !== version) return; // a newer pack came in meanwhile
     systems = Object.fromEntries(files.filter(([, file]) => file));
     bodies = {};
-    asked = new Set();
+    asked = new Map();
     map = Object.keys(systems).length ? index(merge(systems, bodies)) : null;
   }
   /** Fetches what's on a body, once; its markers then print in. */
-  async function need(body) {
+  function need(body) {
     const link = Object.values(systems).find((file) => file.bodies[body])?.bodies[body];
-    if (!link || asked.has(body)) return;
-    asked.add(body);
+    if (link && !asked.has(body)) asked.set(body, needed(body, link));
+    return asked.get(body);
+  }
+  async function needed(body, link) {
     const now = version;
     const file = await mapFile(...link);
     if (now !== version) return;
@@ -158,6 +161,10 @@
   // Places the game keeps off its own star map (Onyx facilities, Lazarus complexes, spare Lagrange points).
   let hidden = $state(remembered('mapHidden', true));
   $effect(() => remember('mapHidden', hidden));
+  let sectors = $state(remembered('mapSectors', false)); // the grid of lib/sectors.js
+  $effect(() => remember('mapSectors', sectors));
+  let sky = $state(remembered('mapSky', true)); // the game's own, behind everything
+  $effect(() => remember('mapSky', sky));
 
   // You.
   let presence = $derived(app.view.local.presence);
@@ -216,8 +223,48 @@
 
   /** Flies to a camera, then prints its markers; a newer flight or a drag takes over. */
   let flight = 0;
+  // ENHANCE, after Blade Runner's photo reader: a few big moves with a standstill after each, like a heavy machine with notches. The
+  // world turns until the place faces you while the sights go out to it, then a frame is drawn around every zoom level to come, and
+  // each grows to fill the view.
+  const MOVE = 260; // ms: slow to get going, then stops dead
+  const RECOIL = [140, 0.035]; // ms, how far past the notch it bounces
+  const REST = { turn: 130, zoom: 380 }; // ms it stands still
+  const PER_LEVEL = 9; // times bigger, about; `LEVELS` at most
+  const LEVELS = 3;
+  let enhance = $state.raw(null); // { spot, aim: 0 to 1, levels: [camera], from, to: which of them are drawn, label }
+  let ghost = $state(0); // counts a flight's frames, for the afterimage; 0 = none
+  let landingAt = $state.raw(null); // the camera a flight ends at, so what's there loads on the way
+  let enhanced;
+  let playing = [];
+  /** One of the machine's sounds (SETTINGS > APP), or silence: cuts off the last one's motor either way. */
+  function sound(what, ...how) {
+    for (const source of playing) source.stop();
+    playing = [];
+    if (!what || !remembered('sounds', true) || !remembered('mapSounds', true)) return;
+    const audio = context();
+    const made = what(audio, audio.currentTime, ...how);
+    if (what === motor) playing = made;
+  }
+  $effect(() => () => clearTimeout(enhanced));
+  /** Where the sights and the levels' frames are drawn, px. */
+  let sights = $derived.by(() => {
+    if (!enhance) return null;
+    const { spot, aim, levels = [], from = 0, to = 0, label } = enhance;
+    const at = project(camera, spot);
+    const held = (value, most) => Math.max(-most, Math.min(most, value)) * aim;
+    const frames = levels.slice(from, to).flatMap((level, i) => {
+      const [a, b] = [-1, 1].map((side) => project(camera, unproject({ ...level, focal: camera.focal }, { x: (side * width) / 2, y: (side * height) / 2, depth: 0 })));
+      const wide = b.x - a.x;
+      return wide < 8 || wide > width * 1.5 ? [] : [{ n: from + i + 1, x: width / 2 + a.x, y: height / 2 + a.y, wide, tall: b.y - a.y, times: level.scale / levels.first }];
+    });
+    return { x: width / 2 + held(at.x, width * 0.45), y: height / 2 + held(at.y, height * 0.45), frames, label };
+  });
   function land() {
+    enhance = null;
+    ghost = 0;
+    landingAt = null;
     if (!flight) return;
+    sound();
     cancelAnimationFrame(flight);
     flight = 0;
     legs = [];
@@ -233,30 +280,85 @@
     const from = camera;
     // Too far to see both ends: out first, then in.
     const far = distance(from.target, way[0].target);
-    const out = fit(far);
-    if (far * Math.min(from.scale, way[0].scale) > half * 4) way.unshift({ target: from.target, scale: out });
-    const [there, ...rest] = way;
+    const out = fit(far * 1.25);
+    if (far * Math.min(from.scale, way[0].scale) > half * 0.85) way.unshift({ target: from.target, scale: out });
+    const [{ spot = way[0].target, ...there }, ...rest] = way;
     const next = bounded({ ...from, ...there }, there.target); // a flight may leave the turn as it is
     legs = rest;
+    landingAt = { ...next, ...rest.at(-1) };
     const roll = (next.roll ?? 0) - (from.roll ?? 0);
     const turn = Math.atan2(Math.sin(next.yaw - from.yaw), Math.cos(next.yaw - from.yaw));
-    const start = performance.now();
-    const step = (now) => {
-      const t = calm() ? 1 : Math.min(1, (now - start) / 600);
-      const part = cubicInOut(t);
-      const scale = from.scale * (next.scale / from.scale) ** part;
+    const grows = next.scale / from.scale;
+    const rolled = Math.atan2(Math.sin(roll), Math.cos(roll));
+    /** The camera `turned` of the way round and `part` of the way in. */
+    const along = (turned, part) => {
+      const scale = from.scale * grows ** part;
       // What's flown to closes in on the middle of the screen steadily, however much bigger it gets.
-      const left = Math.abs(next.scale / from.scale - 1) < 0.01 ? 1 - part : (1 / scale - 1 / next.scale) / (1 / from.scale - 1 / next.scale);
-      pose = {
-        target: t === 1 ? next.target : next.target.map((value, axis) => value + (from.target[axis] - value) * left),
+      const left = Math.abs(grows - 1) < 0.01 ? 1 - part : (1 / scale - 1 / next.scale) / (1 / from.scale - 1 / next.scale);
+      return {
+        target: part === 1 ? next.target : next.target.map((value, axis) => value + (from.target[axis] - value) * left),
         scale,
-        yaw: from.yaw + turn * part,
-        pitch: from.pitch + (next.pitch - from.pitch) * part,
-        roll: (from.roll ?? 0) + Math.atan2(Math.sin(roll), Math.cos(roll)) * part,
+        yaw: from.yaw + turn * turned,
+        pitch: from.pitch + (next.pitch - from.pitch) * turned,
+        roll: (from.roll ?? 0) + rolled * turned,
       };
-      if (t < 1) return void (flight = requestAnimationFrame(step));
-      if (legs.length) fly(...legs);
-      else land();
+    };
+    const into = grows > 1.5;
+    // What happens one after the other: `way` is [turned, part] at its start and end, none = stand still.
+    const moves = [];
+    const angle = Math.max(Math.abs(turn), Math.abs(next.pitch - from.pitch), Math.abs(rolled));
+    const turns = Math.min(4, Math.max(2, Math.ceil(angle / 0.5)));
+    const label = grows < 0.67 ? 'PULL BACK' : 'TRACK';
+    for (let i = 0; i < turns; i++) {
+      const [a, b] = [i / turns, (i + 1) / turns];
+      moves.push({ ms: MOVE, way: [[a, into ? 0 : a], [b, into ? 0 : b]], drawn: { aim: [a, b], label } }, { ms: REST.turn, hit: true });
+    }
+    if (into) {
+      const count = Math.min(legs.length ? 2 : LEVELS, Math.max(1, Math.round(Math.log(grows) / Math.log(PER_LEVEL))));
+      const levels = Array.from({ length: count }, (_, i) => along(1, (i + 1) / count));
+      levels.first = from.scale;
+      for (let to = 1; to <= count; to++) moves.push({ ms: to < count ? 110 : 320, drawn: { aim: [1, 1], levels, to, label: 'FRAME' } });
+      for (let level = 0; level < count; level++) {
+        const drawn = { aim: [1, 1], levels, from: level, to: count, label: `ENHANCE ${level + 1}/${count}` };
+        moves.push({ ms: MOVE, way: [[1, level / count], [1, (level + 1) / count]], drawn }, { ms: level + 1 < count ? REST.zoom : RECOIL[0], hit: true, drawn: { ...drawn, from: level + 1 } });
+      }
+    }
+    clearTimeout(enhanced);
+    let [ran, was] = [0, 0]; // ms into the first of `moves`
+    let notch = [[0, 0], [0, 0]]; // the last way gone
+    let drawn = null;
+    let heard = null; // the move whose sound has started
+    const step = (now) => {
+      // Loading what comes into view can hold up a picture: then the machine waits too, and no move is missed.
+      ran += was ? Math.min(34, now - was) : 0;
+      was = now;
+      while (moves.length && ran >= moves[0].ms) ran -= moves.shift().ms;
+      if (!calm() && moves.length) {
+        const move = moves[0];
+        if (move.way) notch = move.way;
+        if (move !== heard) {
+          heard = move;
+          const zooms = notch[1][1] > notch[0][1] && into;
+          if (move.way) sound(motor, move.ms / 1000, zooms);
+          else if (move.hit) sound(clunk, zooms ? 1 : 0.6);
+          else sound(blip);
+        }
+        drawn = move.drawn ?? drawn;
+        const part = move.way ? (ran / move.ms) ** 3 : 1 + (move.hit && ran < RECOIL[0] ? RECOIL[1] * Math.sin((ran / RECOIL[0]) * Math.PI) : 0);
+        const [turned, near] = notch[0].map((value, i) => value + (notch[1][i] - value) * part);
+        pose = along(turned, near);
+        const [a, b] = drawn.aim;
+        enhance = { spot, ...drawn, aim: a + (b - a) * Math.min(1, part) };
+        ghost++;
+        return void (flight = requestAnimationFrame(step));
+      }
+      pose = along(1, 1);
+      if (legs.length) return fly(...legs);
+      land();
+      if (calm()) return;
+      enhance = { spot, aim: 1, label: 'LOCK' };
+      sound(arrived);
+      enhanced = setTimeout(() => (enhance = null), 500);
     };
     flight = requestAnimationFrame(step);
   }
@@ -277,19 +379,34 @@
     }
     return { target: place.at, scale: wide * 4 };
   }
-  function goTo(place, next) {
-    if (place.system === system) return fly(next);
-    // Another system: nothing to fly through.
-    land();
-    system = place.system;
-    pose = bounded({ ...camera, ...next }, next.target);
-    printIn();
+  function goTo(place, { spot, ...next }) {
+    if (place.system !== system) {
+      // From the whole of the other system on: there's nothing to fly through in between.
+      land();
+      system = place.system;
+      pose = { ...camera, target: star?.at ?? [0, 0, 0], scale: wide, pitch: TILT, roll: 0 };
+    }
+    fly(...around(place, next), { spot, ...next });
+  }
+  /** To what's at a planet or moon, always by way of all of it: first there from elsewhere, and from its other side back until you see it turn. */
+  function around(place, next) {
+    const body = chain(map, place).slice(1).find((spot) => spot.radius && spot.kind !== 'star');
+    if (!body) return [];
+    const [here, there] = [camera.target, place.at].map((at) => at.map((value, axis) => value - body.at[axis]));
+    const [near, far] = [Math.hypot(...here), Math.hypot(...there)];
+    const round = near < body.radius * 3;
+    const whole = fit(Math.max(body.radius, far, round ? near : 0) * 1.3);
+    if (next.scale < whole * 1.5) return [];
+    if (!round || camera.scale < whole / 1.5) return [{ target: body.at, scale: whole, ...seenFrom(place) }];
+    if (near < body.radius * 0.5 || camera.scale < whole * 1.5) return [];
+    const apart = Math.acos(Math.max(-1, Math.min(1, here.reduce((sum, value, axis) => sum + value * there[axis], 0) / near / far)));
+    return apart < 0.35 ? [] : [{ target: body.at, scale: whole, yaw: facing(here), pitch: Math.asin(here[2] / near) }];
   }
   function visit(place) {
     if (!place) return;
     picked = place.id;
     interior = null;
-    goTo(place, { ...frame(place), ...seenFrom(place) });
+    goTo(place, { spot: spotOf(place), ...frame(place), ...seenFrom(place) });
   }
   /** The turn that puts a place on a body in front of it. */
   function seenFrom(place, tilt = 0) {
@@ -301,13 +418,20 @@
   /** About how far a place reaches from its middle, m. */
   const sizeOf = (place) => ({ city: 2500, station: 1500 })[place.kind] ?? 700;
   /** Right down to a place, looked at from a slant. */
-  function enter(place) {
+  async function enter(place) {
+    if (place.loose) {
+      // Where exactly is in its body's file.
+      picked = place.id;
+      await need(bodyOf(map, place)?.id);
+      if (picked !== place.id) return; // somewhere else meanwhile
+      place = map.byId.get(place.id) ?? place;
+    }
     if (place.radius || place.kind === 'star' || (!place.site && !place.ground)) return visit(place);
     picked = place.id;
     interior = null;
     const body = chain(map, place).slice(1).find((spot) => spot.radius);
     const slant = body && afloat(body, place.at) ? {} : seenFrom(place, 0.7); // afloat: from above its decks
-    goTo(place, { target: spotOf(place), scale: fit(sizeOf(place)), pitch: TILT, ...slant });
+    goTo(place, { spot: spotOf(place), target: spotOf(place), scale: fit(sizeOf(place)), pitch: TILT, ...slant });
   }
   function overview(to = system) {
     interior = null;
@@ -375,11 +499,6 @@
     const surface = body && touch(camera, body.place, spot);
     return surface ? add(body.place.at, surface) : null;
   }
-  /**
-   * Whether what's at `point` floats over `body`: in orbit, or anywhere over a gas giant. Its decks are level with the
-   * system's axes, not with the body, so the camera must not stand on the body there.
-   */
-  const afloat = (body, point) => GAS.has(body.id) || distance(point, body.at) > body.radius * 1.05;
   /** The body whose ground the spot `point` is on, once it's bigger than the view. */
   const under = (view, point) => spots.find((body) => body.radius && body.kind !== 'star' && body.radius * view.scale > half && distance(point, body.at) > body.radius * 0.5 && !afloat(body, point));
   /** Near ground: finer steps (`fine`), and the camera stands on it (`bounded`, turned by `turn` and `tilt`). */
@@ -407,9 +526,9 @@
   const structures = () => [picked, ...near.map(({ id }) => id)].map((id) => id && locate(map, id)).filter((place) => place && !place.radius && place.kind !== 'star' && !place.loose && place.system === system);
   const CLOSE_UP = 60; // px a place reaches from its middle to be what's looked at, instead of the planet it's on
   /** The planet or moon under the pointer once it's bigger than the view, unless a place is looked at close up: `{ body, held }`, the spot of it at the pointer. */
-  function globe(spot) {
+  function globe(spot, least = half) {
     const near = (place) => distance(place.at, unproject({ ...camera, focal: 0 }, { x: 0, y: 0, depth: camera.focal })) - place.radius;
-    const body = spots.filter((place) => place.radius && place.kind !== 'star' && place.radius * camera.scale > half && touch(camera, place, spot)).sort((a, b) => near(a) - near(b))[0];
+    const body = spots.filter((place) => place.radius && place.kind !== 'star' && place.radius * camera.scale > least && touch(camera, place, spot)).sort((a, b) => near(a) - near(b))[0];
     if (!body) return null;
     const inView = structures().some((place) => {
       const { x, y } = project(camera, spotOf(place));
@@ -419,6 +538,11 @@
     if (inView) return null;
     const point = !GAS.has(body.id) && hit(spot);
     return { body, held: point && !afloat(body, point) ? point : add(body.at, touch(camera, body, spot)) };
+  }
+  /** `view` with the globe `body` drawn toward the middle by `share`, and the spot `point` of it turned under the pointer at `spot`. */
+  function settle(view, body, point, spot, share) {
+    const middle = centred(view, body.at, share * central((body.radius * view.scale) / half));
+    return focused(spun(middle, body.at, point, project(middle, point), spot), point);
   }
   /** The body `point` is on, while all of it fits the view. */
   const whole = (point) => spots.find((body) => body.radius && body.kind !== 'star' && body.radius * camera.scale <= half && distance(point, body.at) < body.radius * 1.05);
@@ -454,8 +578,7 @@
       event.currentTarget.setPointerCapture(event.pointerId);
     }
     if (drag.globe) {
-      const { at, id } = drag.globe;
-      pose = spun(drag.camera, at, drag.point, drag.spot, { x: drag.spot.x + dx, y: drag.spot.y + dy }, GAS.has(id));
+      pose = settle(drag.camera, drag.globe, drag.point, { x: drag.spot.x + dx, y: drag.spot.y + dy }, Math.min(1, Math.hypot(dx, dy) / 200));
       return;
     }
     const rate = 0.006 * drag.fine;
@@ -474,12 +597,18 @@
       const spot = pointer(event, node);
       // One look for as long as the pointer rests and nothing else moves the camera: the spot stays under it. What the camera looks at then lies as deep as that spot.
       // Two fingers keep hold of what they landed on.
-      if (event.by ? event.first || !aim : aim?.pose !== pose || Math.hypot(aim.x - spot.x, aim.y - spot.y) > 2) aim = { ...spot, point: grab(spot) ?? unproject(camera, { ...spot, depth: 0 }) };
+      if (event.by ? event.first || !aim : aim?.pose !== pose || Math.hypot(aim.x - spot.x, aim.y - spot.y) > 2) {
+        aim = { ...spot, point: grab(spot) ?? unproject(camera, { ...spot, depth: 0 }) };
+        aim.globe = globe(spot, half * 0.35)?.body;
+        if (aim.globe && afloat(aim.globe, aim.point)) aim.globe = null; // a station before it is what's zoomed on
+      }
       const by = event.by ?? Math.exp(-event.deltaY * 0.0015 * fine(under(camera, aim.point)));
       const from = focused(camera, aim.point); // zooming goes toward what's under the pointer
       const next = bounded({ ...from, scale: Math.min(CLOSE, Math.max(wide / 3, from.scale * by)) }, from.target);
       const { x, y, depth } = project(from, aim.point);
-      pose = { ...next, target: anchored(next, aim.point, { x: x + (event.dx ?? 0), y: y + (event.dy ?? 0), depth }) };
+      const to = { x: x + (event.dx ?? 0), y: y + (event.dy ?? 0), depth };
+      pose = { ...next, target: anchored(next, aim.point, to) };
+      if (aim.globe) pose = settle(pose, aim.globe, aim.point, to, 1 - Math.exp(-2 * Math.abs(Math.log(by))));
       aim.pose = pose;
       drag = null;
     };
@@ -546,7 +675,11 @@
   const turnOf = (index) => Math.min(1400, index * 45);
   const WIRE = 8; // px: smaller bodies are dots
   // Bodies whose ground is drawn need none; a gas giant's goes once the view is inside it.
-  let wires = $derived(drawn.filter(({ place, size }) => size >= WIRE && !skinned.includes(place.id) && !(GAS.has(place.id) && size > Math.max(width, height))).map(({ place }) => ({ at: place.at, radius: place.radius, color: place.kind === 'star' ? '#ffc400' : '#ff9900' })));
+  let wires = $derived(drawn.filter(({ place, size }) => size >= WIRE && !skinned.includes(place.id) && !(GAS.has(place.id) && size > Math.max(width, height))).map(({ place }) => ({ at: place.at, radius: place.radius, ...(place.kind === 'star' ? { color: '#ffc400', glow: 0.55 } : { color: '#ff9900' }) })));
+  // Sectors: lines on the ground (lib/world.js), or on the bare globe of a gas giant; their names over whatever fills enough of the view.
+  let gridded = $derived(sectors ? drawn.filter(({ place, size }) => size > 90 && place.radius && place.kind !== 'star') : []);
+  let grids = $derived(gridded.filter(({ place }) => GAS.has(place.id)).map(({ place }) => ({ at: place.at, radius: place.radius })));
+  let codes = $derived(phase === 'wires' || flying ? [] : gridded.flatMap(({ place }) => sectorsIn(camera, place, { x: width / 2, y: height / 2 }, GAS.has(place.id) ? 0 : undefined).map((one) => ({ ...one, key: place.id + one.code }))));
   // Orbits: planets around the star, moons around their planet, while they fit the view.
   let rings = $derived(
     spots
@@ -609,8 +742,6 @@
   });
   // Everyone linked, by wing, in the list on the left; also those the map has no spot for.
   let roster = $derived(app.view.wing ? online(pilots, app.view.wing.wings?.length ? app.view.wing.wings : (app.view.org?.wings ?? [])) : []);
-  let listed = $state(remembered('mapOnline', true));
-  $effect(() => remember('mapOnline', listed));
   let ships = $derived(vessels(pilots));
   let flyers = $derived(
     ships
@@ -685,10 +816,18 @@
   const CARD = 156;
   const MOST = 4; // people on one card
   const LEAD = 16;
-  // Too narrow for the panels at both sides: each folds to a rail at its edge, one open at a time.
-  let narrow = $derived(width > 0 && width < 700);
-  let aside = $state(null); // 'left' or 'right'
-  const unfold = (side) => (aside = aside === side ? null : side);
+  // Every panel folds to its title line (hud/Pane.svelte). Where there's no room for more, one is open at a time.
+  let narrow = $derived(width > 0 && (width < 700 || height < 420));
+  let aside = $state(null); // that one, by its name here
+  let folded = $state(remembered('mapFolded', []));
+  $effect(() => remember('mapFolded', folded));
+  // Where NAVIGATE leads next stays in view.
+  const open = (pane) => (narrow && pane !== 'way' ? aside === pane : !folded.includes(pane));
+  const reveal = (pane) => ((aside = pane), (folded = folded.filter((other) => other !== pane)));
+  const fold = (pane) => (!open(pane) ? reveal(pane) : narrow && pane !== 'way' ? (aside = null) : (folded = [...folded, pane]));
+  // The controls lie in the map: how high the bar on top and the legend at the bottom right are, for the panels between.
+  let high = $state(0);
+  let tall = $state(0);
   let leftPanel = $state();
   let sidePanel = $state();
   /** The info panels over the map, as boxes from its middle: cards don't go under them. Read on each layout of the cards. */
@@ -696,7 +835,7 @@
     const middle = sidePanel?.parentElement.getBoundingClientRect();
     if (!middle) return [];
     const [cx, cy] = [middle.left + middle.width / 2, middle.top + middle.height / 2];
-    return [...(leftPanel?.children ?? []), ...sidePanel.children, ...sidePanel.parentElement.querySelectorAll(':scope > .rail')].map((node) => {
+    return [...(leftPanel?.children ?? []), ...sidePanel.children, ...sidePanel.parentElement.querySelectorAll('.bar > *, .legend')].map((node) => {
       const box = node.getBoundingClientRect();
       return [box.left - cx - 6, box.top - cy - 6, box.width + 12, box.height + 12];
     });
@@ -757,9 +896,14 @@
     return [...at.values()];
   });
   // The same marks as a list, newest first.
-  let orders = $derived((map ? board.of('marker') : []).map((entry) => ({ ...entry, ...mark(entry), where: called(map, entry.item) })).filter(({ where }) => where).sort((a, b) => b.at - a.at));
-  let ordered = $state(remembered('mapOrders', true));
-  $effect(() => remember('mapOrders', ordered));
+  let orders = $derived((map ? board.of('marker') : []).map((entry) => ({ ...entry, ...mark(entry), where: orderedAt(map, entry.item) })).filter(({ where }) => where).sort((a, b) => b.at - a.at));
+  /** Heads for a rally, and shows the way there. */
+  async function answer(order) {
+    call('say_spot', { text: await answerRally(order) });
+    aside = null;
+    await tick();
+    if (plan.length) showWay();
+  }
   let markText = $state('');
   let orderText = $state('');
   const putMark = async (kind) => (await board.post({ kind: 'marker', item: chosen.id, note: `${kind} ${orderText.trim()}`.trim() })) && (orderText = '');
@@ -823,6 +967,17 @@
     if (!body) return null;
     return body.size < GROUND || body.place.kind === 'star' ? body.place : locate(map, groundCode(body.place, (pick?.(spot) ?? add(body.place.at, touch(camera, body.place, spot) ?? [0, 0, body.place.radius])).map((value, axis) => value - body.place.at[axis])));
   }
+  /** Double-click: down to a place, to a planet or moon as a whole, and once that fills the view, closer to the very spot each time. */
+  function approach(event) {
+    const spot = pointer(event, event.currentTarget);
+    const place = aimed(event.target, spot);
+    if (!place) return;
+    if (place.ground !== true || event.target.closest?.('.place')?.dataset.id === place.id) return void enter(place);
+    const body = map.byId.get(place.parent);
+    if (body.radius * camera.scale < half * 0.6) return visit(body);
+    interior = null;
+    goTo(place, { spot: spotOf(place), target: spotOf(place), scale: Math.min(fit(sizeOf(place)), camera.scale * 6) });
+  }
   function ask(event) {
     event.preventDefault();
     drag = null;
@@ -841,7 +996,7 @@
       items.push({ text: `MARK FOR ${app.view.activeOrg.name.toUpperCase()}, 2 HOURS` });
       for (const [kind, color] of Object.entries(MARKS)) items.push({ text: kind, color, run: () => ((picked = place.id), board.post({ kind: 'marker', item: place.id, note: kind })) });
     }
-    items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), (aside = 'right'), tick().then(() => noteField?.focus())) });
+    items.push({ text: 'WRITE A NOTE…', run: () => ((picked = place.id), reveal('place'), tick().then(() => noteField?.focus())) });
     const own = [...board.of('marker'), ...notes.all].filter((entry) => entry.item === place.id && notes.may(entry));
     if (own.length) items.push({ text: 'TAKE DOWN' });
     for (const entry of own) items.push({ text: entry.own ? entry.note : `${mark(entry).kind} by ${entry.author}`, sure: true, run: () => notes.remove(entry) });
@@ -910,14 +1065,43 @@
   const tag = (spot) => spot.place.id === hovered || labels.has(spot.place.id);
 
   let chosen = $derived(picked && map ? locate(map, picked) : null);
+  /** The body the picked place stands on. */
+  let ground = $derived.by(() => {
+    const body = chosen && !chosen.radius && !chosen.loose && bodyOf(map, chosen);
+    return body && distance(body.at, chosen.at) < body.radius * 1.1 ? body : null;
+  });
+  /** Your sector, no finer than your spot is known. */
+  let standing = $derived.by(() => {
+    const body = you && bodyOf(map, you);
+    const wide = body && body.radius * (Math.PI / 12);
+    return body && sectorAt(map, you, [3, 2, 1].find((digits) => (you.drift ?? 0) < wide / 3 ** digits) ?? 0);
+  });
+  let typed = $state('');
   let doors = $derived(near.find(({ id }) => id === chosen?.id)?.doors ?? []);
-  let spotOn = $derived(chosen?.ground ? pinAt(chosen) : null);
   $effect(() => {
     if (chosen?.text.name === EXEC) askHangar();
   });
   const path = (place) => chain(map, place).slice(1).map((spot) => plain(spot.text.name)).join(' · ');
   // Ores are in the search too; several records can share a name.
   let ores = $derived([...new Map((mining?.elements ?? []).filter((ore) => ore.text).map(({ text }) => [text.name, { id: `ore:${text.name}`, name: text.name, kind: 'ORE', ore: true }])).values()]);
+  /** A sector typed in the search ("D7-5", "hurston d7"): of the body named, else of the one looked at. */
+  let squares = $derived.by(() => {
+    const [, name, code] = /^(?:(.*\S)\s+)?([a-z]\s?\d.*)$/i.exec(typed.trim()) ?? [];
+    const found = code && sector(code);
+    if (!found) return [];
+    const bodies = spots.filter((place) => place.radius && place.kind !== 'star');
+    const looked = drawn.filter(({ place, size }) => bodies.includes(place) && size > 90).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0]?.place;
+    const body = name ? bodies.find((place) => plain(place.text.name).toLowerCase().startsWith(name.toLowerCase())) : (looked ?? (chosen && bodyOf(map, chosen)));
+    return body ? [{ id: `sector:${body.id}`, name: `${plain(body.text.name)} ${found.code}`, kind: 'SECTOR', terms: [typed], sector: found, body }] : [];
+  });
+  /** Flies to a sector, straight over it, with the grid on. */
+  function toSector({ sector: { lat, lon, side }, body }) {
+    const place = locate(map, `${body.id}@${lat.toFixed(4)},${lon.toFixed(4)}`);
+    picked = place.id;
+    interior = null;
+    sectors = true;
+    goTo(place, { spot: place.at, target: place.at, scale: fit((body.radius * side * Math.PI) / 360 * 1.4), ...seenFrom(place) });
+  }
   let items = $derived(
     (map?.places ?? [])
       .filter((place) => hidden || !place.hidden)
@@ -930,338 +1114,366 @@
 {#if !map}
   {#if loading}<Notice text="Loading map…" color="var(--amber)" />{:else}<NoData />{/if}
 {:else}
-  <div class="bar">
-    <Tabs tabs={SYSTEMS} tab={system} size={13} onselect={(id) => overview(id)} />
-    <Search {items} onpick={(item) => (item.ore ? ((seek = item.name), (aside = 'right')) : visit(map.byId.get(item.id)))} placeholder="Find a place or an ore" />
-    <button onclick={() => overview()}>SYSTEM</button>
-    <button disabled={!you} title="Fly to where you are" onclick={() => visit(you)}>MY POSITION</button>
-    <button class="notes" title="Everything you and your org wrote on the map, and notes from coordinates" onclick={() => (listing = true)}>NOTES ({notes.all.length})</button>
-    <span class="layers">
-      {#each LAYERS as [kind, label] (kind)}
-        <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
-      {/each}
-      <button class="layer" aria-pressed={hidden} style:--c={LIGHT} title="Places the game hides from its own star map" onclick={() => (hidden = !hidden)}>GAME-HIDDEN</button>
-    </span>
-  </div>
-  <Section title="STAR MAP">
-    <div class="view" class:narrow bind:clientWidth={width} bind:clientHeight={height}>
-      <MapScene {camera} {width} {height} {map} {drawn} {version} {closeUp} {wires} {rings} {since} bind:skinned bind:near bind:pick bind:rise />
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <svg
-        {@attach zooms}
-        viewBox="{-width / 2} {-height / 2} {width || 1} {height || 1}"
-        onpointerdown={down}
-        onmousedown={(event) => event.button === 1 && event.preventDefault()}
-        onpointermove={move}
-        onpointerup={up}
-        onpointercancel={up}
-        oncontextmenu={ask}
-      >
-        {#each stalks as { place, x, y, foot } (place.id)}
-          <line class="stalk" x1={x} y1={y} x2={foot.x} y2={foot.y} />
+  <div class="view" class:narrow bind:clientWidth={width} bind:clientHeight={height} style:--top="{high + 8}px" style:--foot="{tall + (narrow ? 24 : 4)}px">
+    <MapScene {camera} {width} {height} {map} {drawn} {version} {closeUp} {wires} {rings} {grids} {sectors} sky={sky ? system : null} {since} {ghost} ahead={landingAt} sought={chosen} {sights} bind:skinned bind:near bind:pick bind:rise />
+    {#if sights}
+      {@const { x, y, frames, label } = sights}
+      <svg class="enhance" {width} {height} aria-hidden="true">
+        <path class="grid" d={Array.from({ length: 23 }, (_, i) => `M${(width * (i + 1)) / 24} 0V${height}`).join('') + Array.from({ length: 15 }, (_, i) => `M0 ${(height * (i + 1)) / 16}H${width}`).join('')} />
+        <path class="ticks" d={Array.from({ length: 95 }, (_, i) => `M${(width * (i + 1)) / 96} ${height - (i % 4 === 3 ? 14 : 7)}V${height}`).join('') + Array.from({ length: 63 }, (_, i) => `M0 ${(height * (i + 1)) / 64}h${i % 4 === 3 ? 14 : 7}`).join('')} />
+        <path class="aim" d="M{x} 0V{y - 10}M{x} {y + 10}V{height}M0 {y}H{x - 10}M{x + 10} {y}H{width}" />
+        {#each frames as { n, x, y, wide, tall, times }, i (n)}
+          <rect class:next={!i} {x} {y} width={wide} height={tall} />
+          {#if wide > 70}<text class="level" x={x + 6} y={y + 18}>{n} ×{times < 10 ? times.toFixed(1) : Math.round(times).toLocaleString('en-US')}</text>{/if}
         {/each}
-        {#if phase !== 'wires'}
-          {#each course as leg (leg.id)}
-            <path class="way" class:hand={leg.hand} d={chevrons(leg.parts, width, height)} />
-          {/each}
-          {#if target}<path class="course" d={corners(target.r)} transform="translate({target.x.toFixed(1)} {target.y.toFixed(1)})" />{/if}
-        {/if}
-        {#if phase !== 'wires' && pin && goal && !flying && !course.some(({ to }) => to.id === bound.id)}<path class="way cyan" d={chevrons([[pin, goal]], width, height)} />{/if}
-        {#if phase !== 'wires'}
-          {#each headed as { id, start, end } (id)}
-            <line class="route headed" x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
-          {/each}
-          {#each leads.filter(({ start }) => start) as pilot (pilot.id)}
-            <line class="route flown" x1={pilot.start.x} y1={pilot.start.y} x2={pilot.x} y2={pilot.y} />
-            <path class="way cyan" d={chevrons([[pilot, pilot.end]], width, height)} />
-          {/each}
-        {/if}
-        {#each shownSpots as spot, index (spot.place.id)}
-          {@const { place, x, y } = spot}
-          <g
-            class="place"
-            data-id={place.id}
-            class:behind={spot.behind}
-            in:blink|global={{ on: phase !== 'idle' && !(spot.size >= WIRE), delay: turnOf(index) }}
-            transform="translate({x.toFixed(1)} {y.toFixed(1)})"
-            style:--c={COLORS[place.kind]}
-            role="button"
-            tabindex="-1"
-            aria-label={plain(place.text.name)}
-            onclick={() => (picked = place.id)}
-            ondblclick={() => enter(place)}
-            onkeydown={(event) => event.key === 'Enter' && enter(place)}
-            onpointerenter={() => (hovered = place.id)}
-            onpointerleave={() => (hovered = null)}
-          >
-            <circle class="hit" r={coarse ? 18 : 9} />
-            {#if place.id === picked}<rect class="picked" x="-8" y="-8" width="16" height="16" />{/if}
-            {#if spot.size >= WIRE}
-              <!-- The wireframe is the mark. -->
-            {:else if spot.place.radius}
-              {#if !skinned.includes(place.id)}<circle class="mark" r={spot.dot} />{/if}
-            {:else if place.kind === 'station'}
-              <rect class="mark" x="-3" y="-3" width="6" height="6" />
-            {:else if place.kind === 'jump'}
-              <path class="mark hollow" d="M0 -5L5 0L0 5L-5 0Z" />
-            {:else}
-              <path class="mark" d="M0 -3.5L3.5 0L0 3.5L-3.5 0Z" />
-            {/if}
-            {#if holding.has(place.id)}
-              <circle class="holds" r={edge(spot) + 4} />
-              {#if phase !== 'wires' && tag(spot)}<text class="chance" x={edge(spot) + 6} y="17">{percent(holding.get(place.id))}</text>{/if}
-            {/if}
-            {#if phase !== 'wires' && tag(spot)}<text x={edge(spot) + 4} y="4" in:typing|global={{ on: phase === 'points', delay: turnOf(index) + 300 }}>{plain(place.text.name).toUpperCase()}</text>{/if}
-          </g>
-        {/each}
-        {#if phase !== 'wires' && goal}
-          <g class="goal" in:blink|global={{ on: phase === 'points' }} transform="translate({goal.x.toFixed(1)} {goal.y.toFixed(1)})">
-            <path d={corners(goal.r)} />
-          </g>
-        {/if}
-        {#if phase !== 'wires'}
-          {#each mates as mate (mate.id)}
-            {#if mate.drift * camera.scale > 8}<circle class="drift" cx={mate.x} cy={mate.y} r={mate.drift * camera.scale} />{/if}
-            {#if mate.people.length}
-              <g class="you mate" in:blink|global={{ on: phase === 'points' }} transform="translate({mate.x.toFixed(1)} {mate.y.toFixed(1)})">
-                <path d="M0 5L6 15H-6Z" />
-                {#if !carded.has(`at:${mate.id}`)}<text y={mate.ships.length ? 24 + SIZE : 28}>{crowd(mate.people)}</text>{/if}
-              </g>
-            {/if}
-          {/each}
-        {/if}
-        {#if phase !== 'wires'}
-          {#each flags as flag (flag.id)}
-            <g class="flag" class:behind={flag.behind} class:away={flag.away} style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
-              <path d="M0 -4V-46H16L12 -41L16 -36H0" />
-              {#each flag.lines.slice(0, 3) as { text, color, away }, index (index)}<text class:away={away && !flag.away} style:--c={color} x="20" y={-37 - index * 13}>{text}</text>{/each}
-            </g>
-          {/each}
-        {/if}
-        {#if phase !== 'wires' && spotOn}<rect class="picked" class:behind={spotOn.behind} x={spotOn.x - 5} y={spotOn.y - 5} width="10" height="10" />{/if}
-        {#if phase !== 'wires' && pin && !flying}
-          <g class="you" in:blink|global={{ on: phase === 'points' }} transform="translate({pin.x.toFixed(1)} {pin.y.toFixed(1)})">
-            <path d="M0 -5L7 -17H-7Z" />
-            <text y="-21">{pinText}</text>
-          </g>
-        {/if}
+        <text x="24" y={height - 40}>{label} · X {String(Math.round(x)).padStart(4, '0')} Y {String(Math.round(y)).padStart(4, '0')}</text>
       </svg>
+    {/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <svg
+      {@attach zooms}
+      viewBox="{-width / 2} {-height / 2} {width || 1} {height || 1}"
+      onpointerdown={down}
+      onmousedown={(event) => event.button === 1 && event.preventDefault()}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+      oncontextmenu={ask}
+      ondblclick={approach}
+    >
+      {#each codes as { key, code, x, y } (key)}<text class="sector" x={x + 5} y={y - 5}>{code}</text>{/each}
+      {#each stalks as { place, x, y, foot } (place.id)}
+        <line class="stalk" x1={x} y1={y} x2={foot.x} y2={foot.y} />
+      {/each}
       {#if phase !== 'wires'}
-        <div class="crew">
-          <svg class="leads">
-            {#each cards as { id, lead: [x1, y1, x2, y2], own } (id)}
-              <line class:own x1={x1.toFixed(1)} y1={y1.toFixed(1)} x2={x2.toFixed(1)} y2={y2.toFixed(1)} />
-            {/each}
-          </svg>
-          {#each mates as { id, x, y, ships } (id)}
-            {#each ships as ship, index (ship.id)}
-              <div class="ship" style:translate="{(x + (index - ships.length / 2) * SIZE).toFixed(1)}px {(y + 12).toFixed(1)}px"><ShipIcon vehicle={ship.vehicle} axes={ship.axes} yaw={camera.yaw} pitch={camera.pitch} roll={camera.roll} /></div>
-            {/each}
-          {/each}
-          {#each leads as pilot (pilot.id)}
-            {@const vehicle = vehicleOf(pilot.ship.model)}
-            <div class="ship" style:translate="{(pilot.x - SIZE / 2).toFixed(1)}px {(pilot.y - SIZE / 2).toFixed(1)}px">
-              {#if vehicle?.model}<ShipIcon {vehicle} axes={pilot.axes} yaw={camera.yaw} pitch={camera.pitch} roll={camera.roll} />{:else}<i></i>{/if}
-              {#if !carded.has(`jump:${pilot.id}`)}<b class:own={pilot.own}>{crowd(pilot.people)}{pilot.eta == null ? '' : ` ${countdown(pilot.eta)}`}</b>{/if}
-            </div>
-          {/each}
-          {#each cards as card (card.id)}
-            <div class="card" class:own={card.own} style:width="{CARD}px" style:height="{card.h}px" style:translate="{card.left.toFixed(1)}px {card.top.toFixed(1)}px">
-              {#each card.people.slice(0, MOST) as pilot (pilot.id)}
-                <span class:away={pilot.away} title={pilot.away ? 'On another server' : null}>
-                  <b class:own={pilot.own}>{pilot.name}</b>
-                  {#if pilot.away}<em>OTHER SERVER</em>{/if}
-                  {#if pilot.aboard}<em class="aboard">{pilot.ship.role ?? 'Crew'}</em>{/if}
-                  {#each pilot.aboard ? [] : pilot.ship ? [['HULL', pilot.ship.hull], ['SHD', pilot.ship.shields]] : [['HP', pilot.hud?.health]] as [label, value] (label)}
-                    <i>{label}</i><u style:color={value == null ? null : gauge(value)}>{value == null ? '--' : Math.round(value)}</u>
-                  {/each}
-                </span>
-                {#each adds(pilot, card.jump?.to) as { nav, text, eta }}
-                  <span class="add" title={nav ? 'Where they say they are headed (NAVIGATE)' : "The game doesn't name where this jump ends"}>{#if nav}<i>NAV</i>{/if}<em class:to={!nav}>{text}</em>{#if eta != null}<b class="cyan">{countdown(eta)}</b>{/if}</span>
-                {/each}
-              {/each}
-              {#if card.people.length > MOST}<span class="dim">+{card.people.length - MOST} more</span>{/if}
-              {#if card.jump}
-                <span><em class="to">→ {plain(card.jump.to.text.name)}</em></span>
-                <span>{#if card.jump.eta != null}<i>ETA</i><b class="cyan">{countdown(card.jump.eta)}</b>{/if}{#if card.jump.left != null}<u class="far">{length(card.jump.left)}</u>{/if}</span>
-              {/if}
-            </div>
-          {/each}
-        </div>
+        {#each course as leg (leg.id)}
+          <path class="way" class:hand={leg.hand} d={chevrons(leg.parts, width, height)} />
+        {/each}
+        {#if target}<path class="course" d={corners(target.r)} transform="translate({target.x.toFixed(1)} {target.y.toFixed(1)})" />{/if}
       {/if}
-      {#if listing}<Notes {map} {system} {server} shard={presence.shard} org={org ? app.view.activeOrg.name : null} onvisit={(id) => ((listing = false), visit(locate(map, id)))} onclose={() => (listing = false)} />{/if}
-      {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
-      {#if narrow}
-        <Rail title="YOU" color="var(--green)" open={aside === 'left'} onclick={() => unfold('left')} />
-        {#if chosen || seek}<Rail title={chosen ? 'PLACE' : 'ORE'} back open={aside === 'right'} onclick={() => unfold('right')} />{/if}
+      {#if phase !== 'wires' && pin && goal && !flying && !course.some(({ to }) => to.id === bound.id)}<path class="way cyan" d={chevrons([[pin, goal]], width, height)} />{/if}
+      {#if phase !== 'wires'}
+        {#each headed as { id, start, end } (id)}
+          <line class="route headed" x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
+        {/each}
+        {#each leads.filter(({ start }) => start) as pilot (pilot.id)}
+          <line class="route flown" x1={pilot.start.x} y1={pilot.start.y} x2={pilot.x} y2={pilot.y} />
+          <path class="way cyan" d={chevrons([[pilot, pilot.end]], width, height)} />
+        {/each}
       {/if}
-      <div class="left" class:shut={narrow && aside !== 'left'} bind:this={leftPanel}>
-      <div class="info you-info">
-        <Tag text={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} />
-        {#if you}
-          <b>{plain(you.text.name)}</b>
-          <span class="dim">{path(you)}</span>
-        {:else}
-          <span class="dim">{presence.place ?? 'No place in Game.log yet'}</span>
-        {/if}
-        {#if !found && you && presence.place}<span class="dim">Log says: {presence.place}</span>{/if}
-        {#if altitude != null}<span><i>ALT</i> {length(altitude)}</span>{/if}
-        {#if hud?.heading != null}<span><i>HDG</i> {Math.round(hud.heading)}°</span>{/if}
-        {#if presence.qt}
-          <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
-        {/if}
-        {#if !remote}<button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
-          title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey works without this: it copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>{/if}
-        {#if app.view.settings.exactSpot && !remote}<span class="dim hint-spot">{spotSays() || (app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${hotkeyText(app.view.settings.hotkeys.locate)} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot')}</span>{/if}
-        {#if app.view.settings.exactSpot && !remote}
-          {#if marking.waiting}
-            <span class="mine"><b>{marking.waiting.text}</b> waits for your /showlocation <button onclick={marking.stop}>CANCEL</button></span>
+      {#each shownSpots as spot, index (spot.place.id)}
+        {@const { place, x, y } = spot}
+        <g
+          class="place"
+          data-id={place.id}
+          class:behind={spot.behind}
+          in:blink|global={{ on: phase !== 'idle' && !(spot.size >= WIRE), delay: turnOf(index) }}
+          transform="translate({x.toFixed(1)} {y.toFixed(1)})"
+          style:--c={COLORS[place.kind]}
+          role="button"
+          tabindex="-1"
+          aria-label={plain(place.text.name)}
+          onclick={() => (picked = place.id)}
+          onkeydown={(event) => event.key === 'Enter' && enter(place)}
+          onpointerenter={() => (hovered = place.id)}
+          onpointerleave={() => (hovered = null)}
+        >
+          <circle class="hit" r={coarse ? 18 : 9} />
+          {#if spot.size >= WIRE}
+            <!-- The wireframe is the mark. -->
+          {:else if spot.place.radius}
+            {#if !skinned.includes(place.id)}<circle class="mark" r={spot.dot} />{/if}
+          {:else if place.kind === 'station'}
+            <rect class="mark" x="-3" y="-3" width="6" height="6" />
+          {:else if place.kind === 'jump'}
+            <path class="mark hollow" d="M0 -5L5 0L0 5L-5 0Z" />
           {:else}
-            <form class="mine" onsubmit={(event) => (event.preventDefault(), marking.start(spotName, everywhere), (spotName = ''))}>
-              <input maxlength="120" placeholder="Name this spot" aria-label="Name for the spot you stand on" bind:value={spotName} />
-              <button title="Kept as a note{org && notes.sharing ? ` for ${app.view.activeOrg.name}` : ' only you see'}, until it's deleted. Then type /showlocation in the game chat: that is what tells StarWing where you are. In game: /mark <name> in the overlay's chat.">MARK MY POSITION</button>
-              {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
-              {#if org}<label title="On: everyone in {app.view.activeOrg.name} sees it, for good; it can be deleted, not made yours alone again. Off: only you, on this device. You can share it later."><input type="checkbox" bind:checked={notes.sharing} /> Share with the org</label>{/if}
-            </form>
+            <path class="mark" d="M0 -3.5L3.5 0L0 3.5L-3.5 0Z" />
           {/if}
-        {/if}
-      </div>
-      {#if way}
-        <div class="info way">
-          <Tag text="NAVIGATE" color="var(--green)" />
-          <b>{way.name}</b>
-          <span class="green">{way.what}</span>
-          {#if way.more}<span>{way.more}</span>{/if}
-          {#if way.how}<span class="dim">{way.how}</span>{/if}
-          <span class="acts"><button title="Show the whole way" onclick={showWay}>SHOW</button><button onclick={lead.stop}>STOP</button></span>
-        </div>
+          {#if holding.has(place.id)}
+            <circle class="holds" r={edge(spot) + 4} />
+            {#if phase !== 'wires' && tag(spot)}<text class="chance" x={edge(spot) + 6} y="17">{percent(holding.get(place.id))}</text>{/if}
+          {/if}
+          {#if phase !== 'wires' && tag(spot)}<text x={edge(spot) + 4} y="4" in:typing|global={{ on: phase === 'points', delay: turnOf(index) + 300 }}>{plain(place.text.name).toUpperCase()}</text>{/if}
+        </g>
+      {/each}
+      {#if phase !== 'wires' && goal}
+        <g class="goal" in:blink|global={{ on: phase === 'points' }} transform="translate({goal.x.toFixed(1)} {goal.y.toFixed(1)})">
+          <path d={corners(goal.r)} />
+        </g>
       {/if}
-      {#if orders.length}
-        <div class="info roster orders">
-          <button class="fold" aria-expanded={ordered} title={ordered ? 'Fold the list' : 'Show the orders'} onclick={() => (ordered = !ordered)}>
-            <Tag text="ORDERS" color="var(--amber)" /> {orders.length}
-            <svg class="arrow" class:open={ordered} viewBox="-6 -7 12 14" aria-hidden="true"><polyline points="-3,-6 3,0 -3,6" /></svg>
-          </button>
-          {#if ordered}
-            <div class="wings">
-              {#each orders as order (order.id)}
-                <button class="pilot order" class:on={picked === order.item} style:--c={order.color} onclick={() => visit(locate(map, order.item))} title="{order.author}: click to go there">
-                  <small>{hhmm(order.at)}</small><em>{order.kind}</em><b>{plain(order.where)}</b>
-                  <i><u>{order.author}</u> {order.text}</i>
-                </button>
-              {/each}
-            </div>
+      {#if phase !== 'wires'}
+        {#each mates as mate (mate.id)}
+          {#if mate.drift * camera.scale > 8}<circle class="drift" cx={mate.x} cy={mate.y} r={mate.drift * camera.scale} />{/if}
+          {#if mate.people.length}
+            <g class="you mate" in:blink|global={{ on: phase === 'points' }} transform="translate({mate.x.toFixed(1)} {mate.y.toFixed(1)})">
+              <path d="M0 5L6 15H-6Z" />
+              {#if !carded.has(`at:${mate.id}`)}<text y={mate.ships.length ? 24 + SIZE : 28}>{crowd(mate.people)}</text>{/if}
+            </g>
           {/if}
-        </div>
+        {/each}
       {/if}
-      {#if roster.length}
-        <div class="info roster">
-          <button class="fold" aria-expanded={listed} title={listed ? 'Fold the list' : 'Show who is online'} onclick={() => (listed = !listed)}>
-            <Tag text="ONLINE" color="var(--cyan)" /> {roster.reduce((sum, { people }) => sum + people.length, 0)}
-            <svg class="arrow" class:open={listed} viewBox="-6 -7 12 14" aria-hidden="true"><polyline points="-3,-6 3,0 -3,6" /></svg>
-          </button>
-          {#if listed}
-            <div class="wings">
-              {#each roster as wing (wing.id)}
-                <h4 style:color={wing.color ?? 'var(--orange)'}>{wing.name.toUpperCase()} <small>{wing.people.length}</small></h4>
-                {#each wing.people as pilot (pilot.id)}
-                  {@const spot = pilot.to ?? pilot.place}
-                  {@const where = !pilot.hud ? 'NOT IN GAME' : pilot.to ? `→ ${plain(pilot.to.text.name)}` : pilot.says}
-                  <button class="pilot" class:away={pilot.away} disabled={!spot} onclick={() => visit(spot)}
-                    title={[pilot.name, where, pilot.away && 'on another server', spot ? 'click to go there' : 'no known place'].filter(Boolean).join(' · ')}>
-                    <Badge mode={mode(pilot.hud)} size={0.45} />
-                    <b class:own={pilot.own}>{pilot.name}</b>
-                    <span class:to={pilot.to}>{where}</span>
-                  </button>
-                {/each}
-              {/each}
-            </div>
-          {/if}
-        </div>
+      {#if phase !== 'wires'}
+        {#each flags as flag (flag.id)}
+          <g class="flag" class:behind={flag.behind} class:away={flag.away} style:--c={flag.color} in:blink|global={{ on: phase === 'points' }} transform="translate({flag.x.toFixed(1)} {flag.y.toFixed(1)})">
+            <path d="M0 -4V-46H16L12 -41L16 -36H0" />
+            {#each flag.lines.slice(0, 3) as { text, color, away }, index (index)}<text class:away={away && !flag.away} style:--c={color} x="20" y={-37 - index * 13}>{text}</text>{/each}
+          </g>
+        {/each}
       {/if}
-      </div>
-      <div class="side" class:shut={narrow && aside !== 'right'} bind:this={sidePanel}>
-      {#if chosen && chosen.system === system}
-        <div class="info chosen">
-          <Tag text={chosen.kind.toUpperCase()} color={COLORS[chosen.kind]} />
-          <b>{plain(chosen.text.name)}</b>
-          <span class="dim">{path(chosen)}</span>
-          {#if chosen.radius}<span><i>RADIUS</i> {length(chosen.radius)}</span>{/if}
-          {#if you && you.id !== chosen.id && you.system === chosen.system}
-            <span><i>FROM YOU</i> {length(distance(you.at, chosen.at))}</span>
-            {#if distance(you.at, chosen.at) > 1e6}<Jump metres={distance(you.at, chosen.at)} />{/if}
-          {/if}
-          {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
-          <div class="acts">
-          <button onclick={() => visit(chosen)}>FOCUS</button>
-          <button class:on={lead.target?.id === chosen.id} title="Draws the way on the map, and the compass on the overlay leads you there. Your wing sees where you're headed." onclick={() => navigate(chosen)}>NAVIGATE</button>
-          {#if chosen.site || chosen.ground}<button onclick={() => enter(chosen)}>CLOSE UP</button>{/if}
-          {#each doors as [file, hash, text] (file)}
-            <button disabled={opening?.file === file && !opening.failed} onclick={() => openInterior([file, hash], doors.length > 1 ? text : chosen.text.name)}>{doors.length > 1 ? plain(text).toUpperCase() : 'GO INSIDE'}</button>
+      {#if phase !== 'wires' && pin && !flying}
+        <g class="you" in:blink|global={{ on: phase === 'points' }} transform="translate({pin.x.toFixed(1)} {pin.y.toFixed(1)})">
+          <path d="M0 -5L7 -17H-7Z" />
+          <text y="-21">{pinText}</text>
+        </g>
+      {/if}
+    </svg>
+    {#if phase !== 'wires'}
+      <div class="crew">
+        <svg class="leads">
+          {#each cards as { id, lead: [x1, y1, x2, y2], own } (id)}
+            <line class:own x1={x1.toFixed(1)} y1={y1.toFixed(1)} x2={x2.toFixed(1)} y2={y2.toFixed(1)} />
           {/each}
+        </svg>
+        {#each mates as { id, x, y, ships } (id)}
+          {#each ships as ship, index (ship.id)}
+            <div class="ship" style:translate="{(x + (index - ships.length / 2) * SIZE).toFixed(1)}px {(y + 12).toFixed(1)}px"><ShipIcon vehicle={ship.vehicle} axes={ship.axes} yaw={camera.yaw} pitch={camera.pitch} roll={camera.roll} /></div>
+          {/each}
+        {/each}
+        {#each leads as pilot (pilot.id)}
+          {@const vehicle = vehicleOf(pilot.ship.model)}
+          <div class="ship" style:translate="{(pilot.x - SIZE / 2).toFixed(1)}px {(pilot.y - SIZE / 2).toFixed(1)}px">
+            {#if vehicle?.model}<ShipIcon {vehicle} axes={pilot.axes} yaw={camera.yaw} pitch={camera.pitch} roll={camera.roll} />{:else}<i></i>{/if}
+            {#if !carded.has(`jump:${pilot.id}`)}<b class:own={pilot.own}>{crowd(pilot.people)}{pilot.eta == null ? '' : ` ${countdown(pilot.eta)}`}</b>{/if}
           </div>
-          {#if opening?.failed}<span class="dim">Its inside could not be loaded</span>{/if}
-            <div class="marks">
-              {#each [...board.of('marker'), ...notes.all].filter((entry) => entry.item === chosen.id) as entry (entry.id)}
-                {@const { kind, text, color } = mark(entry)}
-                <span class:away={elsewhere(entry, presence.shard)}><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {entry.kind === 'note' ? (entry.place ? shortShard(entry.place) : 'every server') : hhmm(entry.at)}</span>
-                  {#if notes.may(entry)}<Sure label="Remove" title={entry.own ? 'Delete it' : 'Delete it for everyone'} onsure={() => notes.remove(entry)}>×</Sure>{/if}</span>
+        {/each}
+        {#each cards as card (card.id)}
+          <div class="card" class:own={card.own} style:width="{CARD}px" style:height="{card.h}px" style:translate="{card.left.toFixed(1)}px {card.top.toFixed(1)}px">
+            {#each card.people.slice(0, MOST) as pilot (pilot.id)}
+              <span class:away={pilot.away} title={pilot.away ? 'On another server' : null}>
+                <b class:own={pilot.own}>{pilot.name}</b>
+                {#if pilot.away}<em>OTHER SERVER</em>{/if}
+                {#if pilot.aboard}<em class="aboard">{pilot.ship.role ?? 'Crew'}</em>{/if}
+                {#each pilot.aboard ? [] : pilot.ship ? [['HULL', pilot.ship.hull], ['SHD', pilot.ship.shields]] : [['HP', pilot.hud?.health]] as [label, value] (label)}
+                  <i>{label}</i><u style:color={value == null ? null : gauge(value)}>{value == null ? '--' : Math.round(value)}</u>
+                {/each}
+              </span>
+              {#each adds(pilot, card.jump?.to) as { nav, text, eta }}
+                <span class="add" title={nav ? 'Where they say they are headed (NAVIGATE)' : "The game doesn't name where this jump ends"}>{#if nav}<i>NAV</i>{/if}<em class:to={!nav}>{text}</em>{#if eta != null}<b class="cyan">{countdown(eta)}</b>{/if}</span>
               {/each}
-              {#if org}
-                <h4>ORDER FOR THE ORG, 2 HOURS</h4>
-                <input maxlength="100" placeholder="Words with it, if any" aria-label="Words for the order" bind:value={orderText} />
-                <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} gets it here and on the overlay" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
-              {/if}
-              <h4>NOTE, UNTIL IT'S DELETED</h4>
-              <span class="kinds"><input maxlength="120" placeholder="What's worth knowing here" aria-label="Note" bind:value={markText} bind:this={noteField} />
-                <button disabled={!markText.trim()} title="{org && notes.sharing ? `For ${app.view.activeOrg.name}, until someone deletes it.` : 'Only you see it, until you delete it.'} Its server: {everywhere || !server ? 'every one' : shortShard(server)}." onclick={putNote}>ADD NOTE</button></span>
-              {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
-              {#if org}<label title="On: everyone in {app.view.activeOrg.name} sees it, for good; it can be deleted, not made yours alone again. Off: only you, on this device. You can share it later."><input type="checkbox" bind:checked={notes.sharing} /> Share with the org</label>{/if}
-              {#if board.error}<span class="dim">{board.error}</span>{/if}
-            </div>
-        </div>
-      {/if}
-      {#if mining && (seek || (fields.length && chosen.system === system))}
-        <Deposits
-          {mining}
-          {fields}
-          places={bearing}
-          bind:seek
-          onvisit={(id) => visit(map.byId.get(id))}
-          onbreak={(name) => openBreak(mining.elements.findLast((ore) => ore.text?.name === name)?.id ?? '')}
-        />
-      {/if}
+            {/each}
+            {#if card.people.length > MOST}<span class="dim">+{card.people.length - MOST} more</span>{/if}
+            {#if card.jump}
+              <span><em class="to">→ {plain(card.jump.to.text.name)}</em></span>
+              <span>{#if card.jump.eta != null}<i>ETA</i><b class="cyan">{countdown(card.jump.eta)}</b>{/if}{#if card.jump.left != null}<u class="far">{length(card.jump.left)}</u>{/if}</span>
+            {/if}
+          </div>
+        {/each}
       </div>
-      <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom · DOUBLE-TAP close up · HOLD mark' : 'DRAG turn · RIGHT-DRAG move · SHIFT-DRAG tilt · WHEEL zoom · DOUBLE-CLICK close up · RIGHT-CLICK mark'}</span>
-      {#if interior}
-        {#key interior}<Interior name={interior.name} shapes={interior.shapes} wings={interior.wings} onback={() => (interior = null)} />{/key}
+    {/if}
+    {#if listing}<Notes {map} {system} {server} shard={presence.shard} org={org ? app.view.activeOrg.name : null} onvisit={(id) => ((listing = false), enter(locate(map, id)))} onclose={() => (listing = false)} />{/if}
+    {#if menu}<Menu {...menu} {width} {height} onclose={() => (menu = null)} />{/if}
+    <div class="left" bind:this={leftPanel}>
+    <Pane tag={found || !you ? 'YOU' : 'LAST KNOWN'} color={found ? 'var(--green)' : 'var(--amber)'} name={you ? plain(you.text.name) : ''} open={open('you')} onfold={() => fold('you')}>
+    <div class="info">
+      {#if you}
+        <span class="dim">{path(you)}</span>
+        {#if standing && you.ground !== true}<span><i>SECTOR</i> {standing}</span>{/if}
+      {:else}
+        <span class="dim">{presence.place ?? 'No place in Game.log yet'}</span>
+      {/if}
+      {#if !found && you && presence.place}<span class="dim">Log says: {presence.place}</span>{/if}
+      {#if altitude != null}<span><i>ALT</i> {length(altitude)}</span>{/if}
+      {#if hud?.heading != null}<span><i>HDG</i> {Math.round(hud.heading)}°</span>{/if}
+      {#if presence.qt}
+        <span class="cyan"><i>QT</i> {plain(presence.qt)}{bound && you && bound.system === you.system ? ` · ${length(distance(you.at, bound.at))}` : ''}</span>
+      {/if}
+      {#if !remote}<button class="exact" class:on={app.view.settings.exactSpot} aria-pressed={app.view.settings.exactSpot} onclick={() => setExactSpot(!app.view.settings.exactSpot)}
+        title="Reads the position the game copies when you type /showlocation, nothing else you copy. The hotkey works without this: it copies the command for you to paste, and puts back what was on your clipboard. Your wing sees it on the map.">EXACT POSITION {app.view.settings.exactSpot ? 'ON' : 'OFF'}</button>{/if}
+      {#if app.view.settings.exactSpot && !remote}<span class="dim hint-spot">{spotSays() || (app.view.settings.hotkeys.locate ? `To pin your exact spot: press ${hotkeyText(app.view.settings.hotkeys.locate)} in game, paste in the chat, press Enter` : 'Type /showlocation in the game chat, to pin your exact spot')}</span>{/if}
+      {#if app.view.settings.exactSpot && !remote}
+        {#if marking.waiting}
+          <span class="mine"><b>{marking.waiting.text}</b> waits for your /showlocation <button onclick={marking.stop}>CANCEL</button></span>
+        {:else}
+          <form class="mine" onsubmit={(event) => (event.preventDefault(), marking.start(spotName, everywhere), (spotName = ''))}>
+            <input maxlength="120" placeholder="Name this spot" aria-label="Name for the spot you stand on" bind:value={spotName} />
+            <button title="Kept as a note{org && notes.sharing ? ` for ${app.view.activeOrg.name}` : ' only you see'}, until it's deleted. Then type /showlocation in the game chat: that is what tells StarWing where you are. In game: /mark <name> in the overlay's chat.">MARK MY POSITION</button>
+            {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
+            {#if org}<label title="On: everyone in {app.view.activeOrg.name} sees it, for good; it can be deleted, not made yours alone again. Off: only you, on this device. You can share it later."><input type="checkbox" bind:checked={notes.sharing} /> Share with the org</label>{/if}
+          </form>
+        {/if}
       {/if}
     </div>
-  </Section>
+    </Pane>
+    {#if way}
+      <Pane tag="NAVIGATE" color="var(--green)" name={way.name} open={open('way')} onfold={() => fold('way')}>
+      <div class="info">
+        <span class="green">{way.what}</span>
+        {#if way.more}<span>{way.more}</span>{/if}
+        {#if way.how}<span class="dim">{way.how}</span>{/if}
+        <span class="acts"><button title="Show the whole way" onclick={showWay}>SHOW</button><button onclick={lead.stop}>STOP</button></span>
+      </div>
+      </Pane>
+    {/if}
+    {#if orders.length}
+      <Pane tag="ORDERS" color="var(--amber)" name={orders.length} open={open('orders')} onfold={() => fold('orders')}>
+          <div class="wings">
+            {#each orders as order (order.id)}
+              <div class="given" style:--c={order.color}>
+              <button class="pilot order" class:on={picked === order.item} style:--c={order.color} onclick={() => enter(locate(map, order.item))} title="{order.author}: click to go there">
+                <small>{hhmm(order.at)}</small><em>{order.kind}</em><b>{plain(order.where).replaceAll('-', '-\u2060')}</b>
+                <i><u>{order.author}</u> {order.text}</i>
+              </button>
+              {#if order.kind === 'RALLY'}<button class="answer" class:on={lead.target?.id === order.item} title="Head there: shows the jump that ends closest, and your wing sees you're coming" onclick={() => answer(order)}>ANSWER</button>{/if}
+              </div>
+            {/each}
+          </div>
+      </Pane>
+    {/if}
+    {#if roster.length}
+      <Pane tag="ONLINE" color="var(--cyan)" name={roster.reduce((sum, { people }) => sum + people.length, 0)} open={open('online')} onfold={() => fold('online')}>
+          <div class="wings">
+            {#each roster as wing (wing.id)}
+              <h4 style:color={wing.color ?? 'var(--orange)'}>{wing.name.toUpperCase()} <small>{wing.people.length}</small></h4>
+              {#each wing.people as pilot (pilot.id)}
+                {@const spot = pilot.to ?? pilot.place}
+                {@const where = !pilot.hud ? 'NOT IN GAME' : pilot.to ? `→ ${plain(pilot.to.text.name)}` : pilot.says}
+                <button class="pilot" class:away={pilot.away} disabled={!spot} onclick={() => visit(spot)}
+                  title={[pilot.name, where, pilot.away && 'on another server', spot ? 'click to go there' : 'no known place'].filter(Boolean).join(' · ')}>
+                  <Badge mode={mode(pilot.hud)} size={0.45} />
+                  <b class:own={pilot.own}>{pilot.name}</b>
+                  <span class:to={pilot.to}>{where}</span>
+                </button>
+              {/each}
+            {/each}
+          </div>
+      </Pane>
+    {/if}
+    </div>
+    <div class="side" bind:this={sidePanel}>
+    {#if chosen && chosen.system === system}
+      <Pane tag={chosen.kind.toUpperCase()} color={COLORS[chosen.kind]} name={plain(chosen.text.name)} open={open('place')} onfold={() => fold('place')}>
+      <div class="info">
+        <span class="dim">{path(chosen)}</span>
+        {#if chosen.radius}<span><i>RADIUS</i> {length(chosen.radius)}</span>{/if}
+        {#if you && you.id !== chosen.id && you.system === chosen.system}
+          <span><i>FROM YOU</i> {length(distance(you.at, chosen.at))}</span>
+          {#if distance(you.at, chosen.at) > 1e6}<Jump metres={distance(you.at, chosen.at)} />{/if}
+        {/if}
+        {#if chosen.ground === true}<span class="dim">{chosen.degrees}</span>{:else if ground}<span><i>SECTOR</i> {sectorAt(map, chosen)}</span>{/if}
+        {#if ground && star}<Sun place={chosen} body={ground} {star} />{/if}
+        {#if chosen.text.name === EXEC}<HangarClock size={22} />{/if}
+        <div class="acts">
+        <button onclick={() => visit(chosen)}>FOCUS</button>
+        <button class:on={lead.target?.id === chosen.id} title="Draws the way on the map, and the compass on the overlay leads you there. Your wing sees where you're headed." onclick={() => navigate(chosen)}>NAVIGATE</button>
+        {#if chosen.site || chosen.ground}<button onclick={() => enter(chosen)}>CLOSE UP</button>{/if}
+        {#each doors as [file, hash, text] (file)}
+          <button disabled={opening?.file === file && !opening.failed} onclick={() => openInterior([file, hash], doors.length > 1 ? text : chosen.text.name)}>{doors.length > 1 ? plain(text).toUpperCase() : 'GO INSIDE'}</button>
+        {/each}
+        </div>
+        {#if opening?.failed}<span class="dim">Its inside could not be loaded</span>{/if}
+          <div class="marks">
+            {#each [...board.of('marker'), ...notes.all].filter((entry) => entry.item === chosen.id) as entry (entry.id)}
+              {@const { kind, text, color } = mark(entry)}
+              <span class:away={elsewhere(entry, presence.shard)}><b style:color>{kind}</b> {text} <span class="dim">{entry.author} {entry.kind === 'note' ? (entry.place ? shortShard(entry.place) : 'every server') : hhmm(entry.at)}</span>
+                {#if notes.may(entry)}<Sure label="Remove" title={entry.own ? 'Delete it' : 'Delete it for everyone'} onsure={() => notes.remove(entry)}>×</Sure>{/if}</span>
+            {/each}
+            {#if org}
+              <h4>ORDER FOR THE ORG, 2 HOURS</h4>
+              <input maxlength="100" placeholder="Words with it, if any" aria-label="Words for the order" bind:value={orderText} />
+              <span class="kinds">{#each Object.entries(MARKS) as [kind, color] (kind)}<button style:color title="Everyone in {app.view.activeOrg.name} gets it here and on the overlay" onclick={() => putMark(kind)}>{kind}</button>{/each}</span>
+            {/if}
+            <h4>NOTE, UNTIL IT'S DELETED</h4>
+            <span class="kinds"><input maxlength="120" placeholder="What's worth knowing here" aria-label="Note" bind:value={markText} bind:this={noteField} />
+              <button disabled={!markText.trim()} title="{org && notes.sharing ? `For ${app.view.activeOrg.name}, until someone deletes it.` : 'Only you see it, until you delete it.'} Its server: {everywhere || !server ? 'every one' : shortShard(server)}." onclick={putNote}>ADD NOTE</button></span>
+            {#if server}<label class="framed"><span>FOR</span><select bind:value={everywhere}><option value={false}>{shortShard(server)}</option><option value={true}>Every server</option></select></label>{/if}
+            {#if org}<label title="On: everyone in {app.view.activeOrg.name} sees it, for good; it can be deleted, not made yours alone again. Off: only you, on this device. You can share it later."><input type="checkbox" bind:checked={notes.sharing} /> Share with the org</label>{/if}
+            {#if board.error}<span class="dim">{board.error}</span>{/if}
+          </div>
+      </div>
+      </Pane>
+    {/if}
+    {#if mining && (seek || (fields.length && chosen.system === system))}
+      <Deposits
+        {mining}
+        {fields}
+        places={bearing}
+        bind:seek
+        open={open('rocks')}
+        onfold={() => fold('rocks')}
+        onvisit={(id) => enter(map.byId.get(id))}
+        onbreak={(name) => openBreak(mining.elements.findLast((ore) => ore.text?.name === name)?.id ?? '')}
+      />
+    {/if}
+    </div>
+    <span class="hint">{coarse ? 'DRAG turn · TWO FINGERS move and zoom · DOUBLE-TAP close up · HOLD mark' : 'DRAG turn · RIGHT-DRAG move · SHIFT-DRAG tilt · WHEEL zoom · DOUBLE-CLICK fly there · RIGHT-CLICK mark'}</span>
+    <div class="bar" class:head={popped} bind:clientHeight={high}>
+      <label class="framed"><span>System</span><select value={system} onchange={(event) => overview(event.currentTarget.value)}>{#each SYSTEMS as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+      <Search items={[...squares, ...items]} bind:query={typed} onpick={(item) => (item.sector ? toSector(item) : item.ore ? ((seek = item.name), reveal('rocks')) : enter(map.byId.get(item.id)))} placeholder="Find a place, an ore or a sector" />
+      <button onclick={() => overview()}>WHOLE SYSTEM</button>
+      <button disabled={!you} title="Fly to where you are" onclick={() => visit(you)}>MY POSITION</button>
+      <button class="notes" title="Everything you and your org wrote on the map, and notes from coordinates" onclick={() => (listing = true)}>NOTES ({notes.all.length})</button>
+    </div>
+    <div class="legend" bind:clientHeight={tall}>
+      <Pane tag="LEGEND" title="What the map shows, each to switch on and off" open={open('legend')} onfold={() => fold('legend')}>
+        {#each LAYERS as [kind, label] (kind)}
+          <button class="layer" aria-pressed={layers.includes(kind)} style:--c={COLORS[kind]} onclick={() => toggle(kind)}>{label}</button>
+        {/each}
+        <button class="layer" aria-pressed={hidden} style:--c={LIGHT} title="Places the game hides from its own star map" onclick={() => (hidden = !hidden)}>GAME-HIDDEN</button>
+        <button class="layer" aria-pressed={sectors} style:--c={LIGHT} title="Cuts planets and moons into named squares (D7), each into nine by number pad, 7 8 9 in the north (D7-5). StarWing's own: the game doesn't know them. Type one in the search to fly there." onclick={() => (sectors = !sectors)}>SECTORS</button>
+        <button class="layer" aria-pressed={sky} style:--c={LIGHT} title="The system's own sky from the game: its nebulas and stars." onclick={() => (sky = !sky)}>SKY</button>
+      </Pane>
+    </div>
+    {#if interior}
+      {#key interior}<Interior name={interior.name} shapes={interior.shapes} wings={interior.wings} onback={() => (interior = null)} />{/key}
+    {/if}
+  </div>
 {/if}
 
 <style>
   .bar {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
-    margin: 2px 0 4px;
+    align-items: stretch;
+    gap: 4px 6px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding-right: var(--corner, 0); /* a window's own buttons, set by App */
+    pointer-events: none;
   }
-  .layers {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    margin-left: auto;
-    gap: 2px 6px;
+  .bar.head {
+    pointer-events: auto; /* a window of its own is moved by it */
+  }
+  .bar > :global(*) {
+    pointer-events: auto;
+  }
+  .bar > :global(.search) {
+    margin: 0;
+  }
+  .bar > button:not(:hover):disabled {
+    opacity: 1;
+    color: var(--grey);
+  }
+  .legend {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+  }
+  .legend > :global(.pane.open) {
+    width: 130px;
   }
   .layer {
+    display: block;
+    width: 100%;
     padding: 0 6px;
     border: none;
     border-left: 3px solid var(--off);
     background: transparent;
     color: var(--grey);
     font-size: 12px;
+    text-align: left;
   }
   .layer[aria-pressed='true'] {
     border-left-color: var(--c);
@@ -1269,7 +1481,7 @@
   }
   .view {
     position: relative;
-    height: var(--map-height, calc(100vh - 140px)); /* a tile of DISPLAYS sets it */
+    height: 100%;
     min-height: 260px;
     overflow: hidden;
   }
@@ -1475,10 +1687,6 @@
     fill: none;
     stroke-width: 1.5;
   }
-  .picked {
-    fill: none;
-    stroke: var(--white);
-  }
   text {
     font-size: 12px;
     fill: var(--c);
@@ -1548,22 +1756,15 @@
     fill: var(--cyan);
   }
   .info {
-    position: absolute;
-    top: 4px;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    max-width: 240px;
-    padding: 5px 8px;
-    background: var(--panel);
-    border-left: 3px solid var(--orange);
-    font-size: 14px;
   }
   /* You, then who is online; what doesn't fit scrolls. */
   .left {
     position: absolute;
-    top: 4px;
+    top: var(--top);
     left: 0;
     bottom: 22px; /* the hint */
     display: flex;
@@ -1572,23 +1773,7 @@
     gap: 4px;
     pointer-events: none;
   }
-  .left > .info {
-    position: static;
-    flex: none;
-  }
-  .left > .roster {
-    flex: 0 1 auto;
-    min-height: 0;
-    box-sizing: border-box;
-    width: 240px;
-    align-items: stretch;
-    background: var(--background);
-    border-left-color: var(--cyan);
-    pointer-events: auto;
-  }
-  .fold,
   .pilot,
-  .fold:is(:hover, :active):not(:disabled),
   .pilot:is(:hover, :active):not(:disabled) {
     display: flex;
     align-items: center;
@@ -1598,26 +1783,6 @@
     background: transparent;
     color: var(--white);
     text-align: left;
-  }
-  .fold {
-    flex: none;
-  }
-  .arrow {
-    width: 12px;
-    height: 14px;
-    margin-left: auto;
-    fill: none;
-    stroke: var(--cyan);
-    stroke-width: 1.5;
-    cursor: inherit;
-  }
-  .arrow.open {
-    rotate: 90deg;
-  }
-  .wings {
-    min-height: 0;
-    padding-right: 5px; /* the scroll bar */
-    overflow-y: auto;
   }
   h4 {
     margin: 4px 0 1px;
@@ -1665,22 +1830,35 @@
   .pilot span.to {
     color: var(--cyan);
   }
-  .left > .orders {
-    flex-shrink: 0;
-    max-height: 35%;
-    border-left-color: var(--amber);
-  }
-  .orders .arrow {
-    stroke: var(--amber);
-  }
   .order,
   .order:is(:hover, :active):not(:disabled) {
     flex-wrap: wrap;
     gap: 0 6px;
     height: auto;
     padding: 2px 0 2px 5px;
+  }
+  .given {
+    display: flex;
+    align-items: stretch;
     border-left: 2px solid var(--c);
     margin-top: 3px;
+  }
+  .given .order {
+    flex: 1;
+    min-width: 0;
+  }
+  .answer {
+    flex: none;
+    height: auto;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .sector {
+    fill: var(--white);
+    font-size: 10px;
+    stroke-width: 2px;
+    opacity: 0.45;
+    pointer-events: none;
   }
   .order.on {
     background: rgba(255, 153, 0, 0.14);
@@ -1698,6 +1876,7 @@
     flex: 1;
     min-width: 0;
     max-width: none;
+    white-space: normal;
   }
   .order u {
     color: var(--grey);
@@ -1708,10 +1887,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--white);
-  }
-  .you-info {
-    border-left-color: var(--green);
-    pointer-events: none;
   }
   .exact {
     align-self: flex-start;
@@ -1739,10 +1914,6 @@
   .mine b {
     font-size: 14px;
   }
-  .left > .way {
-    border-left-color: var(--green);
-    pointer-events: auto;
-  }
   .green {
     color: var(--green);
   }
@@ -1753,35 +1924,18 @@
   /* The picked place, then its rocks, mirrored so they hug the right edge; the map stays draggable between and around them. */
   .side {
     position: absolute;
-    top: 4px;
+    top: var(--top);
     right: 0;
-    bottom: 4px;
+    bottom: var(--foot);
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 4px;
     pointer-events: none;
   }
-  .side > :global(*) {
-    pointer-events: auto;
-  }
-  .chosen {
-    background: var(--background);
-    position: static;
-    flex: none;
-    align-items: flex-end;
-    max-width: 270px;
-    border-left: none;
-    border-right: 3px solid var(--orange);
-    text-align: right;
-  }
-  .chosen .marks {
-    align-items: flex-end;
-  }
   .acts {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: 4px;
     margin-top: 2px;
   }
@@ -1817,74 +1971,66 @@
     bottom: 0;
     pointer-events: none;
   }
-  .narrow > :global(.rail:not(:disabled)) {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 26px;
-    margin: 0;
-    background: var(--background);
-  }
-  .narrow > .left ~ .side,
-  .narrow > :global(.rail ~ .rail:not(:disabled)) {
-    left: auto;
-    right: 0;
-  }
-  .narrow > :global(.rail ~ .rail:not(:disabled)) {
-    border-left: 1px solid var(--line);
-    border-right: 3px solid var(--accent);
-  }
   .narrow > .left {
-    left: 28px;
+    z-index: 1; /* an open one over the other side's titles */
   }
-  .narrow > .left ~ .side {
-    right: 28px;
-    overflow-y: auto;
-    pointer-events: auto;
+  .narrow :global(.pane:not(.open)) {
+    max-width: 170px;
   }
-  /* Where the way leads next stays in view. */
-  .narrow > .shut > :global(:not(.way)) {
-    display: none;
-  }
-  .narrow > .side.shut,
-  .narrow > .left.shut:has(~ .side:not(.shut)) {
-    display: none;
+  .narrow > .legend {
+    bottom: 20px; /* the hint runs under it */
   }
   .narrow > .hint {
-    left: 30px;
-    right: 30px;
+    left: 0;
+    right: 0;
     text-align: center;
   }
   @media (max-width: 700px) {
-    .view {
-      height: var(--map-height, calc(100dvh - 200px)); /* the bar takes more lines */
-    }
-    .bar {
-      gap: 6px;
-    }
     .bar > button {
+      flex: 1 1 auto;
       padding: 0 8px;
     }
     .bar > :global(.search) {
-      order: 1;
-      flex: 1 0 60%;
+      flex: 1;
       width: auto;
+      min-width: 150px;
     }
-    .bar > .notes {
-      order: 1;
-    }
-    .layers {
-      order: 2;
-      flex: 1 0 100%;
-      flex-wrap: nowrap;
-      justify-content: flex-start;
-      margin: 0;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .layer {
-      flex: none;
-    }
+  }
+  .enhance {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    fill: none;
+  }
+  .enhance path,
+  .enhance rect {
+    shape-rendering: crispEdges;
+  }
+  .enhance .grid {
+    stroke: rgba(0, 229, 255, 0.2);
+  }
+  .enhance .ticks {
+    stroke: rgba(0, 229, 255, 0.6);
+  }
+  .enhance .aim {
+    stroke: var(--cyan);
+    stroke-width: 2;
+  }
+  .enhance rect {
+    stroke: var(--amber);
+    stroke-width: 1;
+  }
+  .enhance .next {
+    stroke-width: 4;
+  }
+  .enhance text {
+    fill: var(--cyan);
+    font-size: 20px;
+    letter-spacing: 2px;
+  }
+  .enhance .level {
+    fill: var(--amber);
+    font-size: 14px;
+    letter-spacing: 1px;
   }
 </style>

@@ -1,4 +1,6 @@
 <script>
+  import VoiceSettings from './VoiceSettings.svelte';
+  import { layoutsOf, patched, setKey } from '../lib/layouts.js';
   import Hint from '../hud/Hint.svelte';
   import Slide from '../hud/Slide.svelte';
   import Status from '../hud/Status.svelte';
@@ -9,8 +11,9 @@
   import { calm, setCalm } from '../lib/calm.svelte.js';
   import { app, appVersion, call, openUrl, remember, remembered, setHotkey, setSettings } from '../lib/store.svelte.js';
   import { WIDGETS, updatesOnly } from '../overlay/widgets.js';
-  import { GAUGES, POPUP, SOUND, limitsOf } from '../lib/alerts.js';
+  import { DEFAULTS, GAUGES, POPUP, SOUND, limitsOf } from '../lib/alerts.js';
 
+  let sounds = $state(remembered('sounds', true));
   let view = $derived(app.view);
   let settings = $derived(view.settings);
   let companion = $derived(view.wayland ? 'companion window' : 'overlay');
@@ -32,10 +35,11 @@
   const setLimit = (key, value) => setSettings({ alerts: { ...settings.alerts, [key]: value } });
 
   /** Which slides are open, as in DATABASE > VEHICLES. */
-  let open = $state({ overlay: true, widgets: true, keys: true, app: true, game: false, account: false, ...remembered('settingsSlides', {}) });
+  let open = $state({ overlay: true, widgets: true, keys: true, app: true, game: false, account: false, voice: true, ...remembered('settingsSlides', {}) });
   $effect(() => remember('settingsSlides', $state.snapshot(open)));
 
   let version = $state('');
+  let report = $state('');
   appVersion().then((value) => (version = value));
 </script>
 
@@ -88,9 +92,10 @@
 {/snippet}
 
 {#snippet widgetsSlide()}
+    {#if settings.overlaySets?.[setKey(view)]}<p class="notice">These are the widgets of your {setKey(view)} layout.</p>{/if}
     {#each WIDGETS as { id, label, update } (id)}
-      {@const layout = settings.overlayWidgets?.[id]}
-      {@const set = (patch) => setSettings({ overlayWidgets: { ...settings.overlayWidgets, [id]: { ...layout, ...patch } } })}
+      {@const layout = layoutsOf(view)[id]}
+      {@const set = (patch) => setSettings(patched(view, id, patch))}
       {#if layout}
         <span class="widget">
           <label>
@@ -127,12 +132,13 @@
   {/if}
     <h4 class="label">ALERTS UNDER</h4>
       {#each Object.entries(GAUGES) as [key, [label]] (key)}
-        <label class="framed row" title="0 turns it off"><span>{label} %</span>
-          <input class="limit" type="number" min="0" max="95" step="5" value={limits[key]}
+        <div class="framed row" class:off={!limits[key]}>
+          <span><label class="bare"><input type="checkbox" checked={Boolean(limits[key])} onchange={(event) => setLimit(key, event.currentTarget.checked ? DEFAULTS[key] : 0)} /> {label} %</label></span>
+          <input class="limit" type="number" min="5" max="95" step="5" disabled={!limits[key]} value={limits[key] || DEFAULTS[key]} aria-label="{label}, percent"
             onchange={(event) => setLimit(key, Math.max(0, Math.min(95, Math.round(+event.currentTarget.value) || 0)))} />
-        </label>
+        </div>
       {/each}
-  {#if settings.overlayWidgets?.alerts?.on}
+  {#if layoutsOf(view).alerts?.on}
       {#each [['down', 'Wingmate down'], ['hostile', 'Wingmate loses a ship'], ['mates', 'Wingmate coming to you'], ['blueprint', 'Contract drops a wanted blueprint'], ['order', 'Order on the map']] as [key, label] (key)}
         <label><input type="checkbox" checked={Boolean(limits[key])} onchange={(event) => setLimit(key, +event.currentTarget.checked)} /> {label}</label>
       {/each}
@@ -152,11 +158,23 @@
   </label>
 {/snippet}
 
+{#snippet voiceSlide()}
+  <VoiceSettings />
+{/snippet}
+
 {#snippet appSlide()}
   {@render slider('App zoom', 'uiZoom', 0.5, 2, 0.05)}
   <label>
     <input type="checkbox" checked={calm()} onchange={(event) => setCalm(event.currentTarget.checked)} />
     No animations <Hint text="Lighter on the PC. Counts for the app and the overlay." />
+  </label>
+  <label>
+    <input type="checkbox" checked={sounds} onchange={(event) => remember('sounds', (sounds = event.currentTarget.checked))} />
+    Sound effects <Hint text="Every sound that isn't a voice: map, chat, target calls, radio clicks and the warnings about your body, the suffocation alarm too. Wingman and people on the radio stay." />
+  </label>
+  <label>
+    <input type="checkbox" disabled={!sounds} checked={remembered('mapSounds', true)} onchange={(event) => remember('mapSounds', event.currentTarget.checked)} />
+    Map sounds <Hint text="The machine you hear when the map flies somewhere by itself." />
   </label>
   {#if flight.done.hidden}<div class="row"><button onclick={() => (did('hidden', false), (jump.tab = 'me'))}>SHOW FIRST FLIGHT AGAIN</button></div>{/if}
   <label>
@@ -230,18 +248,38 @@
   {/if}
   <!-- Quote this in bug reports: it's the release tag (lib/store.svelte.js `appVersion`). -->
   <Status label="VERSION" value={version ? `StarWing ${version}` : '–'} />
+  <div class="row">
+    <button onclick={async () => (report = await call('save_report'))}>SAVE PROBLEM REPORT</button>
+    <Hint text="A text file in Downloads: version, system, a few settings and any crash notes, without your passphrase, keys or anything about others. Read it, then attach it to your bug report." />
+  </div>
+  {#if report}<Status label="SAVED TO" value={report} />{/if}
 {/snippet}
 
 <div class="slides">
   {@render slide('overlay', view.wayland ? 'COMPANION' : 'OVERLAY', overlaySlide, undefined, view.wayland ? '' : 'The overlay covers the whole monitor, shows only while the game is in front, and lets clicks through.')}
   {#if settings.showOverlay}{@render slide('widgets', 'WIDGETS', widgetsSlide)}{/if}
   {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Call out target" (your wing\'s target painter, without one commanders and up) reads the name under the target you have boxed off your screen, only when you press it, and shows it to your wing; pressed with no target boxed it takes the call back. "Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
+  {#if !view.wayland && !view.linux}{@render slide('voice', 'WINGMAN', voiceSlide, 'var(--cyan)', 'Press the talk key, wait for "Listening" and say one thing: "lights off", "route to Lorville", "open map", "status report". Windows recognizes it on this PC. Buttons in the game need Game Telemetry Actions on; it never fires weapons or ejects.')}{/if}
   {@render slide('app', 'APP', appSlide)}
   {@render slide('game', 'GAME', gameSlide, 'var(--cyan)')}
   {@render slide('account', 'ACCOUNT', accountSlide, 'var(--green)')}
 </div>
 
 <style>
+  .row.framed > span:first-child:has(.bare) {
+    width: 190px;
+  }
+  .bare {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  /* Grey, but the switch in it still works. */
+  .off {
+    filter: grayscale(1);
+    opacity: 0.55;
+  }
   .slides {
     display: flex;
     gap: 6px;

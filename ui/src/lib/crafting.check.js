@@ -1,6 +1,6 @@
 // `node ui/src/lib/crafting.check.js`: the crafting math against hand-worked numbers.
 import assert from 'node:assert/strict';
-import { applied, craft, everywhere, modifierAt, totals, needs } from './crafting.js';
+import { applied, blended, craft, everywhere, modifierAt, totals, needs } from './crafting.js';
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
@@ -48,4 +48,8 @@ assert.equal(craft(cost).materials[0].slotPath, '0');
 // Shopping list: amounts add up across items, the pickiest quality wins.
 const wants = needs([{ count: 2, materials: out.materials }, { count: 1, materials: craft(cost, { '0.0': 300 }).materials }]);
 assert.deepEqual(wants.map((one) => [one.text.name, +one.quantity.toFixed(3), one.quality]), [['Corundum', 0.12, 1000], ['Dolivine', 6, 500]]);
+// Lots of one material average by quantity: 0.06 at 900 and 0.02 at 500.
+assert.equal(blended([{ quantity: 0.06, quality: 900 }, { quantity: 0.02, quality: 500 }]).quality, 800);
+near(blended([{ quantity: 0.06, quality: 900 }, { quantity: 0.02, quality: 500 }]).quantity, 0.08);
+assert.deepEqual(blended([{ quantity: 0, quality: 900 }]), { quantity: 0, quality: null });
 console.log('crafting math ok');

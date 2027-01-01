@@ -38,6 +38,9 @@ assert.ok(site.land[5] > 0.99);
 // In space nothing bends; of several places sharing a close-up, each is its own middle.
 const paf = settle(place.id, null, { parts: [[0, 10, 20, 30, 0]], shapes: [hut], space: true, marks: [['here', 1, 2, 3], ['roof', 0, 0, 900]] });
 assert.deepEqual(paf.parts[0].at, [9, 18, 27]);
+// Close over a planet it stands up straight: its own up is away from the middle, and it still doesn't bend.
+const hung = settle(place.id, place.pos, { parts: [[0, 3000, 0, 30, 0]], shapes: [hut], space: true });
+hung.parts[0].at.forEach((value, axis) => near(value, [30, 3000, 0][axis], 1e-6));
 assert.equal(paf.land, undefined);
 assert.equal(lined(0.5), 5);
 assert.equal(lined(1e5), 0);

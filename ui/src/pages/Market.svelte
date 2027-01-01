@@ -45,7 +45,7 @@
   <div class="pinned"><Section title="MARKET">
     {#snippet stats()}{found.length} listings, newest {ago(data.listings[0].added * 1000)}{/snippet}
     <div class="asks">
-      <input type="text" placeholder="Item, place or seller" aria-label="Search listings" bind:value={asks.words} oninput={() => (limit = PAGE)} />
+      <input type="search" placeholder="Item, place or seller" aria-label="Search listings" bind:value={asks.words} oninput={() => (limit = PAGE)} />
       <select aria-label="Offers or wanted" bind:value={asks.side}><option value="offers">For sale</option><option value="wanted">Wanted</option></select>
       <select aria-label="Kind" bind:value={asks.kind}><option value="">Every kind</option>{#each all('kind') as kind (kind)}<option>{kind}</option>{/each}</select>
       <select aria-label="System" bind:value={asks.system}><option value="">Every system</option>{#each all('system') as system (system)}<option>{system}</option>{/each}</select>

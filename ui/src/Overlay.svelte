@@ -2,10 +2,12 @@
   import Tag from './hud/Tag.svelte';
   import Widget from './overlay/Widget.svelte';
   import { WIDGETS } from './overlay/widgets.js';
-  import { app, call } from './lib/store.svelte.js';
+  import { app, call, setSettings } from './lib/store.svelte.js';
   import { hotkeyText } from './lib/radio.js';
   import { show } from './lib/move.js';
   import { pitch } from './lib/grid.js';
+  import { layoutsOf, setKey } from './lib/layouts.js';
+  import Sure from './hud/Sure.svelte';
   import { dialogs } from './lib/dialogs.svelte.js';
   import Menu from './hud/Menu.svelte';
 
@@ -30,6 +32,14 @@
   let active = $derived((mode === 'interactive' || mode === 'layout') && !flow);
   let background = $derived(`rgba(6, 6, 6, ${1 - (settings?.hudBackgroundTransparency ?? 0)})`);
   let screen = $state({ W: innerWidth, H: innerHeight });
+  let layouts = $derived(layoutsOf(view));
+  let key = $derived(setKey(view));
+  let own = $derived(settings?.overlaySets?.[key]);
+  /** Gives the ship you're in, or being on foot, a layout of its own (a copy of the usual one), or takes it away. */
+  function keepOwn(on) {
+    const { [key]: _, ...others } = settings.overlaySets ?? {};
+    setSettings({ overlaySets: on ? { ...others, [key]: { ...settings.overlayWidgets } } : others });
+  }
   const setMode = (next) => call('set_overlay_mode', { mode: next });
 
   // A hotkey hands this window focus while its keys are still down (Ctrl+Shift+Enter for chat):
@@ -65,6 +75,14 @@
         <button onclick={() => setMode(mode === 'layout' ? 'interactive' : 'layout')}>
           {mode === 'layout' ? 'DONE EDITING' : 'EDIT LAYOUT'}
         </button>
+        {#if mode === 'layout' && key}
+          {#if own}
+            <Tag text="{key.toUpperCase()} LAYOUT" color="var(--cyan)" size={14} />
+            <Sure onsure={() => keepOwn(false)}>REMOVE IT</Sure>
+          {:else}
+            <button onclick={() => keepOwn(true)}>OWN LAYOUT FOR {key.toUpperCase()}</button>
+          {/if}
+        {/if}
         <button onclick={() => setMode('passive')}>CLOSE</button>
       </div>
     {/if}
@@ -72,7 +90,7 @@
       <div class="menus"><Menu {...dialogs.menu} width={screen.W} height={screen.H} onclose={() => (dialogs.menu = null)} /></div>
     {/if}
     {#each WIDGETS as { id, label, component: Component, update, busy, hold, down, options, mirror, size } (id)}
-      {@const layout = settings.overlayWidgets?.[id]}
+      {@const layout = layouts[id]}
       <!-- Chat mode opens the chat box even when the widget is hidden. -->
       {#if layout && (layout.on || (mode === 'layout' && !flow) || (mode === 'chat' && id === 'chat'))}
         <Widget {id} {label} {layout} {mode} {flow} {update} {busy} {hold} {down} {options} {mirror} {size}>

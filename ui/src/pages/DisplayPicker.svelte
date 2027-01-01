@@ -44,7 +44,7 @@
 
 <Modal title="Add to this page" wide {onclose}>
   <div class="bar">
-    <label class="framed search"><span>FIND</span><input bind:value={query} placeholder="gear, shield, fuel…" /></label>
+    <label class="framed search"><span>FIND</span><input type="search" bind:value={query} placeholder="gear, shield, fuel…" /></label>
     <label class="framed"><span>SHOW</span><select bind:value={kind}><option value="all">ALL</option><option value="buttons">BUTTONS</option><option value="readouts">READOUTS</option><option value="widgets">WIDGETS, PAGES</option></select></label>
   </div>
   {#if !game.listed}<Notice text="These are only the buttons StarWing knows. Start the game with Game Telemetry Actions on to get all of them here." color="var(--amber)" />{/if}

@@ -20,7 +20,7 @@ export function trip(part, tank, metres) {
 
 /** The vehicle a telemetry model name ("Prospector", "Constellation Mk5 Centaurus") means: every word in it, the shortest such name. */
 export function flown(list, model) {
-  const words = (model ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = (model || '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return null;
   const fits = (list ?? []).filter((vehicle) => {
     // Without game text the model is the class code's words, as in the id ("rsi-constellation-mk5-centaurus").

@@ -369,6 +369,20 @@ impl Api {
             .ok_or_else(|| ApiError::new("The StarWing server sent an unreadable answer."))
     }
 
+    /// How far the planets have turned (`{ body: { start, off, at } }`) as players measured it, after adding `own`.
+    pub async fn days(
+        &self,
+        token: &str,
+        own: serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        let body = serde_json::json!({ "days": own });
+        self.send(Method::POST, "/api/desktop/days", Some(token), Some(body))
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::new("The StarWing server sent an unreadable answer."))
+    }
+
     /// The frequencies the org's wings were given, after `change` (`{ wingId, code }`) when given.
     pub async fn wing_radio(
         &self,

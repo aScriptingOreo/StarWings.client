@@ -250,6 +250,8 @@ const LAMPS = {
   v_weapon_ui_scale_toggle: ['GUNNERY ZOOM', 'magnified', true],
 };
 export const KNOWN = Object.keys(LAMPS);
+/** Actions with a short name of ours (`SHORT`). */
+export const shortened = () => Object.keys(SHORT);
 /** Short names for a few whose name in the game's menu is too long for a key. */
 const SHORT = {
   emote_cs_forward: 'SIGNAL FORWARD',

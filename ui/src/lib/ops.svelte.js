@@ -1,4 +1,5 @@
 // The org's operations, one copy for OPS; the same nudge as the board's says when to read them again (`followBoard`).
+import { announce } from './mentions.svelte.js';
 import { app, call, orgOps, remember, remembered } from './store.svelte.js';
 import { clock } from './clock.svelte.js';
 import { applied, countdown, due, plain } from './ops.js';
@@ -33,5 +34,6 @@ export function followOps() {
   const soon = due(list, you, clock.now, told);
   if (!soon.length) return;
   remember('opsTold', [...told, ...soon.map((op) => `${op.id}@${op.starts}`)].slice(-50));
+  announce('op');
   for (const op of soon) call('notify', { title: `${op.title} ${countdown(op.starts, clock.now)}`, body: `${op.kind} operation. The plan is in StarWing, OPS.` });
 }

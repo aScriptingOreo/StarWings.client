@@ -26,6 +26,10 @@
   let done = $derived([Boolean(on || local.gameSeen?.running), on, taken]);
   let now = $derived(done.indexOf(false)); // the step you're at, -1 when all are done
   let field = $state(null);
+  // Taken off the clipboard by the app (`seek_game` in main.rs).
+  $effect(() => {
+    if (settings.passphrase) passphrase = settings.passphrase;
+  });
   // Not from the start: in a small window that would scroll the steps before it away.
   $effect(() => {
     if (now === 2) field?.focus();
@@ -62,7 +66,7 @@
   <div class="game" aria-hidden="true">
     <div class="line"><span>Game Telemetry Passphrase</span><b class="cut">three-random-words</b></div>
   </div>
-  <p>Then paste it here with Ctrl+V.</p>
+  <p>StarWing takes it from your clipboard by itself. If not, paste it here with Ctrl+V.</p>
   <input
     type="text"
     spellcheck="false"

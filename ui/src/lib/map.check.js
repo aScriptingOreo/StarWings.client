@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anchored, bearing, called, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, level as footing, project, resolve, spun, stand, systemOf, touch, unproject, within } from './map.js';
+import { anchored, bearing, called, central, centred, closeness, bodyOf, declutter, distance, facing, focused, footed, groundCode, index, length, locate, merge, level as footing, ordered, project, resolve, spun, stand, systemOf, touch, unproject, within } from './map.js';
 
 // A folder of map files as the argument checks that too.
 const folder = process.argv[2] ?? newest(fileURLToPath(new URL('../../../../server/datapack', import.meta.url)));
@@ -96,7 +96,10 @@ assert.equal(declutter([{ x: 0, y: 0, text: 'abc' }, { x: 5, y: 3, text: 'def' }
 }
 assert.equal(locate(map, 'stanton1').id, 'stanton1');
 assert.equal(called(map, 'stanton1_lorville'), 'Lorville');
-assert.equal(called(map, 'stanton1@12.5,-30'), 'Hurston 12.50° N 30.00° W');
+assert.equal(called(map, 'stanton1@12.5,-31'), 'Hurston F22-9-6-5');
+assert.match(ordered(map, 'stanton1_lorville'), /^Lorville, [A-M]\d+-\d$/);
+assert.equal(ordered(map, 'stanton1'), 'Hurston');
+assert.equal(ordered(map, 'nowhere'), null);
 assert.equal(called(map, 'nowhere'), null);
 for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton1@1', 'stanton1_lorville@1,2']) assert.equal(locate(map, bad), null);
 // The way flown from a named place: as far off as flown, in the direction flown, and the bearing back is the reverse.
@@ -181,16 +184,18 @@ for (const bad of [null, '', 'nowhere', 'nowhere@1,2', 'stanton1@91,0', 'stanton
     if (closeness(ball.radius * scale, 400) === 1) assert.ok(Math.abs(Math.sin(upright(next).roll - next.roll)) < 1e-6, wrong);
     assert.deepEqual(spun(view, ball.at, held, from, from), view, 'no move, no change');
   }
-  // Level with the system (a gas giant): round the middle, about as far as the pointer goes, and no further than the pole.
-  const over = { yaw: 0.3, pitch: 0.7, scale: 0.002, focal: 966, roll: 0, target: [ball.at[0] - ball.radius * 0.8 * Math.sin(0.3), ball.at[1] - ball.radius * 0.8 * Math.cos(0.3), ball.at[2] + ball.radius * 0.6] };
-  const held = touch(over, ball, { x: 0, y: 0 }).map((value, axis) => value + ball.at[axis]);
-  for (const to of [{ x: 0, y: 60 }, { x: 70, y: -40 }, { x: 0, y: 9000 }]) {
-    const next = spun(over, ball.at, held, { x: 0, y: 0 }, to, true);
-    assert.ok(next.roll === 0 && next.pitch <= Math.PI / 2);
-    assert.ok(Math.abs(distance(eyeOf(next), ball.at) - distance(eyeOf(over), ball.at)) < 1);
-    const seen = project(next, held);
-    if (to.y < 9000) assert.ok(Math.hypot(seen.x - to.x, seen.y - to.y) < 25, JSON.stringify([seen, to]));
+}
+// A globe beside the middle of the view comes to it, no nearer and no further.
+{
+  const camera = { target: [0, 0, 0], yaw: 0.4, pitch: 0.3, roll: 0.2, scale: 0.001, focal: 1000 };
+  const at = unproject({ ...camera, focal: 0 }, { x: 320, y: -140, depth: -600 });
+  const eye = (view) => unproject({ ...view, focal: 0 }, { x: 0, y: 0, depth: view.focal });
+  for (const [share, x] of [[0, 320], [0.5, 160], [1, 0]]) {
+    const view = centred(camera, at, share);
+    assert.ok(Math.abs(project({ ...view, focal: 0 }, at).x - x) < 1e-6);
+    assert.ok(Math.abs(distance(eye(view), at) / distance(eye(camera), at) - 1) < 1e-9);
   }
+  assert.deepEqual([0.2, 1, 2, 10].map(central), [0, 1, 1, 0]);
 }
 // Near a station with its planet far behind: a pointer beside the hull holds the station's depth, not the planet.
 {

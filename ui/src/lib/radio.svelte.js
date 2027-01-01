@@ -151,7 +151,7 @@ export const radio = {
     save();
   },
   /** Two notes on the speakers chosen, to hear that they're the right ones. */
-  tryOutput: chime,
+  tryOutput: () => chime(true),
   /** 0 to 1 while you try your microphone, else null: nothing is sent, so it works without a frequency. */
   get heard() {
     return heard;
@@ -223,7 +223,7 @@ function follow(wanted) {
   for (const [id, code] of wanted) if (!engine.links.has(id)) tune(id, code);
 }
 
-function context() {
+export function context() {
   if (!engine.context) {
     engine.context = new AudioContext({ sampleRate: OPUS.sampleRate, latencyHint: 'interactive' });
     setSink();
@@ -384,9 +384,9 @@ function play(link, voice, sound) {
 const tone = (from, to) => saved.tones && beep(from, to);
 
 /** Someone called you in chat (lib/mentions.svelte.js): two rising notes. */
-export function chime() {
-  beep(880, 880, 0.14);
-  beep(1320, 1320, 0.14, 0.13);
+export function chime(always = false) {
+  beep(880, 880, 0.14, 0, 'sine', always);
+  beep(1320, 1320, 0.14, 0.13, 'sine', always);
 }
 
 /** Anyone else's line in chat: one soft note. */
@@ -413,7 +413,9 @@ export function warn(key) {
   until = now + after + 0.6;
 }
 
-function beep(from, to, loud = 0.06, after = 0, type = 'sine') {
+/** One note, unless sound effects are off (SETTINGS > APP); `always` = trying the speakers. */
+function beep(from, to, loud = 0.06, after = 0, type = 'sine', always = false) {
+  if (!always && !remembered('sounds', true)) return;
   const audio = context();
   const now = audio.currentTime + after;
   const gain = new GainNode(audio, { gain: loud });

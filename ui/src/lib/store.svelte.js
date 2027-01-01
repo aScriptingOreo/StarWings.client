@@ -364,5 +364,8 @@ export async function orgRadio(change = null) {
 }
 let fakeRadio = null;
 
+/** Everyone's measured planet turns, after handing over our own; null when the server can't say (or is an older one). */
+export const shareDays = (own) => (backed ? invoke('share_days', { own }).catch(() => null) : Promise.resolve(null));
+
 /** A refusal to show: an older server only knows the address isn't there. */
 export const told = (error) => (/page not found/i.test(String(error)) ? "This StarWing server can't share this yet." : String(error));

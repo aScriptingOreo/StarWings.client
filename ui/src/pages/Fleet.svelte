@@ -324,7 +324,7 @@
       <div class="add"><Search items={choices} bind:query={typed} free placeholder="Add a ship you own" onpick={(item) => step(item.id, nextHow(all.fleet, item.id), 1)} /></div>
     {/if}
     {#if sum.ships}
-      <input class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
+      <input type="search" class="filter" bind:value={query} placeholder="Filter: ship, maker, role" aria-label="Filter ships" />
       {#if whose === 'mine'}<label class="framed"><span>SORT</span><select bind:value={sort}>{#each Object.entries(SORTS) as [id, [name]] (id)}<option value={id}>{name}</option>{/each}</select></label>
       {:else}<label class="framed"><span>SORT</span><select bind:value={stands}>{#each Object.entries(HALL) as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>{/if}
       <span class="jobs">{#each JOBS.filter(([name]) => sum.jobs[name] || job === name) as [name, , color] (name)}<button class="job" style:--c={color} aria-pressed={job === name} title={job === name ? 'Show all' : 'Show only these'} onclick={() => (job = job === name ? null : name)}>{name} <b>{sum.jobs[name] ?? 0}</b></button>{/each}</span>

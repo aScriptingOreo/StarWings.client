@@ -129,7 +129,7 @@
     <button class="trouble" class:some={troubled} aria-pressed={onlyTrouble} disabled={!troubled && !onlyTrouble} title="Down, hull or health low, or a system failing" onclick={() => (onlyTrouble = !onlyTrouble)}>
       {troubled} IN TROUBLE
     </button>
-    <input bind:value={filter} placeholder="Pilot, ship, place or wing" aria-label="Filter pilots" />
+    <input type="search" bind:value={filter} placeholder="Pilot, ship, place or wing" aria-label="Filter pilots" />
     <Tabs tabs={[['compact', 'COMPACT'], ['cards', 'CARDS']]} tab={cards ? 'cards' : 'compact'} size={13} onselect={(id) => (show(), (cards = id === 'cards'))} />
     {#if !cards}
       <button disabled={openable.every((key) => opened.includes(key))} onclick={() => ((opened = openable), (collapsed = {}))}>EXPAND ALL</button>

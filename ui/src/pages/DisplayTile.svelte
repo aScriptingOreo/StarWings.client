@@ -325,7 +325,6 @@
   .panel {
     height: 100%;
     overflow: auto;
-    --map-height: calc(100cqh - 104px);
   }
   .panel.tab {
     padding: 4px 6px;

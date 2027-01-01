@@ -1,4 +1,5 @@
 <script>
+  import { patched } from '../lib/layouts.js';
   import Tag from '../hud/Tag.svelte';
   import { app, setSettings } from '../lib/store.svelte.js';
   import { WIDGET_SCALE, updatesOnly } from './widgets.js';
@@ -50,8 +51,7 @@
   let matrix = $derived(bend({ ...screen, w, h, ax: x, ay: down ? top / Math.max(1, screen.H - h) : y, curve }));
 
   function save(patch) {
-    const widgets = app.view.settings.overlayWidgets;
-    setSettings({ overlayWidgets: { ...widgets, [id]: { ...widgets[id], ...patch } } });
+    setSettings(patched(app.view, id, patch));
   }
 
   function drag(event) {

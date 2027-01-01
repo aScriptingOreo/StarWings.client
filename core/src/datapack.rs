@@ -253,8 +253,88 @@ fn localize(value: &mut Value) {
     }
 }
 
+/// Brings the voice pack `id` in `folder` up to date with the server's zip. Offline, or on any error, what's there stays.
+pub async fn voice(api: &Api, token: Option<&str>, id: &str, folder: &Path) {
+    let (true, Some(token)) = (plain(id), token) else {
+        return;
+    };
+    let tag = folder.join("etag");
+    let etag = std::fs::read_to_string(&tag).ok();
+    let url = format!("/api/desktop/data/voices/{id}.zip");
+    if let Ok(Some((body, etag))) = api.bytes(&url, token, etag.as_deref()).await
+        && unpack(&body, folder).is_some()
+        && let Some(etag) = etag
+    {
+        let _ = std::fs::write(&tag, etag);
+    }
+}
+
+/// A voice pack's zip into `folder`, in place of what was there. Only `pack.json` and `<words>.wav` at its top.
+fn unpack(zip: &[u8], folder: &Path) -> Option<()> {
+    const MOST: u64 = 50 << 20;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).ok()?;
+    let mut files = Vec::new();
+    let mut size = 0;
+    for index in 0..zip.len() {
+        let file = zip.by_index(index).ok()?;
+        let name = file.name().ok()?.into_owned();
+        let word = |c: char| c.is_alphanumeric() || c == ' ' || c == '\'';
+        let clip = name
+            .strip_suffix(".wav")
+            .is_some_and(|stem| !stem.is_empty() && stem.chars().all(word));
+        if !clip && name != "pack.json" {
+            return None;
+        }
+        // Read against the limit: the size a zip claims can lie.
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MOST - size + 1), &mut data)
+            .ok()?;
+        size += data.len() as u64;
+        if size > MOST {
+            return None;
+        }
+        files.push((name, data));
+    }
+    if !files.iter().any(|(name, _)| name == "pack.json") {
+        return None;
+    }
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).ok()?;
+    for (name, data) in files {
+        std::fs::write(folder.join(name), data).ok()?;
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_voice_pack_unpacks_only_into_its_folder() {
+        use std::io::Write;
+        let zip = |names: &[&str]| {
+            let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for name in names {
+                out.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                out.write_all(b"x").unwrap();
+            }
+            out.finish().unwrap().into_inner()
+        };
+        let folder = std::env::temp_dir().join(format!("starwing-voice-{}", std::process::id()));
+        assert!(super::unpack(&zip(&["pack.json", "can't.wav"]), &folder).is_some());
+        assert!(folder.join("can't.wav").exists());
+        for bad in [
+            &["pack.json", "../out.wav"][..],
+            &["pack.json", "a.exe"],
+            &["a.wav"],
+        ] {
+            assert!(super::unpack(&zip(bad), &folder).is_none(), "{bad:?}");
+        }
+        // A refused one leaves the last good pack.
+        assert!(folder.join("can't.wav").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     use super::*;
 
     #[test]

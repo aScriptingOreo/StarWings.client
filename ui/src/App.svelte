@@ -1,6 +1,6 @@
 <script>
   import { jump } from './lib/missions.svelte.js';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowButtons from './hud/WindowButtons.svelte';
   import TitleBar from './pages/TitleBar.svelte';
@@ -35,10 +35,11 @@
   import { show } from './lib/move.js';
   import { followLog } from './lib/marks.svelte.js';
   import { board, followBoard } from './lib/board.svelte.js';
-  import { followSpot } from './lib/spot.svelte.js';
+  import { followDays, followSpot } from './lib/spot.svelte.js';
   import { followMarks, shareGoal } from './lib/goal.svelte.js';
   import { followRadio, shareRadio, followWings } from './lib/radio.svelte.js';
   import { followChat, followTarget, followVitals } from './lib/mentions.svelte.js';
+  import { followVoice } from './lib/voice.svelte.js';
   import { followPay } from './lib/pay.svelte.js';
   import { followFlight } from './lib/flight.svelte.js';
   import FirstFlight from './pages/FirstFlight.svelte';
@@ -107,9 +108,10 @@
     jump.tab = null;
   });
   $effect(followBoard);
+  $effect(followDays);
   if (!popped) $effect(followPay); // another device counts for itself
   // Once is enough: these act for you, or make a sound, in the main window on the PC StarWing runs on.
-  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followTarget, followVitals, followOps]) $effect(follow);
+  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followTarget, followVitals, followOps, followVoice]) $effect(follow);
   // The radio and the settings are about the PC StarWing runs on: other devices don't get them.
   const here = ([id]) => !remote || (id !== 'radio' && id !== 'settings');
   // Right-click on a tab: a window of its own, for another screen. Not the radio (its audio runs in the main window) or the settings.
@@ -150,6 +152,23 @@
       event.preventDefault();
       call('sync_data');
     }
+    if (event.ctrlKey && !event.altKey && (event.code === 'Space' || event.key.toLowerCase() === 'f') && !event.defaultPrevented && view?.session && !locked) {
+      event.preventDefault();
+      search();
+    }
+  }
+  /** Ctrl+F or Ctrl+Space: into the page's search box, again for its next one. A page without one sends you to DATABASE. */
+  async function search() {
+    const boxes = () => [...([...document.querySelectorAll('dialog[open]')].at(-1) ?? document).querySelectorAll('input[type="search"]')].filter((box) => box.checkVisibility() && !box.closest('[inert]'));
+    if (!boxes().length && !popped && !document.querySelector('dialog[open]')) {
+      show();
+      picked = 'database';
+      await tick();
+    }
+    const all = boxes();
+    const box = all[(all.indexOf(document.activeElement) + 1) % all.length];
+    box?.focus();
+    box?.select();
   }
   // Signed in, but not sharing telemetry yet (`Core::sharing` in app/src/state.rs is the rule).
   let locked = $derived(Boolean(view?.session) && !view.sharing);
@@ -170,8 +189,8 @@
     <TitleBar title={inOrg ? view.activeOrg.name : null} {linked} onmenu={tabMenu} tabs={locked ? [] : inOrg ? tabs : view.session ? SOLO_TABS.filter(here) : []} bind:tab={() => tab, (next) => (show(), (picked = next))} />
     {/if}
     <div class="content" class:popped class:stacked={inOrg && tab === 'org' && stacked}>
-      <main>
-        {#if popped && !remote && tab !== 'displays' && !(tab === 'org' && !stacked && view.settings.intelOpen)}<div class="aside"></div>{/if}
+      <main class:fills={tab === 'map'}>
+        {#if popped && !remote && tab !== 'displays' && tab !== 'map' && !(tab === 'org' && !stacked && view.settings.intelOpen)}<div class="aside"></div>{/if}
         {#if view.message}<Notice text={view.message} color="var(--amber)" />{/if}
         {#if remote && link.at === 'lost'}<Notice text="No answer from your PC. Trying again…" color="var(--red)" />{/if}
         {#if remote && (!view.session || locked)}
@@ -264,6 +283,15 @@
   }
   .content.popped {
     padding-top: 8px;
+  }
+  /* The map is all there is, less a notice's line. */
+  main.fills {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+  .popped > main.fills {
+    --corner: 104px;
   }
   .popped:not(.stacked) > :global(aside),
   .popped:not(.stacked) > :global(.rail) {

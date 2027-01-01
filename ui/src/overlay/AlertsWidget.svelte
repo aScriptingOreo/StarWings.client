@@ -10,7 +10,7 @@
   import { hhmm } from '../lib/hud.js';
   import { elsewhere, mark } from '../lib/board.js';
   import { board, followBoard } from '../lib/board.svelte.js';
-  import { called, resolve } from '../lib/map.js';
+  import { called, ordered, resolve } from '../lib/map.js';
   import { groundMap } from '../lib/ground.svelte.js';
 
   // One watcher per window, so hiding and showing the widget doesn't repeat old plates.
@@ -32,7 +32,7 @@
     const marks = [...board.of('marker'), ...board.of('note').filter((note) => !elsewhere(note, shard))];
     const map = marks.length ? groundMap(app.view.dataVersion) : null;
     return marks.map((entry) => {
-      const name = map && called(map, entry.item);
+      const name = map && (entry.kind === 'marker' ? ordered : called)(map, entry.item);
       return { ...entry, ...mark(entry), where: map ? (name && plain(name)) : undefined };
     });
   });

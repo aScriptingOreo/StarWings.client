@@ -1,7 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import { calm } from '../lib/calm.svelte.js';
-  import { GAS, bodyOf, declutter, project, unproject } from '../lib/map.js';
+  import { GAS, afloat, bodyOf, declutter, project, unproject } from '../lib/map.js';
   import { plain } from '../lib/markup.js';
   import { ground, heightAt, lined, relief, settle, struck, tile } from '../lib/planet.js';
   import { drawable, KINDS } from '../lib/site.js';
@@ -12,9 +12,9 @@
    * What the MAP shows for real, under its markers: planets and moons with their ground, and from closer up what stands on
    * them and floats between them. Everything comes in as you get near and goes once you're off, the nearest first; nothing
    * waits for it. `closeUp` loads a place's survey file. `wires` (bodies without a picture, as nets of lines) and `rings` (orbits): `at`, `radius`, `color`; they plot themselves from `since` on (ms, 0 = there already). `skinned`: the bodies drawn here, `near`: the places, for the map to
-   * leave out its wireframes and list their insides. `pick(spot)`: the point drawn at a spot of the view, or null. `rise(place)`: a spot of open ground, `place`, lifted onto it.
+   * leave out its wireframes and list their insides. `ghost` counts the frames of a flight (0 = none), which are blurred along the way, `sights` and all; `ahead` is the camera it ends at: what's there loads first, and before all else `sought`, the place picked, however far off it still is. `sky`: the system whose sky from the game lies behind it all, null for black. `pick(spot)`: the point drawn at a spot of the view, or null. `rise(place)`: a spot of open ground, `place`, lifted onto it.
    */
-  let { camera, width, height, map, drawn, version, closeUp, wires, rings, since, skinned = $bindable([]), near = $bindable([]), pick = $bindable(null), rise = $bindable(null) } = $props();
+  let { camera, width, height, map, drawn, version, closeUp, wires, rings, grids = [], sectors = false, sky = null, since, ghost = 0, ahead = null, sought = null, sights = null, skinned = $bindable([]), near = $bindable([]), pick = $bindable(null), rise = $bindable(null) } = $props();
 
   const DETAIL = 150; // px from its middle to its edge: from here on its full ground loads
   const FROM = { city: 1 / 500, station: 1 / 100 }; // px a metre: from here on places are drawn, big ones from further
@@ -44,6 +44,29 @@
   $effect(() => {
     version;
     mapFile('surfaces').then((file) => (links = file)).catch((error) => console.warn('surfaces', error));
+  });
+
+  let skies = $state.raw({}); // system → its sky's file; none in older data
+  $effect(() => {
+    version;
+    mapFile('sky').then((file) => (skies = file ?? {})).catch((error) => console.warn('sky', error));
+  });
+  $effect(() => {
+    const link = sky && skies[sky];
+    if (!stage) return;
+    let gone = false;
+    stage.under(null);
+    arrived = untrack(() => arrived) + 1;
+    if (link)
+      mapFile(...link)
+        .then(async (file) => file && createImageBitmap(await (await fetch(`data:image/webp;base64,${file.picture}`)).blob()))
+        .then((picture) => {
+          if (gone || !picture) return;
+          stage.under(picture);
+          arrived++;
+        })
+        .catch((error) => console.warn('sky', error));
+    return () => (gone = true);
   });
 
   /** Loads `key` unless it's under way; `work` puts it where it belongs. Tried again later if it can't be had. */
@@ -116,7 +139,7 @@
     const file = await closeUp(place);
     if (!file || !stage) return false;
     const body = bodyOf(map, place);
-    const set = settle(place.id, body && !file.space ? place.at.map((value, axis) => value - body.at[axis]) : null, file);
+    const set = settle(place.id, body && !(file.space && afloat(body, place.at)) ? place.at.map((value, axis) => value - body.at[axis]) : null, file);
     const shapes = [];
     for (const shape of file.shapes) {
       shapes.push(shape && { ...drawable(shape.mesh), color: COLORS[shape.kind] });
@@ -149,7 +172,7 @@
    * Places close enough to the eye to show, the nearest first; one for each file. All around it, not just what the view
    * is pointed at: a turn or a zoom finds them there already.
    */
-  let places = $derived.by(() => {
+  function around(camera) {
     if (!map) return [];
     const files = new Map();
     const here = drawn[0]?.place.system;
@@ -166,12 +189,15 @@
       if (!held || held.away > away) files.set(place.site[0], { place, body, away });
     }
     return [...files.values()].sort((a, b) => a.away - b.away).slice(0, KEPT.sites);
-  });
+  }
+  let places = $derived(around(camera));
+  let coming = $derived(ahead ? around(ahead) : []);
+  let grown = $derived(ahead && links ? map.places.filter(({ id, at, radius, system }) => radius * ahead.scale > DETAIL && system === drawn[0]?.place.system && links[id] && !GAS.has(id) && Math.hypot(...at.map((value, axis) => value - ahead.target[axis])) < radius * 2) : []);
   $effect(() => {
     arrived;
     if (!stage) return;
     turn++;
-    for (const { place: { id }, size } of bodies) {
+    for (const { place: { id }, size } of [...grown.map((place) => ({ place, size: Infinity })), ...bodies]) {
       const held = skins.get(id);
       if (!held) fetching(id, () => dress(id));
       else {
@@ -180,10 +206,12 @@
         else if (size > DETAIL && held.link) fetching(`ground ${id}`, () => refine(id));
       }
     }
-    for (const { place } of places) {
+    // What a flight only passes by isn't worth the wait.
+    const first = sought?.site && !sought.loose && sought;
+    for (const place of [...(first ? [first] : []), ...(ahead ? coming : places).map(({ place }) => place)]) {
       const held = sites.get(place.site[0]);
       if (held) held.used = turn;
-      else if ([...busy].filter((key) => key.startsWith('site')).length < AT_ONCE) fetching(place.site[0], () => build(place));
+      else if (place === first || [...busy].filter((key) => key.startsWith('site')).length < AT_ONCE) fetching(place.site[0], () => build(place));
     }
     untrack(() => {
       const [skins_, near_] = [bodies.filter(({ place }) => skins.has(place.id)).map(({ place }) => place.id), places.filter(({ place }) => sites.has(place.site[0])).map(({ place }) => ({ id: place.id, doors: sites.get(place.site[0]).doors }))];
@@ -192,6 +220,50 @@
     });
   });
 
+  // A flight's motion blur: each picture smeared along the way the camera just went, laid over it and fading. At half size: it's a blur anyway.
+  const SMEAR = 6; // copies between the last picture and this one
+  let trail;
+  let went = null; // the camera of the flight's last picture
+  function haunt() {
+    const old = trail.getContext('2d');
+    if (!ghost) {
+      if (went) old.clearRect(0, 0, trail.width, trail.height);
+      went = null;
+      return;
+    }
+    const [wide, tall] = [Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2)];
+    if (trail.width !== wide || trail.height !== tall) Object.assign(trail, { width: wide, height: tall });
+    const px = wide / width;
+    old.globalCompositeOperation = 'source-over';
+    old.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    old.fillRect(0, 0, wide, tall);
+    old.globalCompositeOperation = 'lighten';
+    // Where what's now in the middle was, and how big.
+    const was = went ? project(went, camera.target) : { x: 0, y: 0 };
+    const grew = went ? went.scale / camera.scale : 1;
+    if (Math.hypot(was.x, was.y) < width && grew > 0.3 && grew < 3) {
+      for (let copy = 1; copy <= SMEAR; copy++) {
+        const back = copy / SMEAR;
+        const size = grew ** back;
+        old.globalAlpha = 1 - 0.5 * back;
+        old.drawImage(canvas, wide / 2 + was.x * back * px - (wide * size) / 2, tall / 2 + was.y * back * px - (tall * size) / 2, wide * size, tall * size);
+      }
+    }
+    old.globalAlpha = 1;
+    // The sights leave theirs too.
+    old.lineWidth = 2 * px;
+    if (sights) {
+      old.strokeStyle = '#00e5ff';
+      old.beginPath();
+      for (const line of [[sights.x, 0, sights.x, height], [0, sights.y, width, sights.y]]) old.moveTo(line[0] * px, line[1] * px), old.lineTo(line[2] * px, line[3] * px);
+      old.stroke();
+      old.strokeStyle = '#ffc400';
+      for (const frame of sights.frames) old.strokeRect(frame.x * px, frame.y * px, frame.wide * px, frame.tall * px);
+    }
+    went = camera;
+  }
+
+  let star = $derived(map?.places.find(({ kind, system }) => kind === 'star' && system === drawn[0]?.place.system));
   const PRINT = 900; // ms a place takes to print in
   const PLOT = 600; // the lines
   let now = $state(0);
@@ -220,7 +292,8 @@
       printing ||= share < 1;
       return { place: own, parts: set.parts, at: off(held.at), axes: set.axes, patch: set.patch, ball: balls.find(({ id }) => id === body?.id), share };
     });
-    stage.world({ view: camera, width, tall: height, balls, sites: standing, wires: wires.map((wire) => ({ ...wire, at: off(wire.at) })), rings: rings.map((ring) => ({ ...ring, at: off(ring.at) })), share: plotted });
+    stage.world({ view: camera, width, tall: height, balls, sites: standing, wires: wires.map((wire) => ({ ...wire, at: off(wire.at) })), rings: rings.map((ring) => ({ ...ring, at: off(ring.at) })), grids: grids.map((grid) => ({ ...grid, at: off(grid.at) })), sectors, star: star && off(star.at), share: plotted });
+    haunt();
     if (printing) {
       const frame = requestAnimationFrame((time) => (now = time));
       return () => cancelAnimationFrame(frame);
@@ -245,6 +318,7 @@
 </script>
 
 <canvas bind:this={canvas}></canvas>
+<canvas bind:this={trail} class="ghost"></canvas>
 <svg viewBox="{-width / 2} {-height / 2} {width || 1} {height || 1}">
   {#each names as { key, text, color, x, y } (key)}<text style:fill={color} {x} {y}>{text}</text>{/each}
 </svg>
@@ -257,6 +331,11 @@
     width: 100%;
     height: 100%;
     pointer-events: none;
+  }
+  /* Only ever adds light, so the new picture stays as it is. */
+  .ghost {
+    opacity: 0.5;
+    mix-blend-mode: lighten;
   }
   text {
     font-size: 12px;

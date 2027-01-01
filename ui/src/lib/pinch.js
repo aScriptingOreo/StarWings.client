@@ -39,6 +39,32 @@ export function pinch(node) {
   return () => kinds.forEach((kind) => node.removeEventListener(kind, touched, true));
 }
 
+const TWICE = 400; // ms between two taps that are one double-click
+/** Two taps are a double-click, all over the app: Safari on iPad and iPhone makes none. Once, at the start. */
+export function tapping() {
+  let down = null;
+  let last = null;
+  let made = 0;
+  const apart = (one, other) => Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
+  addEventListener('pointerdown', (event) => {
+    down = event.pointerType === 'touch' && event.isPrimary ? event : null;
+    if (!down) last = null; // a second finger: no tap
+  }, true);
+  addEventListener('pointerup', (event) => {
+    if (!down || event.pointerId !== down.pointerId) return;
+    const tap = apart(event, down) < STILL && event.timeStamp - down.timeStamp < HOLD ? down : null;
+    if (tap && last && event.timeStamp - last.at < TWICE && apart(tap, last.tap) < 3 * STILL) {
+      // What the first tap was on: it may have moved or opened something under the second.
+      const target = last.tap.on.isConnected ? last.tap.on : tap.target;
+      last = null;
+      made = Date.now();
+      target.dispatchEvent(new MouseEvent('dblclick', { clientX: tap.clientX, clientY: tap.clientY, bubbles: true, cancelable: true }));
+    } else last = tap && { at: event.timeStamp, tap: { clientX: tap.clientX, clientY: tap.clientY, on: tap.target } };
+  }, true);
+  // The browser's own comes after ours, where there is one.
+  addEventListener('dblclick', (event) => event.isTrusted && Date.now() - made < 1000 && event.stopPropagation(), true);
+}
+
 const HOLD = 550; // ms, a little after browsers that do it themselves
 const STILL = 10; // px a resting finger may wander
 /** A finger held still is a right-click, all over the app: Safari on iPad and iPhone doesn't make it one. Once, at the start. */

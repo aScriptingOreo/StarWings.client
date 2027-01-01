@@ -3,7 +3,7 @@
 
   // items.json, fetched when the first item opens and kept while the data version stands.
   let loaded = { version: -1, file: null };
-  const load = (version) => {
+  export const load = (version) => {
     if (loaded.version !== version) loaded = { version, file: mapFile('items') };
     return loaded.file;
   };
@@ -12,6 +12,7 @@
 <script>
   import CrateView from './CrateView.svelte';
   import Rich from '../hud/Rich.svelte';
+  import Kills from '../hud/Kills.svelte';
   import Hint from '../hud/Hint.svelte';
   import Tag from '../hud/Tag.svelte';
   import Mark from '../hud/Mark.svelte';
@@ -77,14 +78,7 @@
         {/if}
         {#if deadly}
           <div class="heading"><Tag text="SHOTS TO KILL" size={12} color="var(--red)" /><Hint text="For 100 health, all pellets hitting, up close. Body and armor numbers are the game's own; the health isn't in the files." /></div>
-          <table class="kills">
-            <thead><tr><th></th>{#each deadly.parts as part (part)}<th>{part}</th>{/each}</tr></thead>
-            <tbody>
-              {#each deadly.rows as [armor, cells] (armor)}
-                <tr><td>{armor}</td>{#each cells as { shots, seconds }, at (at)}<td>{shots}{#if seconds}<span class="dim"> {seconds.toFixed(1)} s</span>{/if}</td>{/each}</tr>
-              {/each}
-            </tbody>
-          </table>
+          <Kills {deadly} />
         {/if}
         {#if game.facts.length}
           <Tag text="IN THE GAME'S WORDS" size={12} color="var(--amber)" />
@@ -249,20 +243,6 @@
     text-align: right;
     white-space: nowrap;
     color: var(--amber);
-  }
-  .kills td .dim {
-    display: inline-block;
-    min-width: 42px;
-  }
-  .kills td:first-child {
-    width: auto;
-    color: var(--orange);
-  }
-  th {
-    padding-left: 10px;
-    color: var(--orange);
-    font-weight: 600;
-    text-align: right;
   }
   td:first-child {
     width: 100%;

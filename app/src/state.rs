@@ -46,8 +46,18 @@ pub struct Settings {
     pub overlay_monitor: Option<String>,
     /// Layout per overlay widget id; `clamp` adds any that are missing.
     pub overlay_widgets: BTreeMap<String, WidgetLayout>,
+    /// Layouts of their own over that one, per ship name and on foot (ui/src/lib/layouts.js).
+    pub overlay_sets: BTreeMap<String, BTreeMap<String, WidgetLayout>>,
     pub hotkeys: Hotkeys,
     pub hud_background_transparency: f64,
+    /// The voice pack that speaks (`voices/<id>.zip` on the server); empty is the Windows voice.
+    pub voice_pack: String,
+    /// Packs play through a radio effect unless this is set.
+    pub voice_clean: bool,
+    /// How loud Wingman talks, 1 = as recorded.
+    pub voice_volume: f64,
+    /// What voice doesn't hear or say, by the keys of ui/src/lib/voicemenu.js.
+    pub voice_off: BTreeSet<String>,
     /// Game Telemetry Passphrase, from the game's options.
     pub passphrase: String,
     /// Whether the game ever took a passphrase from here. Unset for those who set theirs up before this was asked.
@@ -128,6 +138,8 @@ pub struct Hotkeys {
     pub locate: String,
     /// Calls the target you have boxed to your wing, or takes the call back when there is none (`callout.rs`).
     pub callout: String,
+    /// Listens for one voice command (`voice.rs`). Off until the player picks a key.
+    pub voice: String,
     /// Held down to talk on the radio (ui/src/lib/radio.svelte.js), on the frequency picked there. Off
     /// until the player picks a key.
     pub radio: String,
@@ -146,6 +158,7 @@ impl Default for Hotkeys {
             // One the game leaves free (F5 to F10 are ship power).
             locate: "F3".into(),
             callout: "Ctrl+Shift+X".into(),
+            voice: String::new(),
             radio: String::new(),
             radio_keys: BTreeMap::new(),
         }
@@ -162,6 +175,7 @@ impl Hotkeys {
             (Hotkey::ReadyNo, &self.ready_no),
             (Hotkey::Locate, &self.locate),
             (Hotkey::Callout, &self.callout),
+            (Hotkey::Voice, &self.voice),
             // Last: these also fire with other modifiers held, so exact combinations go first.
             (Hotkey::Radio(0), &self.radio),
         ];
@@ -180,6 +194,7 @@ pub enum Hotkey {
     ReadyNo,
     Locate,
     Callout,
+    Voice,
     /// Push-to-talk, the only ones that also report their release: 0 is the main key, the rest are
     /// `Hotkeys::radio_keys` in order.
     Radio(usize),
@@ -217,8 +232,13 @@ impl Default for Settings {
             server: String::new(),
             overlay_monitor: None,
             overlay_widgets: BTreeMap::new(),
+            overlay_sets: BTreeMap::new(),
             hotkeys: Hotkeys::default(),
             hud_background_transparency: 0.,
+            voice_pack: String::new(),
+            voice_clean: false,
+            voice_volume: 1.,
+            voice_off: BTreeSet::new(),
             passphrase: String::new(),
             telemetry_proven: None,
             visor_curve: 0.12,
@@ -272,7 +292,11 @@ impl Settings {
                     size: None,
                 });
         }
-        for widget in self.overlay_widgets.values_mut() {
+        let own = self
+            .overlay_sets
+            .values_mut()
+            .flat_map(BTreeMap::values_mut);
+        for widget in self.overlay_widgets.values_mut().chain(own) {
             widget.x = widget.x.clamp(0., 1.);
             widget.y = widget.y.clamp(0., 1.);
             widget.scale = widget.scale.clamp(WIDGET_SCALE.0, WIDGET_SCALE.1);
@@ -521,6 +545,56 @@ impl Core {
         core
     }
 
+    /// What a problem report says. Only settings named here go in: nothing secret, nothing about other people.
+    pub fn report(&self, version: &str) -> String {
+        const SHARED: [&str; 18] = [
+            "voiceOff",
+            "voicePack",
+            "voiceClean",
+            "voiceVolume",
+            "overlayWidgets",
+            "overlaySets",
+            "overlayMonitor",
+            "hotkeys",
+            "uiZoom",
+            "showOverlay",
+            "visorCurve",
+            "hudBackgroundTransparency",
+            "overlayDetailed",
+            "exactSpot",
+            "autoTarget",
+            "closeToTray",
+            "remote",
+            "alerts",
+        ];
+        let mut settings = serde_json::to_value(&self.settings).expect("serialize settings");
+        if let Some(all) = settings.as_object_mut() {
+            all.retain(|key, _| SHARED.contains(&key.as_str()));
+        }
+        // Keyed by radio frequencies.
+        if let Some(hotkeys) = settings["hotkeys"].as_object_mut() {
+            hotkeys.remove("radioKeys");
+        }
+        let game = self.game.borrow();
+        format!(
+            "StarWing {version} on {} {}\nGame feed: {}\nPassphrase: {}\n\nSettings:\n{settings:#}\n",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if game.denied {
+                "refused"
+            } else if self.game_seen.telemetry {
+                "port answers"
+            } else {
+                "see below"
+            },
+            if self.settings.passphrase.is_empty() {
+                "none"
+            } else {
+                "set"
+            },
+        )
+    }
+
     pub fn save(&mut self, app: &AppHandle) {
         if !std::mem::take(&mut self.dirty) {
             return;
@@ -560,6 +634,18 @@ impl Core {
         }
         self.dirty |= settings != self.settings;
         std::mem::replace(&mut self.settings, settings)
+    }
+
+    /// A passphrase copied in the game while its setup is open. Never replaces one the game takes.
+    pub fn paste_passphrase(&mut self, passphrase: &str) {
+        if self.settings.passphrase == passphrase
+            || (self.settings.sharing() && !self.game.borrow().denied)
+        {
+            return;
+        }
+        let mut settings = self.settings.clone();
+        settings.passphrase = passphrase.into();
+        self.replace_settings(settings);
     }
 
     fn restore_session(&mut self) {

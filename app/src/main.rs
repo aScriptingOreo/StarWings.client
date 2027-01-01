@@ -10,6 +10,7 @@ mod spot;
 mod state;
 #[cfg(windows)]
 mod sticks;
+mod voice;
 
 use crate::state::{Core, Hotkey, Hotkeys, OverlayMode, Settings, WindowPlace};
 use starwing_core::{
@@ -66,6 +67,7 @@ fn main() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
+            note_crashes(&handle);
             // Downloaded last run but not installed: install it now, before anything opens.
             if option_env!("STARWING_UPDATES").is_some()
                 && let Err(error) = install_staged(&handle)
@@ -216,6 +218,10 @@ fn main() {
             suspend_hotkeys,
             close_telemetry_setup,
             open_telemetry_setup,
+            save_report,
+            recognize,
+            voice_pack,
+            voice_clip,
             open_url,
             game_data,
             game_frame,
@@ -236,6 +242,7 @@ fn main() {
             notify,
             live_file,
             radio_tune,
+            share_days,
             share_radio,
             org_radio,
             mic::mic_devices,
@@ -493,7 +500,10 @@ fn auto_target(app: &AppHandle) {
 }
 
 /// While the telemetry setup is open: whether the game runs and its telemetry is on, for the checklist.
+/// It also takes the passphrase off the clipboard, once the player clicked its button in the game.
 fn seek_game(app: &AppHandle) {
+    let mut clipboard = None;
+    let mut taken = String::new();
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         if !app
@@ -510,7 +520,26 @@ fn seek_game(app: &AppHandle) {
             telemetry,
         };
         app.state::<Shared>().lock().expect("core lock").game_seen = seen;
+        if !telemetry {
+            continue;
+        }
+        clipboard = clipboard.or_else(|| arboard::Clipboard::new().ok());
+        let Some(text) = clipboard.as_mut().and_then(|board| board.get_text().ok()) else {
+            continue;
+        };
+        let text = text.trim();
+        // Once each: a passphrase typed afterwards isn't overwritten by what's still on the clipboard.
+        if text != taken && game_made(text) {
+            taken = text.into();
+            with_core(app, |core| core.paste_passphrase(text));
+        }
     }
+}
+
+/// Shaped like the game's own passphrases, "canal-iris-diamond": nothing else on a clipboard is tried on the game.
+fn game_made(text: &str) -> bool {
+    let word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+    text.len() <= 128 && text.split('-').count() == 3 && text.split('-').all(word)
 }
 
 /// A notification of the operating system.
@@ -698,6 +727,7 @@ async fn from_outside(
         "log_history" => to_value(log_history(state).await.map_err(failed)?),
         "log_shards" => to_value(log_shards(app.clone(), state).await.map_err(failed)?),
         "log_stash" => to_value(log_stash(app.clone(), state).await.map_err(failed)?),
+        "share_days" => to_value(share_days(state, take(args, "own")?).await?),
         "org_board" => to_value(org_board(state, take(args, "change")?).await?),
         "org_ops" => to_value(org_ops(state, take(args, "change")?).await?),
         "org_fleet" => to_value(org_fleet(state, take(args, "share")?).await?),
@@ -853,6 +883,10 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
         return;
     }
     match which {
+        // The main window has the words it may hear, and acts on them.
+        Hotkey::Voice => {
+            let _ = app.emit_to("main", "voice", ());
+        }
         Hotkey::Interact => {
             let next = if mode == OverlayMode::Interactive {
                 OverlayMode::Passive
@@ -1478,6 +1512,22 @@ async fn radio_tune(state: tauri::State<'_, Shared>, code: String) -> Result<Str
         .map_err(|error| error.to_string())
 }
 
+/// Every player's measured planet turns, after handing over this device's `own` (`followDays` in the front end).
+#[tauri::command]
+async fn share_days(
+    state: tauri::State<'_, Shared>,
+    own: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let access = state.lock().expect("core lock").data_access();
+    let (api, token) = access.ok_or("Could not reach the StarWing server.")?;
+    let token = state::token_or_saved(&api, token)
+        .await
+        .ok_or("Sign in to continue.")?;
+    api.days(&token, own)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// The active org's wing frequencies, `{ manage, wing, wings: [{ id, name, code }] }`, after giving a wing
 /// one (`change`: `{ wingId, code }`, ops and up). `None` without an org or a link to the server.
 #[tauri::command]
@@ -1570,6 +1620,125 @@ async fn save_fleet(app: tauri::AppHandle, text: String) -> Result<String, Strin
         .map_err(|error| error.to_string())?;
     let file = folder.join("starwing-fleet.json");
     std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    Ok(file.display().to_string())
+}
+
+/// One sentence out of `phrases`, off the microphone (`voice.rs`).
+#[tauri::command]
+async fn recognize(app: AppHandle, phrases: Vec<String>) -> Result<Option<String>, String> {
+    let ready = move || with_core(&app, |core| core.say_spot("Listening".into()));
+    tauri::async_runtime::spawn_blocking(move || voice::recognize(phrases, ready))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// A voice pack's folder: `pack.json` (`{ "style": "words" }`) and a WAV per clip, named by what it says
+/// (`server/data/voicepack.py` makes them).
+fn voice_folder(app: &AppHandle, voice: &str) -> Option<std::path::PathBuf> {
+    let id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let folder = app.path().app_data_dir().ok()?.join("voice");
+    (!voice.is_empty() && voice.chars().all(id)).then(|| folder.join(voice))
+}
+
+#[derive(serde::Serialize)]
+struct VoicePack {
+    style: String,
+    clips: Vec<String>,
+}
+
+#[tauri::command]
+async fn voice_pack(app: AppHandle, voice: String) -> Option<VoicePack> {
+    let folder = voice_folder(&app, &voice)?;
+    let access = app
+        .state::<Shared>()
+        .lock()
+        .expect("core lock")
+        .data_access();
+    if let Some((api, token)) = access {
+        let token = state::token_or_saved(&api, token).await;
+        datapack::voice(&api, token.as_deref(), &voice, &folder).await;
+    }
+    let about = std::fs::read(folder.join("pack.json")).ok()?;
+    let about: serde_json::Value = serde_json::from_slice(&about).ok()?;
+    let clip = |file: std::fs::DirEntry| {
+        let name = file.file_name().into_string().ok()?;
+        name.strip_suffix(".wav").map(String::from)
+    };
+    Some(VoicePack {
+        style: about["style"].as_str().unwrap_or_default().into(),
+        clips: std::fs::read_dir(folder)
+            .ok()?
+            .filter_map(|file| clip(file.ok()?))
+            .collect(),
+    })
+}
+
+#[tauri::command]
+async fn voice_clip(
+    app: AppHandle,
+    voice: String,
+    name: String,
+) -> Result<tauri::ipc::Response, String> {
+    // Words only: nothing that leaves the folder.
+    let fine = |c: char| c.is_alphanumeric() || c == ' ' || c == '\'';
+    if name.is_empty() || !name.chars().all(fine) {
+        return Err("no such clip".into());
+    }
+    let folder = voice_folder(&app, &voice).ok_or("no such voice")?;
+    let bytes = std::fs::read(folder.join(format!("{name}.wav"))).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Where crashes are noted for the problem report.
+fn crash_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("crash.txt"))
+}
+
+/// Notes every panic, on top of what Rust does with it anyway.
+fn note_crashes(app: &AppHandle) {
+    let Some(path) = crash_path(app) else {
+        return;
+    };
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        usual(panic);
+        use std::io::Write;
+        // Started over past 64 KB.
+        let full = std::fs::metadata(&path).is_ok_and(|file| file.len() > 64 * 1024);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(!full)
+            .truncate(full)
+            .open(&path);
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{} {panic}", spot::now());
+        }
+    }));
+}
+
+/// Writes what helps with a bug report to Downloads, for the player to read and send. Answers with where it is.
+#[tauri::command]
+async fn save_report(app: AppHandle) -> Result<String, String> {
+    let version = app_version(app.clone());
+    let mut report = app
+        .state::<Shared>()
+        .lock()
+        .expect("core lock")
+        .report(&version);
+    let crashes = crash_path(&app).and_then(|path| std::fs::read_to_string(path).ok());
+    report.push_str("\nCrashes:\n");
+    report.push_str(crashes.as_deref().unwrap_or("none noted\n"));
+    // The Windows user's name sits in paths.
+    if let Ok(home) = app.path().home_dir() {
+        report = report.replace(&home.display().to_string(), "~");
+    }
+    let folder = app
+        .path()
+        .download_dir()
+        .map_err(|error| error.to_string())?;
+    let file = folder.join("starwing-report.txt");
+    std::fs::write(&file, report).map_err(|error| error.to_string())?;
     Ok(file.display().to_string())
 }
 
@@ -1685,7 +1854,23 @@ fn quit(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{OverlayMode, overlay_wanted};
+    use super::{OverlayMode, game_made, overlay_wanted};
+
+    #[test]
+    fn only_the_games_passphrases_come_off_the_clipboard() {
+        assert!(game_made("canal-iris-diamond"));
+        for other in [
+            "",
+            "hunter2",
+            "two-words",
+            "a-b-c-d",
+            "Canal-iris-diamond",
+            "a--c",
+            "a b-c-d",
+        ] {
+            assert!(!game_made(other), "{other}");
+        }
+    }
 
     #[test]
     fn overlay_is_only_over_the_game_or_in_use() {

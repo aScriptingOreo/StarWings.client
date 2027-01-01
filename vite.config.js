@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,20 @@ const samples = {
   },
 };
 
+/** `npm run dev` only: phones and tablets (remote access) get ui/dist, not this server, so that is built anew with every change. */
+const phones = {
+  name: 'phones',
+  apply: 'serve',
+  configureServer() {
+    if (!process.env.TAURI_ENV_PLATFORM) return;
+    const vite = fileURLToPath(new URL('node_modules/vite/bin/vite.js', import.meta.url));
+    if (globalThis.phones) return; // this server started over (a changed config): the builder is still there
+    // Without Vite's lock, or a release couldn't be built meanwhile.
+    globalThis.phones = spawn(process.execPath, [vite, 'build', '--watch', '--bypass-lock', '--logLevel', 'warn'], { stdio: 'inherit', env: { ...process.env, NODE_ENV: 'production' } });
+    process.on('exit', () => globalThis.phones.kill());
+  },
+};
+
 /** A release never carries preview or game data: the build fails if a module of it slips in. */
 const noData = {
   name: 'no-data',
@@ -36,7 +51,7 @@ const noData = {
 // The front end lives in ui/; Tauri loads it from the dev server or ui/dist.
 export default defineConfig({
   root: 'ui',
-  plugins: [svelte(), samples, noData],
+  plugins: [svelte(), samples, phones, noData],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022' },

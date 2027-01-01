@@ -18,4 +18,5 @@ assert.equal(flown(list, 'Prospector').text.name, 'MISC Prospector');
 assert.equal(flown(list, 'Gladius').text.name, 'Aegis Gladius');
 assert.equal(flown(list, 'Hammerhead'), null);
 assert.equal(flown(list, null), null);
+assert.equal(flown(list, false), null);
 console.log('quantum ok');
