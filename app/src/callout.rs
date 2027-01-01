@@ -719,13 +719,10 @@ fn changes(one: &str, other: &str) -> usize {
     row[other.len()]
 }
 
-/// Whether both are the same target: an ID to the letter, a name as good as Windows reads it.
+/// Whether both are the same target, one of them read a little wrong: up to two letters in five. Of a thousand pairs of
+/// different IDs one is that close.
 pub fn same(one: &str, other: &str) -> bool {
-    one == other
-        || !like_an_id(one) && !like_an_id(other) && {
-            let long = one.chars().count().min(other.chars().count());
-            changes(one, other) <= long / 4
-        }
+    changes(one, other) * 5 <= one.chars().count().max(other.chars().count()) * 2
 }
 
 /// Pictures a press takes at most, and the time between them: whatever is behind the label moves on meanwhile.
@@ -773,28 +770,19 @@ pub struct Auto {
     glanced: Option<String>,
     /// The target it called last, or the player did or took back: that one is settled.
     dealt: Option<String>,
-    called: Option<std::time::Instant>,
 }
-
-/// Between two calls of its own: the server takes a chat line every two seconds, and the player's have to get through.
-const REST: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl Auto {
     /// A glance saw `name`: whether that is to be called now. Only what two glances in a row saw, so cycling
-    /// through targets or misreading one calls nothing.
-    pub fn calls(&mut self, name: &str, now: std::time::Instant) -> bool {
-        let stays = self.glanced.replace(name.into());
-        let stays = stays.is_some_and(|before| same(&before, name));
-        let rested = self.called.is_none_or(|at| now - at >= REST);
-        let calls = stays
-            && rested
-            && !self
-                .dealt
-                .as_deref()
-                .is_some_and(|before| same(before, name));
+    /// through targets or misreading one calls nothing. That also keeps calls two seconds apart, as often as the
+    /// server takes a chat line.
+    pub fn calls(&mut self, name: &str) -> bool {
+        let is = |before: &String| same(before, name);
+        let stays = self.glanced.as_ref().is_some_and(is);
+        let calls = stays && !self.dealt.as_ref().is_some_and(is);
+        self.glanced = Some(name.into());
         if calls {
             self.deal(name);
-            self.called = Some(now);
         }
         calls
     }
@@ -1256,28 +1244,31 @@ mod tests {
     #[test]
     fn the_same_target_read_a_little_differently() {
         assert!(same("Ione \"Six\" Mako", "lone \"Six\" Meko"));
+        assert!(same("KestrelActual", "trelActual"));
+        assert!(same("ND-4600-NA", "ND-GOO-NA"), "Windows' word for an ID");
+        assert!(same("DM-3348-UD", "DM-3349-UD"));
         assert!(!same("Lynx", "Halcyon"));
-        assert!(!same("DM-3348-UD", "DM-3349-UD"), "IDs count to the letter");
+        assert!(!same("Vesper", "Kestrel"));
+        assert!(!same("DM-3348-UD", "RO-1907-XC"));
         assert_eq!(changes("Vesper", "Vespsr"), 1);
         assert_eq!(changes("", "abc"), 3);
     }
 
     #[test]
     fn calls_a_target_by_itself_once_it_stays() {
-        let start = std::time::Instant::now();
-        let after = |seconds| start + std::time::Duration::from_secs(seconds);
         let mut auto = Auto::default();
-        assert!(!auto.calls("A", after(0)), "seen once");
-        assert!(auto.calls("A", after(1)));
-        assert!(!auto.calls("A", after(2)), "called already");
-        assert!(!auto.calls("B", after(3)));
-        assert!(!auto.calls("B", after(4)), "too soon after the last");
-        assert!(auto.calls("B", after(5)));
-        assert!(!auto.calls("C", after(20)));
-        auto.deal("C"); // the player took that one back
-        assert!(!auto.calls("C", after(21)));
-        assert!(!auto.calls("A", after(22)));
-        assert!(auto.calls("A", after(23)), "another one counts again");
+        assert!(!auto.calls("DM-3348-UD"), "seen once");
+        assert!(auto.calls("DM-3348-UD"));
+        assert!(!auto.calls("DM-3348-UD"), "called already");
+        assert!(!auto.calls("DM-3349-UO"), "read a little wrong");
+        assert!(!auto.calls("DM-3349-UO"));
+        assert!(!auto.calls("Lynx"));
+        assert!(auto.calls("Lynx"), "another one");
+        assert!(!auto.calls("DM-3348-UD"));
+        assert!(auto.calls("DM-3348-UD"), "and back");
+        assert!(!auto.calls("Vesper"));
+        auto.deal("Vesper"); // the player took that one back
+        assert!(!auto.calls("Vesper"));
     }
 
     /// A game window without a target, of any size, is nothing and no crash.

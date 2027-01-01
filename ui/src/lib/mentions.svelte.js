@@ -46,7 +46,8 @@ export function followTarget() {
   if (!app.view) return;
   const call = calledTarget(app.view, commsSource(app.view), clock.now);
   const fresh = call && call.at !== called && clock.now - call.at < QUIET;
-  called = call?.at ?? null;
+  // A link that drops for a moment takes the call with it: the same one coming back is no new target.
+  if (call) called = call.at;
   if (fresh && app.view.settings.overlayWidgets?.target?.on) locked();
 }
 

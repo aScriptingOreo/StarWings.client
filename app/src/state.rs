@@ -1110,7 +1110,17 @@ impl Core {
 
     /// What a look unasked saw.
     pub fn auto_target(&mut self, name: String) {
-        if self.auto_calls() && self.auto.calls(&name, std::time::Instant::now()) {
+        if !self.auto_calls() {
+            return;
+        }
+        // Your wing is on it already, whoever called it.
+        if self
+            .called()
+            .is_some_and(|called| crate::callout::same(&called, &name))
+        {
+            return self.auto.deal(&name);
+        }
+        if self.auto.calls(&name) {
             self.call_target(Some(name));
         }
     }
