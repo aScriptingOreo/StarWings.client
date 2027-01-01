@@ -84,7 +84,7 @@
         {/if}
       </div>
       {/snippet}
-      {#snippet second()}<div class="chat"><Chat wing={commsSource(view)} input max={50} fill /></div>{/snippet}
+      {#snippet second()}<div class="chat"><Chat wing={commsSource(view)} input /></div>{/snippet}
       </Split>
       {/key}
       </div>

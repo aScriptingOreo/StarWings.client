@@ -1,9 +1,9 @@
 // Takes each `/showlocation` (`view.local.spot`, app/src/spot.rs) and tells the Rust side which place it is.
 import { app, call, remember, remembered } from './store.svelte.js';
-import { bodyOf, called, resolve, systemOf } from './map.js';
+import { bodyOf, called, resolve } from './map.js';
 import { plain } from './markup.js';
 import { groundMap, hasBody, needBody } from './ground.svelte.js';
-import { better, codeOf, measure, over, recognise } from './spot.js';
+import { better, codeOf, measure, over, recognise, systemAt } from './spot.js';
 import { spotted } from './goal.svelte.js';
 import { notes } from './notes.svelte.js';
 
@@ -19,13 +19,13 @@ export function followSpot() {
   const map = groundMap(app.view.dataVersion);
   if (!map) return;
   const named = resolve(map, presence.placeCode, { jurisdiction: presence.jurisdiction });
-  const system = named?.system ?? systemOf(presence.placeCode);
+  const system = systemAt(map, named, presence.placeCode, spot.point);
   const finish = (text) => {
     done = spot.at;
     said = text;
     call('say_spot', { text: text || 'Position set' });
   };
-  if (!system) return finish("The game hasn't named your star system yet");
+  if (!system) return finish("Can't tell which star system that is: the game has named no place since StarWing started");
   const body = over(map, system, spot.point);
   const starts = remembered('days', {});
   let near = '';

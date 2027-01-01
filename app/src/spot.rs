@@ -71,8 +71,21 @@ pub fn watch(on: impl Fn() -> bool, found: impl Fn(Spot)) {
         }
         if let Some(point) = parse(&text) {
             found(Spot { at: now(), point });
+            // Typed without the hotkey: what was on there before nobody kept, so it ends up empty.
+            #[cfg(windows)]
+            clipboard::restore(&[], ours);
+            #[cfg(not(windows))]
+            if let Some(board) = &mut clipboard {
+                let _ = board.clear();
+            }
         }
     }
+}
+
+/// Whether that is on the clipboard for StarWing's sake only.
+#[cfg(windows)]
+fn ours(text: &str) -> bool {
+    text == COMMAND || parse(text).is_some()
 }
 
 /// Whether the game has a window at all.
@@ -206,6 +219,10 @@ mod clipboard {
     // shortcut: files dragged out of a program's own list (mail attachments) don't come back, needs OLE if anyone misses it.
     pub fn save() -> Option<Vec<(u32, Vec<u8>)>> {
         let _open = open()?;
+        // Left over from an earlier time: never to come back.
+        if read().is_some_and(|text| super::ours(&text)) {
+            return Some(Vec::new());
+        }
         let read = |format| {
             let mut data = Vec::new();
             raw::get_vec(format, &mut data).ok()?;
@@ -275,7 +292,7 @@ pub fn ask(ready: impl Fn()) -> Result<Option<Spot>, &'static str> {
         Some(saved) => {
             let found =
                 copied().and_then(|()| answer(PATIENCE).ok_or("No position came back. Try again."));
-            clipboard::restore(&saved, |text| text == COMMAND || parse(text).is_some());
+            clipboard::restore(&saved, ours);
             found
         }
         None => Err(HELD),
@@ -293,10 +310,12 @@ fn answer(patience: Duration) -> Option<Spot> {
         if seen.replace(clipboard::count()) != Some(clipboard::count()) {
             match clipboard::text() {
                 Some(text) if text == COMMAND => {}
-                text => {
-                    let point = parse(&text?)?;
+                Some(text) => {
+                    let point = parse(&text)?;
                     return Some(Spot { at: now(), point });
                 }
+                // A picture, or another program was quicker: the game's line may still come, and has to go again.
+                None => {}
             }
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -379,6 +398,10 @@ mod tests {
         restore(&saved, ours);
         assert_eq!(text().as_deref(), Some("theirs"));
 
+        // The game's line from an earlier time isn't the player's.
+        assert!(write("Coordinates: x:1 y:2 z:3"));
+        assert_eq!(save().unwrap(), []);
+
         // Nothing on it before, nothing after.
         assert!(write("ours"));
         restore(&[], ours);
@@ -390,7 +413,8 @@ mod tests {
             ASKED.store(now(), Ordering::Relaxed);
             let game = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
-                copied.is_none_or(write)
+                // Two threads of one process can both have it open, unlike the game and StarWing.
+                copied.is_none_or(|text| (0..3).any(|_| write(text)))
             });
             let found = answer(Duration::from_millis(600)).map(|spot| spot.point);
             assert!(game.join().unwrap());

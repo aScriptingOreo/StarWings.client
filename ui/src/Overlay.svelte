@@ -71,11 +71,11 @@
     {#if active && dialogs.menu}
       <div class="menus"><Menu {...dialogs.menu} width={screen.W} height={screen.H} onclose={() => (dialogs.menu = null)} /></div>
     {/if}
-    {#each WIDGETS as { id, label, component: Component, update, busy, hold, down, options, mirror } (id)}
+    {#each WIDGETS as { id, label, component: Component, update, busy, hold, down, options, mirror, size } (id)}
       {@const layout = settings.overlayWidgets?.[id]}
       <!-- Chat mode opens the chat box even when the widget is hidden. -->
       {#if layout && (layout.on || (mode === 'layout' && !flow) || (mode === 'chat' && id === 'chat'))}
-        <Widget {id} {label} {layout} {mode} {flow} {update} {busy} {hold} {down} {options} {mirror}>
+        <Widget {id} {label} {layout} {mode} {flow} {update} {busy} {hold} {down} {options} {mirror} {size}>
           <Component {background} {mode} {layout} />
         </Widget>
       {/if}

@@ -146,6 +146,10 @@
       <HotkeyInput value={settings.hotkeys[key]} onchange={(value) => setHotkey(key, value)} />
     </div>
   {/each}
+  <label>
+    <input type="checkbox" checked={settings.autoTarget} onchange={(event) => setSettings({ autoTarget: event.currentTarget.checked })} />
+    Call my targets by themselves <Hint text="Your wing's target painter (picked in ORG VIEW), without one commanders and up. While your ship is in SCM or stealth mode and the game is in front, StarWing looks at the game's window once a second and calls the target you have boxed once it stays the same. Pictures stay in memory, only the name leaves your PC. &quot;Call out target&quot; takes the call back, or calls the one you have boxed if it's another. CIG's terms for tools like this one don't say whether reading the screen is fine. On Linux pilots' names need Tesseract installed (the tesseract package with its English data); ships' IDs are read without it. DISPLAYS has a tile for this: AUTO TARGET." />
+  </label>
 {/snippet}
 
 {#snippet appSlide()}
@@ -231,7 +235,7 @@
 <div class="slides">
   {@render slide('overlay', view.wayland ? 'COMPANION' : 'OVERLAY', overlaySlide, undefined, view.wayland ? '' : 'The overlay covers the whole monitor, shows only while the game is in front, and lets clicks through.')}
   {#if settings.showOverlay}{@render slide('widgets', 'WIDGETS', widgetsSlide)}{/if}
-  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Call out target" (Windows, wing commanders and up) reads the name under the target you have boxed off your screen, only when you press it, and shows it to your wing; pressed with no target boxed it takes the call back. "Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
+  {#if !view.wayland}{@render slide('keys', 'HOTKEYS', keysSlide, 'var(--amber)', '"Call out target" (your wing\'s target painter, without one commanders and up) reads the name under the target you have boxed off your screen, only when you press it, and shows it to your wing; pressed with no target boxed it takes the call back. "Use the overlay" lets you click its widgets, Esc hands the game back its focus. Hotkeys work while the game has focus, and the game sees the press too, so pick combinations it doesn\'t use. On Windows a button or hat of a stick, throttle, button box or gamepad works too, also with keys like Shift held. Leave one empty to turn it off. Each frequency can have its own talk key: see RADIO.')}{/if}
   {@render slide('app', 'APP', appSlide)}
   {@render slide('game', 'GAME', gameSlide, 'var(--cyan)')}
   {@render slide('account', 'ACCOUNT', accountSlide, 'var(--green)')}

@@ -19,8 +19,10 @@
   import Tag from './Tag.svelte';
   import { app, remote, call, nameOf, recall, keep } from '../lib/store.svelte.js';
   import { logIn } from '../lib/fx.js';
+  import { calm } from '../lib/calm.svelte.js';
   import { clock } from '../lib/clock.svelte.js';
   import { calling, opened, pieces, suggest } from '../lib/links.js';
+  import { isCall } from '../lib/target.js';
   import { callable, ownName } from '../lib/mentions.svelte.js';
   import { openLink } from '../lib/missions.svelte.js';
   import { goal, marking } from '../lib/goal.svelte.js';
@@ -32,11 +34,10 @@
    * `wing` is `commsSource(view)`: the wing link, or the local stand-in (`local`) when nothing
    * relays chat, where lines and "/c" still work but only you see them.
    * `fade` (the passive overlay) only shows lines from the last FADE_MS; `input` adds the box;
-   * `focus` changes (the chat hotkey) put the cursor in it. `up`: the box sits at the bottom and
-   * lines grow upward (widget low on screen); otherwise the box is on top and lines grow down.
-   * `fill`: as tall as its place, the box fixed at the bottom and the lines scrolling above it.
+   * `focus` changes (the chat hotkey) put the cursor in it.
+   * As big as its place: the box fixed at the bottom, the lines scrolling above it.
    */
-  let { wing, input = false, fade = false, background, focus = 0, max = 12, hint = null, up = true, fill = false } = $props();
+  let { wing, input = false, fade = false, background, focus = 0, hint = null } = $props();
 
   const FADE_MS = 15_000;
 
@@ -55,10 +56,7 @@
 
   // Shared clock (lib/clock.svelte.js): lines fade on the same second as everything else.
   let now = $derived(fade ? clock.now + (wing?.clockOffset ?? 0) : 0);
-  let lines = $derived.by(() => {
-    const recent = (wing?.chat ?? []).filter((line) => !fade || now - line.at < FADE_MS).slice(-max);
-    return up ? recent : recent.toReversed();
-  });
+  let lines = $derived((wing?.chat ?? []).filter((line) => !isCall(line) && (!fade || now - line.at < FADE_MS)));
 
   $effect(() => {
     if (focus && box) box.focus();
@@ -179,8 +177,8 @@
       complete();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      // Low on screen the list stacks upward, so "up" moves to the next one.
-      const step = (event.key === 'ArrowUp') === up ? 1 : -1;
+      // The list stacks upward, so "up" moves to the next one.
+      const step = event.key === 'ArrowUp' ? 1 : -1;
       picked = (picked + step + suggestions.length) % suggestions.length;
     }
   }
@@ -190,7 +188,7 @@
 
 {#snippet field()}
   {#if input}
-    <div class="field" class:up>
+    <div class="field">
       <div class="input">
         {#if wing?.local}
           <span class="channel local" title="Nothing relays chat right now: only you see these">LOCAL</span>
@@ -224,18 +222,12 @@
 {/snippet}
 
 {#if lines.length || input}
-  <div class="chat" class:fill>
+  <div class="chat">
     <Panel accent={wing?.local ? 'var(--grey)' : 'var(--cyan)'} {background}>
-      <div class="title">
-        <Tag text="COMMS" color="var(--cyan)" size={13} />
-        <span class="line"></span>
-        {#if wing?.local}<Tag text="LOCAL ONLY" color="var(--grey)" size={11} />{/if}
-      </div>
-      {#if !up}{@render field()}{/if}
       <div class="lines"><div>
       {#each lines as line (line.at + line.memberId + line.text)}
         {@const [tag, color] = CHANNELS[line.channel] ?? wingOf(line.wingId)}
-        <div class="entry" class:fading={fade} in:logIn>
+        <div class="entry" class:fading={fade && !calm()} in:logIn>
           <!-- Server time, put on this PC's clock like the event feed. -->
           <span class="stamp">{hhmm(line.at - (wing?.clockOffset ?? 0))}</span>
           <Tag text={tag} {color} size={10} />
@@ -244,21 +236,16 @@
         </div>
       {/each}
       </div></div>
-      {#if up}{@render field()}{/if}
+      {@render field()}
     </Panel>
   </div>
 {/if}
 
 <style>
   .chat {
-    min-width: 300px;
-    max-width: 520px;
-  }
-  .fill {
-    max-width: none;
     height: 100%;
   }
-  .fill > :global(.panel) {
+  .chat > :global(.panel) {
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -266,23 +253,12 @@
     margin: 0;
   }
   /* Reversed, a list scrolls from its end: the newest line stays in view, also while it grows, unless you scrolled up. */
-  .fill .lines {
+  .lines {
     display: flex;
     flex-direction: column-reverse;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-  }
-  .title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 3px;
-  }
-  .line {
-    flex: 1;
-    height: 1px;
-    background: rgba(0, 230, 255, 0.35);
   }
   .entry {
     display: flex;
@@ -330,13 +306,9 @@
   button.link:hover {
     text-decoration: underline;
   }
-  /* The box, its suggestions and hints; low on screen they stack upward, toward the lines. */
+  /* The box, its suggestions and hints stack upward, toward the lines. */
   .field {
     display: flex;
-    flex-direction: column;
-    margin: 0 0 4px;
-  }
-  .field.up {
     flex-direction: column-reverse;
     margin: 4px 0 0;
   }
@@ -361,12 +333,9 @@
   }
   .suggestions {
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     margin: 3px 0;
     border-inline-start: 2px solid var(--amber);
-  }
-  .field.up .suggestions {
-    flex-direction: column-reverse;
   }
   .suggestion {
     display: flex;

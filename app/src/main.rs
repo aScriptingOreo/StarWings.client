@@ -139,6 +139,8 @@ fn main() {
             });
             std::thread::spawn(move || ticker(handle));
             let handle = app.handle().clone();
+            let for_targets = handle.clone();
+            std::thread::spawn(move || auto_target(&for_targets));
             std::thread::spawn(move || seek_game(&handle));
             Ok(())
         })
@@ -467,6 +469,26 @@ fn ticker(app: AppHandle) {
             last = view;
         }
         follow_game(&app);
+    }
+}
+
+/// Calls your targets by themselves, for who switched that on (`Core::auto_calls`).
+fn auto_target(app: &AppHandle) {
+    let mut reader = None;
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let wanted = app
+            .state::<Shared>()
+            .lock()
+            .expect("core lock")
+            .auto_calls();
+        if !wanted {
+            continue;
+        }
+        reader = reader.or_else(|| callout::Reader::new().ok());
+        if let Ok(callout::Seen::Name(name)) = callout::glance(reader.as_ref()) {
+            with_core(app, |core| core.auto_target(name));
+        }
     }
 }
 
@@ -885,9 +907,9 @@ fn run_hotkey(app: &AppHandle, which: Hotkey, down: bool) {
                 let may = state.lock().expect("core lock").may_call();
                 match may.and_then(|()| callout::look()) {
                     Ok(callout::Seen::Name(name)) => {
-                        with_core(&app, |core| core.call_target(Some(name)))
+                        with_core(&app, |core| core.press_target(Some(name)))
                     }
-                    Ok(callout::Seen::Nothing) => with_core(&app, |core| core.call_target(None)),
+                    Ok(callout::Seen::Nothing) => with_core(&app, |core| core.press_target(None)),
                     Ok(callout::Seen::Unread) => with_core(&app, |core| {
                         core.say_spot("Can't read the target's name: press again".into())
                     }),

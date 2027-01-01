@@ -60,6 +60,8 @@ pub struct Settings {
     pub overlay_hide_others: bool,
     /// Take the position the game copies for `/showlocation` (`spot.rs`). Off until the player asks for it.
     pub exact_spot: bool,
+    /// Call the boxed target to the wing by itself while in a combat mode (`callout::Auto`). Off until the player asks for it.
+    pub auto_target: bool,
     /// Shards the player wants to hear about when they land on one again (`reached`).
     pub flagged_servers: BTreeSet<String>,
     /// Game.log path; empty means find it.
@@ -105,6 +107,9 @@ pub struct WidgetLayout {
     /// default (`updates` in ui/src/overlay/widgets.js), so older settings files keep their behavior.
     #[serde(default, rename = "onUpdate", skip_serializing_if = "Option::is_none")]
     pub on_update: Option<bool>,
+    /// Width and height in px before `scale`, for a widget the player can stretch. Unset = its own (`size` in widgets.js).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
 }
 
 /// Global shortcuts, as accelerator strings ("Ctrl+Shift+Space"). Empty turns one off.
@@ -220,6 +225,7 @@ impl Default for Settings {
             overlay_detailed: false,
             overlay_hide_others: false,
             exact_spot: false,
+            auto_target: false,
             flagged_servers: BTreeSet::new(),
             game_log: String::new(),
             ui_zoom: 1.,
@@ -263,12 +269,16 @@ impl Settings {
                     y,
                     scale: 1.,
                     on_update: None,
+                    size: None,
                 });
         }
         for widget in self.overlay_widgets.values_mut() {
             widget.x = widget.x.clamp(0., 1.);
             widget.y = widget.y.clamp(0., 1.);
             widget.scale = widget.scale.clamp(WIDGET_SCALE.0, WIDGET_SCALE.1);
+            widget.size = widget
+                .size
+                .map(|size| size.map(|side| side.clamp(60., 4000.)));
         }
         self.visor_curve = self.visor_curve.clamp(0., 0.4);
         self.hud_background_transparency = self.hud_background_transparency.clamp(0., 1.);
@@ -318,6 +328,9 @@ struct Live {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
 }
 
+/// What a target call says to take the last one back.
+const CLEAR: &str = "clear";
+
 pub struct Core {
     runtime: Runtime,
     pub settings: Settings,
@@ -330,6 +343,7 @@ pub struct Core {
     /// Chat and chrono while no comms link is up: they work, only you see them.
     solo_chrono: Option<Chrono>,
     solo_chat: std::collections::VecDeque<ChatLine>,
+    auto: crate::callout::Auto,
     api: Option<Api>,
     session: Option<Session>,
     pairing: Option<(String, Url)>,
@@ -475,6 +489,7 @@ impl Core {
             chat_focus: 0,
             solo_chrono: None,
             solo_chat: std::collections::VecDeque::new(),
+            auto: crate::callout::Auto::default(),
             api: None,
             session: None,
             pairing: None,
@@ -962,17 +977,15 @@ impl Core {
                 self.solo_chrono = Some(chrono.apply(&action, ms, wall_ms(), &me));
             }
             Command::Chat { text, .. } => {
-                if self.solo_chat.len() == 50 {
-                    self.solo_chat.pop_front();
-                }
-                self.solo_chat.push_back(ChatLine {
+                let line = ChatLine {
                     channel: "local".into(),
                     member_id: me,
                     name: Some("YOU".into()),
                     wing_id: None,
                     text: text.trim().chars().take(200).collect(),
                     at: wall_ms(),
-                });
+                };
+                live::keep_line(&mut self.solo_chat, line);
             }
             Command::ReadyCall | Command::ReadyAnswer { .. } => {}
         }
@@ -1018,10 +1031,13 @@ impl Core {
         });
     }
 
-    /// Whether you may call targets: your wing's commander and up, or anybody while only they see it.
+    /// Whether you may call targets: your wing's painter, without one its commander and up, or anybody while only they see it.
     pub fn may_call(&self) -> Result<(), &'static str> {
         match self.active_org().filter(|_| self.comms_linked()) {
             Some(org) if org.wing_id.is_none() => Err("You need a wing to call targets"),
+            Some(_) if self.painter().is_some() => (self.painter() == self.own_member_id())
+                .then_some(())
+                .ok_or("Your wing has a target painter: only they call targets"),
             Some(org) if org.role == Role::Member => {
                 Err("Only wing commanders and up call targets")
             }
@@ -1029,29 +1045,80 @@ impl Core {
         }
     }
 
-    /// Calls a target to your wing, or takes the last call back (`None`). A chat line, so older apps show it as one
-    /// (`calledTarget` in ui/src/lib/target.js reads it).
-    pub fn call_target(&mut self, name: Option<String>) {
-        const CALL: &str = "Target: ";
-        const CLEAR: &str = "clear";
-        if name.is_none() {
-            let own = self.active_org().and_then(|org| org.wing_id.as_deref());
-            let called = |line: &ChatLine| {
-                let ours = line.channel == "local" || line.wing_id.as_deref() == own;
-                let name = line.text.strip_prefix(CALL).filter(|_| ours)?;
-                Some(name != CLEAR)
+    /// Your wing's target painter.
+    fn painter(&self) -> Option<String> {
+        let own = self.active_org()?.wing_id.as_deref()?;
+        let view = self.live.as_ref()?.view.borrow();
+        view.painter(own).map(Into::into)
+    }
+
+    /// The target your wing is called on.
+    fn called(&self) -> Option<String> {
+        /// As in ui/src/lib/target.js.
+        const LASTS: f64 = 300_000.;
+        let own = self.active_org().and_then(|org| org.wing_id.as_deref());
+        let painter = self.painter();
+        let last = |chat: &std::collections::VecDeque<ChatLine>, now: f64| {
+            let ours = |line: &&ChatLine| {
+                line.channel == "local"
+                    || line.wing_id.as_deref() == own
+                        && painter.as_ref().is_none_or(|one| *one == line.member_id)
             };
-            let running = match self.live.as_ref().filter(|_| self.comms_linked()) {
-                Some(live) => live.view.borrow().chat.iter().rev().find_map(called),
-                None => self.solo_chat.iter().rev().find_map(called),
-            };
-            if running != Some(true) {
-                return self.say_spot("No target boxed".into());
+            let mut calls = chat.iter().rev().filter(ours);
+            let (name, at) = calls.find_map(|line| Some((line.target()?, line.at)))?;
+            (name != CLEAR && now - at < LASTS).then(|| name.to_owned())
+        };
+        match self.live.as_ref().filter(|_| self.comms_linked()) {
+            Some(live) => {
+                let view = live.view.borrow();
+                last(&view.chat, wall_ms() + view.clock_offset_ms)
             }
+            None => last(&self.solo_chat, wall_ms()),
         }
+    }
+
+    /// The callout key with this target boxed, or none: calls it to your wing, or takes the last call back. While
+    /// targets are called by themselves, the key takes back the one already called.
+    pub fn press_target(&mut self, name: Option<String>) {
+        let called = self.called();
+        if let Some(name) = &name {
+            self.auto.deal(name);
+        } else if called.is_none() {
+            return self.say_spot("No target boxed".into());
+        }
+        let called_already = |name: &String| {
+            called
+                .as_ref()
+                .is_some_and(|called| crate::callout::same(called, name))
+        };
+        let back = self.settings.auto_target && name.as_ref().is_some_and(called_already);
+        self.call_target(name.filter(|_| !back));
+    }
+
+    /// Whether to look for your target unasked: you want it, may call, and fly in a combat mode.
+    pub fn auto_calls(&self) -> bool {
+        let fights = |hud: &game::HudTelemetry| {
+            matches!(hud, game::HudTelemetry::Ship(ship)
+                if matches!(ship.mode, Some("SCM" | "Stealth")) && !ship.landed)
+        };
+        self.settings.auto_target
+            && self.signed_in()
+            && self.sharing()
+            && self.may_call().is_ok()
+            && game_hud(&self.game).as_ref().is_some_and(fights)
+    }
+
+    /// What a look unasked saw.
+    pub fn auto_target(&mut self, name: String) {
+        if self.auto_calls() && self.auto.calls(&name, std::time::Instant::now()) {
+            self.call_target(Some(name));
+        }
+    }
+
+    fn call_target(&mut self, name: Option<String>) {
         self.command(Command::Chat {
             channel: "wing".into(),
-            text: format!("{CALL}{}", name.as_deref().unwrap_or(CLEAR)),
+            text: format!("{}{}", live::TARGET, name.as_deref().unwrap_or(CLEAR)),
         });
     }
 

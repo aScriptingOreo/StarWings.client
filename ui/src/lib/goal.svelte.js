@@ -3,11 +3,11 @@
 import { app, call, logShards, remember, remembered } from './store.svelte.js';
 import { board } from './board.svelte.js';
 import { notes } from './notes.svelte.js';
-import { called, locate, resolve, stand, systemOf } from './map.js';
+import { called, locate, resolve, stand } from './map.js';
 import { plain } from './markup.js';
 import { hotkeyText } from './radio.js';
 import { guide, told } from './route.js';
-import { over } from './spot.js';
+import { over, systemAt } from './spot.js';
 
 const STALE = 600_000; // ms a `/showlocation` in open space, or a mark waiting for one, stays good
 const JUST = 120_000; // one typed just before pressing MARK counts too
@@ -63,7 +63,7 @@ export function whereabouts(map, { hud, presence, spot }) {
   if (hud?.jump) jumped = Date.now();
   const me = stand(map, hud, presence);
   const fresh = spot && spot.at > jumped && Date.now() - spot.at < STALE;
-  const system = fresh && (me?.system ?? resolve(map, presence.placeCode)?.system ?? systemOf(presence.placeCode));
+  const system = fresh && systemAt(map, me ?? resolve(map, presence.placeCode), presence.placeCode, spot.point);
   if (!system || over(map, system, spot.point)) return me;
   return { id: 'you~', kind: 'poi', system, parent: null, pos: spot.point, at: spot.point, text: { name: 'Open space' } };
 }

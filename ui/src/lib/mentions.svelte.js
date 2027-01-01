@@ -7,7 +7,7 @@ import { clock } from './clock.svelte.js';
 import { plain } from './markup.js';
 import { calledTarget, isCall } from './target.js';
 import { commsSource } from './hud.js';
-import { chime, tick, warn } from './radio.svelte.js';
+import { chime, locked, tick, warn } from './radio.svelte.js';
 
 /** Everyone who can be called, you included, those linked first. */
 export function callable(view) {
@@ -41,13 +41,13 @@ export function followChat() {
 }
 
 let called = null;
-/** In App.svelte's `$effect`: a sound for a target somebody else calls. The call itself is the overlay's widget. */
+/** In App.svelte's `$effect`: a tone for a new target, your own too: with `autoTarget` you don't press anything. What it is shows on the overlay's widget. */
 export function followTarget() {
   if (!app.view) return;
   const call = calledTarget(app.view, commsSource(app.view), clock.now);
-  const fresh = call && call.at !== called && call.memberId !== app.view.ownId && clock.now - call.at < QUIET;
+  const fresh = call && call.at !== called && clock.now - call.at < QUIET;
   called = call?.at ?? null;
-  if (fresh && app.view.settings.overlayWidgets?.target?.on) chime();
+  if (fresh && app.view.settings.overlayWidgets?.target?.on) locked();
 }
 
 const look = watcher();

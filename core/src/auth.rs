@@ -83,6 +83,9 @@ pub struct Wing {
     /// `#RRGGBB`, or None for the default accent.
     #[serde(default)]
     pub color: Option<String>,
+    /// Who calls its targets, as a member ID; see `WingView::painter`.
+    #[serde(default)]
+    pub painter: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -154,13 +157,15 @@ pub enum OrgAction {
     CreateWing {
         name: String,
     },
-    /// Rename and/or recolor; `color: Some(None)` resets to the default accent.
+    /// Rename, recolor and/or say who calls the targets; `color: Some(None)` resets to the default accent.
     EditWing {
         wing_id: String,
         #[serde(default)]
         name: Option<String>,
         #[serde(default, deserialize_with = "present")]
         color: Option<Option<String>>,
+        #[serde(default, deserialize_with = "present")]
+        painter: Option<Option<String>>,
     },
     DeleteWing {
         wing_id: String,
@@ -536,6 +541,7 @@ impl Api {
                 wing_id,
                 name,
                 color,
+                painter,
             }) => {
                 let mut body = serde_json::Map::new();
                 if let Some(name) = name {
@@ -543,6 +549,9 @@ impl Api {
                 }
                 if let Some(color) = color {
                     body.insert("color".into(), color.into());
+                }
+                if let Some(painter) = painter {
+                    body.insert("painter".into(), painter.into());
                 }
                 (
                     Method::PUT,
@@ -709,6 +718,14 @@ mod tests {
             edit(json!({ "type": "editWing", "wingId": "w", "name": "Owls" })),
             (Some("Owls".into()), None)
         );
+        assert!(matches!(
+            parse(json!({ "type": "editWing", "wingId": "w", "painter": null })),
+            OrgAction::EditWing {
+                painter: Some(None),
+                color: None,
+                ..
+            }
+        ));
         assert!(matches!(
             parse(json!({ "type": "assign", "discordId": "d", "wingId": null })),
             OrgAction::Assign { wing_id: None, .. }

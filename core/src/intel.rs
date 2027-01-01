@@ -25,6 +25,8 @@ struct Tracker {
     location: Option<String>,
     /// The last place more exact than a star system: where a jump starts.
     near: Option<String>,
+    /// The star system you're in.
+    system: Option<String>,
     jurisdiction: Option<String>,
     armistice: Option<bool>,
     events: VecDeque<LogEvent>,
@@ -121,6 +123,9 @@ impl Tracker {
             .as_ref()
             .is_some_and(|quantum| quantum.state == TRAVELING);
         if let Some(location) = &game.location {
+            if let Some(system) = location.hierarchy.first() {
+                self.system = Some(clip(&system.id, 120));
+            }
             if let Some(place) = location.hierarchy.last() {
                 self.location = Some(clip(&place.id, 120));
                 if location.hierarchy.len() > 1 && !jumping {
@@ -158,6 +163,15 @@ impl Tracker {
                 let arriving = quantum.eta_seconds.is_some_and(|eta| eta <= ARRIVING);
                 self.travel = Some((destination.or(known), arriving));
             } else if let Some((destination, arrived)) = self.travel.take() {
+                let says = game.location.as_ref();
+                if says.is_none_or(|location| location.hierarchy.is_empty()) {
+                    // Not where the jump began, whatever the game leaves out.
+                    self.location.clone_from(&self.system);
+                }
+                if arrived && destination.is_none() {
+                    // At a marker without a name: the next jump doesn't begin where this one did.
+                    self.near = None;
+                }
                 let place = destination
                     .or_else(|| self.location.clone())
                     .filter(|_| arrived);
@@ -165,7 +179,9 @@ impl Tracker {
                     let name = crate::gamelog::place_name(&place);
                     self.event("qt_arrived", format!("Arrived at {name}"));
                     self.location = Some(place);
-                    self.near.clone_from(&self.location);
+                    if self.location != self.system {
+                        self.near.clone_from(&self.location);
+                    }
                 }
             }
         }
@@ -442,5 +458,9 @@ mod tests {
         // Ended early: the next jump is drawn from the last place there was, better than from nowhere.
         assert_eq!(tick(&["Stanton"], 5, None), "Stanton");
         assert_eq!(tick(&["Stanton"], TRAVELING, Some(60.)), "Yela");
+        assert_eq!(tick(&["Stanton"], TRAVELING, Some(2.)), "Yela");
+        // At a mission's marker: that's not Yela any more, neither now nor when the next jump begins.
+        assert_eq!(tick(&[], 5, None), "Stanton");
+        assert_eq!(tick(&["Stanton"], TRAVELING, Some(60.)), "Stanton");
     }
 }

@@ -1,6 +1,6 @@
 // node ui/src/lib/spot.check.js
 import assert from 'node:assert/strict';
-import { better, codeOf, measure, over, recognise } from './spot.js';
+import { better, codeOf, measure, over, recognise, systemAt } from './spot.js';
 import { distance, index, locate } from './map.js';
 
 const HURSTON = { id: 'stanton1', system: 'stanton', kind: 'planet', parent: null, pos: [12_850_457_093, 0, 0], radius: 1e6, text: { name: 'Hurston' } };
@@ -24,6 +24,12 @@ const there = locate(map, codeOf(map, 'stanton', says(POST.pos, now + 5_000_000)
 assert.ok(distance(there.at, POST.at) < 30, distance(there.at, POST.at));
 // Standing elsewhere than at the place the game last named is no measurement.
 assert.equal(measure(HURSTON, TOWN, says(POST.pos, now)), null);
+
+// Which system: by the place you're at, by what its code says, by the body below; coordinates alone don't tell in open space.
+assert.equal(systemAt(map, null, 'StantonSolarSystem', [1, 2, 3]), 'stanton');
+assert.equal(systemAt(map, { system: 'pyro' }, null, TOWN.pos), 'pyro');
+assert.equal(systemAt(map, null, 'ObjectContainer_RestStop', HURSTON.pos), 'stanton');
+assert.equal(systemAt(map, null, null, [1, 2, 3]), null);
 
 // A place the game doesn't name, inside another one: known by its latitude and height.
 {

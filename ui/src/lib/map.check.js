@@ -41,6 +41,7 @@ assert.equal(id('ObjectContainer_RestStop', { jurisdiction: 'Hurston Dynamics' }
 assert.equal(id('ObjectContainer_RestStop', { jurisdiction: 'microTech' }), 'rr_mic_leo');
 assert.equal(id('ObjectContainer_RestStop', { jurisdiction: 'UEE' }), null);
 assert.equal(systemOf('Stanton System'), 'stanton');
+assert.equal(systemOf('StantonSolarSystem'), 'stanton', "telemetry's name for it");
 assert.equal(systemOf('Stanton'), null);
 
 // Nested positions add up: Lorville is on Hurston's surface, Calliope where the game shows it.

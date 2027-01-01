@@ -9,6 +9,7 @@
   import Tabs from '../hud/Tabs.svelte';
   import { arrive, leave, fold, show } from '../lib/move.js';
   import MemberControls from './MemberControls.svelte';
+  import { painterOf } from '../lib/target.js';
   import { app, call, orgAct, remembered, remember } from '../lib/store.svelte.js';
   import { seesOrg, groupContracts, placeText, trouble } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
@@ -117,6 +118,11 @@
   );
 </script>
 
+{#snippet paints(wingId)}
+  {@const painter = painterOf(view, wingId)}
+  {#if painter}<Status label="TARGET PAINTER" value={painter.memberId === view.ownId ? 'YOU' : painter.displayName.toUpperCase()} color="var(--red)" />{/if}
+{/snippet}
+
 <div class="toolbar">
   {#if everyone}
     {#each totals as [label, value] (label)}<span class="total"><b class:green={value && label !== 'PILOTS'}>{value}</b><span class="label">{label}</span></span>{/each}
@@ -150,6 +156,7 @@
       <Status label="WING" value="AWAITING ASSIGNMENT" color="var(--amber)" />
       <p>An admin or wing commander will assign you. Your wing shows up here on its own.</p>
     {:else if ownWing.length}
+      {@render paints(view.activeOrg.wingId)}
       <WingBody people={ownWing} />
       <Contracts people={ownWing} />
     {:else}
@@ -173,6 +180,7 @@
           {@const id = group.wing.id}
           <Section title={group.title} accent={accent(group)} open={filtering || !collapsed[id]} ontoggle={() => (fold(), (collapsed[id] = !collapsed[id]))}>
             {#snippet stats()}{@render groupStats(group)}{/snippet}
+            {@render paints(id)}
             {#if everyone}
               <WingRoster wing={group.wing} people={group.people} {details} {opened} {cards} onopen={open} all={filtering} />
             {:else}

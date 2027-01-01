@@ -2,6 +2,7 @@
 import RadioTile from './RadioTile.svelte';
 import RockTile from './RockTile.svelte';
 import ShipTile from './ShipTile.svelte';
+import TargetTile from './TargetTile.svelte';
 import StarMap from './StarMap.svelte';
 import Org from './Org.svelte';
 import Me from './Me.svelte';
@@ -15,6 +16,7 @@ export const PANELS = [
   { id: 'rock', label: 'ROCK BREAKER', component: RockTile },
   { id: 'ship', label: 'SHIP AND JUMP', component: ShipTile },
   { id: 'radio', label: 'RADIO', component: RadioTile },
+  { id: 'autotarget', label: 'AUTO TARGET', component: TargetTile },
   { id: 'page_map', label: 'STAR MAP', component: StarMap },
   { id: 'page_me', label: 'ME', component: Me, org: true },
   { id: 'page_org', label: 'ORG VIEW', component: Org, org: true },

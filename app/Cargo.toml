@@ -32,6 +32,9 @@ url.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_StationsAndDesktops", "Win32_Security"] }
 
+[target.'cfg(not(windows))'.dependencies]
+x11rb = "0.13" # what arboard uses: pictures of the game's window, for `callout`
+
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.4" # what arboard uses: the clipboard as it is, any format
 webview2-com = "0.39" # Tauri's own, for `mic::name_speakers`

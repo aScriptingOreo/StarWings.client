@@ -69,8 +69,8 @@ export function resolve(map, code, { jurisdiction, system } = {}) {
   return found.length === 1 ? found[0] : null;
 }
 
-/** `"Stanton System"` (a route plotted from deep space): the system, when that's all the log says. */
-export const systemOf = (code) => /^(stanton|pyro|nyx) system$/i.exec(code ?? '')?.[1].toLowerCase() ?? null;
+/** `"StantonSolarSystem"` (telemetry), `"Stanton System"` (a route plotted from deep space): the system, when that's all the game says. */
+export const systemOf = (code) => /^(stanton|pyro|nyx) ?(?:solar)?system$/i.exec(code ?? '')?.[1].toLowerCase() ?? null;
 
 /**
  * View of `point` for a camera `{ target, yaw, pitch, scale }` (px per metre at the target's depth):

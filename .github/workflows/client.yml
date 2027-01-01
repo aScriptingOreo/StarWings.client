@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update
           # Tauri (WebKitGTK, tray) plus the egui window's OpenGL, Wayland and XKB.
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libgl1-mesa-dev libwayland-dev libxkbcommon-dev libasound2-dev pkg-config
+            libgl1-mesa-dev libwayland-dev libxkbcommon-dev libasound2-dev pkg-config xvfb
       - name: Select Rust toolchain
         run: rustup toolchain install 1.94.0 --profile minimal && rustup default 1.94.0
       - uses: actions/setup-node@v5
@@ -45,6 +45,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: cargo test --workspace --locked
+      - name: Read a target off a window on a real X server
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo test -p starwing --locked real_window -- --ignored
       - name: Build the Tauri app
         shell: bash
         env:

@@ -19,13 +19,15 @@
    * `mirror: false` for a widget that sees to it itself.
    * `down`: a list. Its top edge stays put and it grows downward, wherever it stands (y is the top edge's, not a share
    * of the room left); only at the bottom of the screen it has to give way.
+   * `size`: it fills a box of its own size, stretched in layout mode by the corner nearest the middle of the screen.
    */
-  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, down = false, options = null, mirror = true, children } = $props();
+  let { id, label, layout, mode, flow = false, update = null, busy = null, hold = 0, down = false, options = null, mirror = true, size = null, children } = $props();
 
   let box = $state();
   let dragged = $state(null);
   let x = $derived(dragged?.x ?? layout.x);
   let y = $derived(dragged?.y ?? layout.y);
+  let sides = $derived(size && (dragged?.size ?? layout.size ?? size));
   let mirrored = $derived(mirror && !flow && layout.x > 0.5);
   let editing = $derived(mode === 'layout' && !flow);
   let onUpdate = $derived(Boolean(update) && updatesOnly(layout, id));
@@ -76,6 +78,37 @@
     addEventListener('pointerup', stop);
   }
 
+  // The corner follows the pointer, the one across from it stays put.
+  function stretch(event) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const [px, py] = [event.clientX, event.clientY];
+    const from = box.getBoundingClientRect();
+    const [wide, high] = sides;
+    const [leftward, upward] = [layout.x >= 0.5, layout.y >= 0.5];
+    const least = [240, 110];
+    /** One axis: the new side, and the share of the room left that keeps the far edge where it is. */
+    const axis = (moved, back, start, length, side, room, smallest) => {
+      const most = back ? start + length : room - start;
+      const grown = Math.min(most, Math.max(smallest * layout.scale, length + (back ? -moved : moved)));
+      const begins = back ? start + length - grown : start;
+      return [Math.round(side + (grown - length) / layout.scale), room - grown < 1 ? 0.5 : Math.min(1, Math.max(0, begins / (room - grown)))];
+    };
+    const move = (moved) => {
+      const [width, x] = axis(moved.clientX - px, leftward, from.left, from.width, wide, innerWidth, least[0]);
+      const [height, y] = axis(moved.clientY - py, upward, from.top, from.height, high, innerHeight, least[1]);
+      dragged = { x, y, size: [width, height] };
+    };
+    const stop = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', stop);
+      if (dragged) save(dragged);
+      dragged = null;
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', stop);
+  }
+
   function menu(event) {
     if (!editing) return;
     const across = { x: 0.5 };
@@ -88,6 +121,7 @@
       { text: 'SHOWS' },
       { text: layout.on ? 'HIDE' : 'SHOW', run: () => save({ on: !layout.on }) },
       ...(update ? [{ text: onUpdate ? 'ALWAYS' : 'ONLY ON UPDATE', run: () => save({ onUpdate: !onUpdate }) }] : []),
+      ...(size && layout.size ? [{ text: 'USUAL SIZE', run: () => save({ size: undefined }) }] : []),
       ...(options?.(app.view.settings) ?? []).map(([text, patch]) => ({ text, run: () => setSettings(patch) })),
     ]);
   }
@@ -132,7 +166,10 @@
       </div>
     {/if}
     <!-- Being laid out, its own buttons and fields rest: a press on them drags. -->
-    <div class:mirrored inert={editing} style:zoom={layout.scale * sharp} in:shown|global={{ key: id }}>{@render children()}</div>
+    <div class:mirrored inert={editing} style:zoom={layout.scale * sharp} style:width={sides && `${sides[0]}px`} style:height={sides && `${sides[1]}px`} in:shown|global={{ key: id }}>{@render children()}</div>
+    {#if editing && size}
+      <button class="corner" class:left={layout.x >= 0.5} class:up={layout.y >= 0.5} style:zoom={sharp} onpointerdown={stretch} title="Drag to resize" aria-label="Resize"></button>
+    {/if}
   </div>
 </div>
 
@@ -221,6 +258,37 @@
   .handle.below {
     bottom: auto;
     top: calc(100% + 4px);
+  }
+  /* Two sides of the corner, thick enough to see and grab. */
+  .corner,
+  .corner:hover:not(:disabled),
+  .corner:active:not(:disabled) {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: solid var(--amber);
+    border-width: 0 5px 5px 0;
+    background: transparent;
+    cursor: nwse-resize;
+  }
+  .corner.left {
+    right: auto;
+    left: -4px;
+    border-width: 0 0 5px 5px;
+    cursor: nesw-resize;
+  }
+  .corner.up {
+    bottom: auto;
+    top: -4px;
+    border-width: 5px 5px 0 0;
+    cursor: nesw-resize;
+  }
+  .corner.left.up {
+    border-width: 5px 0 0 5px;
+    cursor: nwse-resize;
   }
   .grip {
     flex: 1;

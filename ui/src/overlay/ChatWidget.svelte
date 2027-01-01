@@ -8,9 +8,9 @@
   /**
    * Recent chat fades on the passive overlay. Interactive and chat mode (the chat hotkey) show
    * history and the input; chat mode puts the cursor in it, and Esc or the hotkey closes it.
-   * Low on screen the box sits at the bottom and lines grow upward; high up, the other way.
+   * It fills the box the player gave it (`size` in widgets.js): the newest line at the bottom, whatever comes.
    */
-  let { background, mode, layout } = $props();
+  let { background, mode } = $props();
   let view = $derived(app.view);
   let source = $derived(commsSource(view));
   let typing = $derived(mode === 'interactive' || mode === 'chat');
@@ -18,9 +18,9 @@
 </script>
 
 {#if mode === 'layout'}
-  <Notice text="CHAT LINES SHOW HERE FOR 15 S" color="var(--grey)" {background} />
+  <Notice text="CHAT LINES SHOW HERE FOR 15 S · DRAG THE CORNER TO RESIZE" color="var(--grey)" {background} />
 {:else}
-  <Chat wing={source} {background} fade={!typing} input={typing} up={(layout?.y ?? 1) >= 0.5}
+  <Chat wing={source} {background} fade={!typing} input={typing}
     focus={mode === 'chat' ? view.chatFocus || 1 : 0}
     hint={mode === 'chat' ? `ENTER SENDS · TAB COMPLETES · ESC OR ${key} CLOSES` : null} />
 {/if}

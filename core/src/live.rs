@@ -270,6 +270,33 @@ pub struct ChatLine {
     pub at: f64,
 }
 
+impl ChatLine {
+    /// The target this line calls to a wing, `Some("clear")` when it takes the last one back. Chat lines, so older apps
+    /// show them as text (`calledTarget` in ui/src/lib/target.js reads them too).
+    pub fn target(&self) -> Option<&str> {
+        self.text
+            .strip_prefix(TARGET)
+            .filter(|_| self.channel != "org")
+    }
+}
+
+pub const TARGET: &str = "Target: ";
+
+/// Adds a line, dropping the oldest. Of each pilot's target calls only the newest stays: they aren't shown as chat, and
+/// would push out what is.
+pub fn keep_line(chat: &mut VecDeque<ChatLine>, line: ChatLine) {
+    if line.target().is_some() {
+        chat.retain(|old| {
+            old.target().is_none()
+                || (&old.member_id, &old.wing_id) != (&line.member_id, &line.wing_id)
+        });
+    }
+    if chat.len() == MAX_CHAT {
+        chat.pop_front();
+    }
+    chat.push_back(line);
+}
+
 /// An open ready check: who called it, until when (server ms), and the answers so far.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -364,6 +391,18 @@ pub struct WingView {
 }
 
 impl WingView {
+    /// Who calls this wing's targets, if anybody was picked for it: counts while they are in the wing and linked.
+    pub fn painter(&self, wing: &str) -> Option<&str> {
+        let picked = self.wings.iter().find(|one| one.id == wing)?;
+        let picked = picked.painter.as_deref()?;
+        self.members
+            .iter()
+            .any(|one| {
+                one.member_id == picked && one.connected && one.wing_id.as_deref() == Some(wing)
+            })
+            .then_some(picked)
+    }
+
     fn record(&mut self, entry: FeedEntry) {
         // Crew aboard one ship all log its destruction.
         let key = &entry.event.key;
@@ -1166,12 +1205,7 @@ fn receive(
         ServerMessage::Chrono { wing_id, chrono } => {
             view.chronos.insert(wing_id, chrono);
         }
-        ServerMessage::Chat(line) => {
-            if view.chat.len() == MAX_CHAT {
-                view.chat.pop_front();
-            }
-            view.chat.push_back(line);
-        }
+        ServerMessage::Chat(line) => keep_line(&mut view.chat, line),
         ServerMessage::Ready { wing_id, check } => {
             view.ready.insert(wing_id, check);
         }
@@ -1663,6 +1697,14 @@ mod tests {
         }
         assert_eq!(view.chat.len(), MAX_CHAT);
         assert_eq!(view.chat.front().unwrap().text, "line 1");
+        // Target calls take one place in it, however many there are.
+        for target in 0..9 {
+            let chat = json!({ "v": 1, "type": "chat", "channel": "wing", "memberId": "lead",
+                "name": null, "wingId": "blue", "text": format!("Target: {target}"), "at": 1. });
+            receive(text(chat), &mut view, &mut report).unwrap();
+        }
+        assert_eq!(view.chat.front().unwrap().text, "line 2");
+        assert_eq!(view.chat.back().unwrap().target(), Some("8"));
         let check =
             json!({ "id": "c1", "by": "lead", "deadline": 5., "answers": { "lead": true } });
         receive(

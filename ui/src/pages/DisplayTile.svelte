@@ -89,7 +89,7 @@
         {#if bare}<span class="name">NO SHIP</span>{:else if tile.widget === 'shield'}<Shield {ship} />{:else}<Lamps lamps={ship.annunciators} />{/if}
       {:else if panel?.org && !app.view.activeOrg}<span class="name">{panel.label}: PICK AN ORG FIRST</span>
       {:else if panel}<div class="panel" class:tab={tile.widget.startsWith('page_')}><panel.component /></div>
-      {:else if fills}<Chat wing={commsSource(app.view)} input max={50} fill />
+      {:else if fills}<Chat wing={commsSource(app.view)} input />
       {:else if widget}
         <widget.component background="transparent" mode={editing ? 'layout' : 'interactive'} layout={{ x: 0, y: 1 }} />
       {/if}

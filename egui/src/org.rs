@@ -161,6 +161,7 @@ fn manage_wing(ui: &mut Ui, wing: &crate::auth::Wing, drafts: &mut Drafts) -> Op
                         wing_id: wing.id.clone(),
                         name: Some(name.to_owned()),
                         color: None,
+                        painter: None,
                     });
                 }
             });
@@ -186,6 +187,7 @@ fn manage_wing(ui: &mut Ui, wing: &crate::auth::Wing, drafts: &mut Drafts) -> Op
                             wing_id: wing.id.clone(),
                             name: None,
                             color: Some(Some(hex.to_owned())),
+                            painter: None,
                         });
                     }
                 }
@@ -194,6 +196,7 @@ fn manage_wing(ui: &mut Ui, wing: &crate::auth::Wing, drafts: &mut Drafts) -> Op
                         wing_id: wing.id.clone(),
                         name: None,
                         color: Some(None),
+                        painter: None,
                     });
                 }
             });

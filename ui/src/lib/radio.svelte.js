@@ -392,6 +392,13 @@ export function chime() {
 /** Anyone else's line in chat: one soft note. */
 export const tick = () => beep(660, 660, 0.05);
 
+/** A new target for your wing: two short notes and a high one. */
+export function locked() {
+  beep(1175, 1175, 0.12, 0, 'triangle');
+  beep(1175, 1175, 0.12, 0.09, 'triangle');
+  beep(1760, 1760, 0.16, 0.2, 'triangle');
+}
+
 let until = 0; // when the last warning ends, on the audio clock
 /** A warning about your body (`HEARD` in lib/alerts.js): two notes, one warning after the other; for `air` a siren, at once. */
 export function warn(key) {

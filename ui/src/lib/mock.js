@@ -116,7 +116,8 @@ export function mock() {
     org: {
       you: { discordId: 'd-me', role: 'admin', wingId: 'w1' },
       wings: [
-        { id: 'w1', name: 'Lancers', color: '#B45CFF' },
+        // `?painter` or `?painter=me`: who calls the wing's targets.
+        { id: 'w1', name: 'Lancers', color: '#B45CFF', painter: new URLSearchParams(location.search).has('painter') ? new URLSearchParams(location.search).get('painter') || 'kestrel' : null },
         { id: 'w2', name: 'Night Owls', color: null },
       ],
       members: [
@@ -208,6 +209,7 @@ export function mock() {
       overlayDetailed: new URLSearchParams(location.search).has('detailed'),
       overlayHideOthers: new URLSearchParams(location.search).has('hide'),
       exactSpot: false,
+      autoTarget: new URLSearchParams(location.search).has('autotarget'),
       gameLog: '',
       uiZoom: 1,
       intelOpen: true,

@@ -3,6 +3,7 @@
 // day started isn't in them, so that is measured: a `/showlocation` at a named place, whose spot the map knows, or at one
 // known by its latitude and height, which don't turn (the game never names Nyx I's settlements).
 // Checked by `node ui/src/lib/spot.check.js`.
+import { systemIn } from './hud.js';
 import { GAS, bodyOf, groundCode, spaceCode } from './map.js';
 
 // Hours per turn, by body. ponytail: belongs in the map files (server/data/starmap.py) at the next pack build.
@@ -30,6 +31,13 @@ const spun = ([x, y, z], angle) => {
 export function over(map, system, point) {
   const far = (place) => Math.hypot(...point.map((value, axis) => value - place.at[axis])) / place.radius;
   return map.places.filter((place) => place.system === system && place.radius && place.kind !== 'star' && far(place) < NEAR).sort((a, b) => far(a) - far(b))[0] ?? null;
+}
+
+/** The system a `/showlocation` was made in: the one the place you were last at is in, or else the only one with a body right there. Null when neither says. */
+export function systemAt(map, named, code, point) {
+  const known = named?.system ?? systemIn(code)?.toLowerCase();
+  const near = known ? [] : [...new Set(map.places.map((place) => place.system))].filter((system) => over(map, system, point));
+  return known ?? (near.length === 1 ? near[0] : null);
 }
 
 /**

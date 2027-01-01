@@ -14,6 +14,7 @@ import RadioWidget from './RadioWidget.svelte';
 import CompassWidget from './CompassWidget.svelte';
 import TargetWidget from './TargetWidget.svelte';
 import { chronoRuns, commsSource } from '../lib/hud.js';
+import { isCall } from '../lib/target.js';
 
 export const WIDGET_SCALE = [0.6, 1.6];
 
@@ -25,6 +26,7 @@ const roster = (view) =>
 const last = (list) => JSON.stringify(list?.at(-1) ?? null);
 
 // `down`: a list that grows downward from a fixed top edge. `options(settings)`: its own lines in the layout mode's menu, `[text, settings to change]`.
+// `size`: `[width, height]` to begin with, for a widget that fills a box the player stretches by its corner, instead of growing with its content.
 // Right of the screen's middle Widget.svelte mirrors what a widget shows, except where `mirror` is false: the wing list does it itself, the compass and the target call are the same both ways.
 export const WIDGETS = [
   { id: 'wing', label: 'WING', component: WingWidget, down: true, mirror: false, update: roster, hold: 15_000, updates: false,
@@ -35,7 +37,7 @@ export const WIDGETS = [
   { id: 'feed', label: 'INTEL FEED', component: FeedWidget, update: (view) => last(view.wing?.feed?.map(({ event }) => event)), hold: 60_000, updates: true },
   { id: 'hostiles', label: 'HOSTILES', component: HostilesWidget, update: (view) => last(view.wing?.feed?.filter((e) => e.event.who)), hold: 30_000, updates: false },
   { id: 'chrono', label: 'CHRONO', component: ChronoWidget, update: (view) => JSON.stringify(commsSource(view).chronos), busy: (view, now) => chronoRuns(commsSource(view), now), hold: 15_000, updates: false },
-  { id: 'chat', label: 'CHAT', component: ChatWidget, update: (view) => last(commsSource(view).chat), hold: 20_000, updates: false },
+  { id: 'chat', label: 'CHAT', component: ChatWidget, update: (view) => last(commsSource(view).chat.filter((line) => !isCall(line))), hold: 20_000, updates: false, size: [420, 210] },
   { id: 'ready', label: 'READY CHECK', component: ReadyWidget },
   { id: 'alerts', label: 'ALERTS', component: AlertsWidget },
   { id: 'materials', label: 'MATERIALS', component: MaterialsWidget },

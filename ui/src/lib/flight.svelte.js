@@ -1,4 +1,5 @@
 // FIRST FLIGHT (pages/FirstFlight.svelte): what a new player has already done. Kept in localStorage.
+import { isCall } from './target.js';
 import { chatLines } from './mentions.svelte.js';
 import { app, remember, remembered } from './store.svelte.js';
 
@@ -14,5 +15,5 @@ export function followFlight(tab) {
   const view = app.view;
   if (tab === 'org' || tab === 'map') did(tab);
   if (view?.overlayMode === 'interactive') did('overlay');
-  if (view?.wing?.chat?.length > chatLines(view).length) did('chat');
+  if (view?.wing?.chat?.some((line) => line.memberId === view.ownId && !isCall(line))) did('chat');
 }

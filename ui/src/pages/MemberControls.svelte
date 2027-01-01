@@ -1,7 +1,7 @@
 <script>
   import Tag from '../hud/Tag.svelte';
-  import { orgAct } from '../lib/store.svelte.js';
-  import { ROLE_COLORS, ROLE_LABELS } from '../lib/hud.js';
+  import { app, orgAct } from '../lib/store.svelte.js';
+  import { ROLE_COLORS, ROLE_LABELS, seesOrg } from '../lib/hud.js';
 
   /** Role badge plus the wing controls the viewer is allowed to use on `member`. */
   let { details, member } = $props();
@@ -12,6 +12,9 @@
   let commander = $derived(
     you.role === 'commander' && member.role !== 'admin' && member.discordId !== you.discordId,
   );
+  let wing = $derived(details.wings.find((one) => one.id === member.wingId));
+  let paints = $derived(wing?.painter === member.memberId);
+  let picks = $derived(wing && (seesOrg(you.role) || (you.role === 'commander' && you.wingId === wing.id)));
 </script>
 
 <div class="controls">
@@ -26,6 +29,10 @@
   {:else if commander && member.wingId && member.wingId === you.wingId}
     <button onclick={() => assign(null)}>REMOVE FROM WING</button>
   {/if}
+  {#if picks}
+    <button class:on={paints} aria-pressed={paints} title="Their targets are the wing's: only they call them then, by key or by themselves"
+      onclick={() => orgAct({ type: 'editWing', wingId: wing.id, painter: paints ? null : member.memberId })}>TARGET PAINTER</button>
+  {/if}
 </div>
 
 <style>
@@ -35,6 +42,11 @@
     align-items: center;
     gap: 6px;
     margin-top: 2px;
+  }
+  .on,
+  .on:hover:not(:disabled) {
+    background: var(--orange);
+    color: #000;
   }
   .controls:empty {
     display: none;
