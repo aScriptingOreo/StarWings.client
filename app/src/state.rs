@@ -22,7 +22,7 @@ pub const UI_ZOOM: (f64, f64) = (0.5, 2.0);
 pub const WIDGET_SCALE: (f64, f64) = (0.6, 1.6);
 /// Overlay widgets and where they start: (id, on, x, y). x/y run 0–1 across the monitor
 /// (0 = flush left/top, 1 = flush right/bottom), so a layout survives a resolution change.
-const WIDGETS: [(&str, bool, f64, f64); 13] = [
+const WIDGETS: [(&str, bool, f64, f64); 14] = [
     ("wing", true, 0.02, 0.04),
     ("feed", true, 0.02, 0.6),
     ("hostiles", false, 0.98, 0.04),
@@ -31,6 +31,7 @@ const WIDGETS: [(&str, bool, f64, f64); 13] = [
     ("ready", true, 0.5, 0.3),
     ("alerts", true, 0.5, 0.72),
     ("materials", false, 0.98, 0.5),
+    ("gilly", false, 0.98, 0.4),
     ("timers", false, 0.98, 0.98),
     ("notes", false, 0.98, 0.25),
     ("radio", true, 0.98, 0.75),
@@ -1625,6 +1626,8 @@ struct FeedView {
     member_id: String,
     /// Who else reported the same news.
     also: Vec<String>,
+    /// Their events' keys: same-titled contracts ending close together are one line.
+    keys: Vec<String>,
     event: LogEvent,
 }
 
@@ -1665,6 +1668,7 @@ impl From<&WingView> for WingState {
                         .iter()
                         .map(|(member, _)| member.clone())
                         .collect(),
+                    keys: entry.also.iter().map(|(_, key)| key.clone()).collect(),
                     event: entry.event.clone(),
                 })
                 .collect(),

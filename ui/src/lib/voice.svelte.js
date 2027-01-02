@@ -11,7 +11,7 @@ import { speak } from './say.js';
 import { called } from './map.js';
 import { plain } from './markup.js';
 import { jump } from './missions.svelte.js';
-import { app, call, gameActions, gameFrame, inTauri, mapFile, pressAction } from './store.svelte.js';
+import { app, call, gameActions, gameFrame, inTauri, liveFile, mapFile, pressAction } from './store.svelte.js';
 
 let busy = false;
 
@@ -23,11 +23,21 @@ async function say(text, reply = false) {
   if (!(await speak(text))) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { volume: Math.min(1, app.view.settings.voiceVolume ?? 1) }));
 }
 
+// The server's other ways to say things (server/data/aliases.json), asked for ahead so a press never waits for it.
+let [aliases, asked] = [null, 0];
+function readAliases() {
+  if (Date.now() - asked < 3_600_000) return;
+  asked = Date.now();
+  // None yet (signed out, offline): again at the next press.
+  liveFile('aliases').then((file) => (file ? (aliases = file) : (asked = 0)), () => (asked = 0));
+}
+
 async function known() {
+  readAliases();
   const map = groundMap(app.view.dataVersion);
   const places = [...(map?.byId.values() ?? [])].filter(jumps).map((place) => [place.id, plain(called(map, place.id) ?? '')]);
   const [actions, binds] = await Promise.all([gameActions().catch(() => []), mapFile('keybinds').catch(() => null)]);
-  return { actions, names: menuNames(binds), places, off: new Set(app.view.settings.voiceOff) };
+  return { actions, names: menuNames(binds), places, aliases, off: new Set(app.view.settings.voiceOff) };
 }
 
 async function run(command) {
@@ -48,8 +58,10 @@ async function heard() {
   busy = true;
   try {
     const all = phrases(await known());
-    const sentence = await invoke('recognize', { phrases: [...all.keys()] });
-    if (sentence && all.has(sentence)) await run(all.get(sentence));
+    const [sentence, sure] = (await invoke('recognize', { phrases: [...all.keys()] })) ?? [];
+    const command = all.get(sentence);
+    // What acts in the game has to be heard clearly: "staggered" once switched the master mode.
+    if (command && command.tool !== 'nothing' && (sure || command.tool !== 'press')) await run(command);
     else say("I didn't catch that");
   } catch (error) {
     say(String(error));
@@ -63,6 +75,7 @@ export function followVoice() {
   if (!inTauri || !app.view) return;
   // Loads the places before the first press.
   groundMap(app.view.dataVersion);
+  readAliases();
   const off = listen('voice', heard);
   return () => off.then((stop) => stop());
 }

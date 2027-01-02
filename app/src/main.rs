@@ -1625,7 +1625,7 @@ async fn save_fleet(app: tauri::AppHandle, text: String) -> Result<String, Strin
 
 /// One sentence out of `phrases`, off the microphone (`voice.rs`).
 #[tauri::command]
-async fn recognize(app: AppHandle, phrases: Vec<String>) -> Result<Option<String>, String> {
+async fn recognize(app: AppHandle, phrases: Vec<String>) -> Result<Option<(String, bool)>, String> {
     let ready = move || with_core(&app, |core| core.say_spot("Listening".into()));
     tauri::async_runtime::spawn_blocking(move || voice::recognize(phrases, ready))
         .await

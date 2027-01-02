@@ -2,19 +2,19 @@
 //! (ui/src/lib/voice.svelte.js). It listens once, from the hotkey's press until you've said something.
 //! Not `Windows.Media.SpeechRecognition`: that took 20 s to load a thousand sentences.
 
-/// The sentence heard, or `None` when nothing was said that it's sure enough of. Blocks for up to 8 s; `ready`
+/// The sentence heard and whether it's sure of it, or `None` when it has no idea. Blocks for up to 8 s; `ready`
 /// runs once the microphone listens. The same sentences as last time are still loaded, so that's at once.
 #[cfg(windows)]
 pub fn recognize(
     phrases: Vec<String>,
     ready: impl FnOnce() + Send + 'static,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, bool)>, String> {
     use std::sync::{OnceLock, mpsc};
     type Ready = Box<dyn FnOnce() + Send>;
     type Ask = (
         Vec<String>,
         Ready,
-        mpsc::Sender<Result<Option<String>, String>>,
+        mpsc::Sender<Result<Option<(String, bool)>, String>>,
     );
     // One thread for good: what SAPI loaded stays with it.
     static EARS: OnceLock<mpsc::Sender<Ask>> = OnceLock::new();
@@ -55,7 +55,7 @@ pub fn recognize(
 pub fn recognize(
     _phrases: Vec<String>,
     _ready: impl FnOnce() + Send + 'static,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, bool)>, String> {
     Err("Voice commands need Windows".into())
 }
 
@@ -128,7 +128,7 @@ mod sapi {
 
     impl Loaded {
         /// Listens for one sentence. The microphone is only open in here.
-        pub fn hear(&self, ready: impl FnOnce()) -> Result<Option<String>> {
+        pub fn hear(&self, ready: impl FnOnce()) -> Result<Option<(String, bool)>> {
             let rule = |state| {
                 // SAFETY: a null name means every top level rule.
                 unsafe {
@@ -155,7 +155,7 @@ mod sapi {
             }
         }
 
-        fn wait(&self) -> Result<Option<String>> {
+        fn wait(&self) -> Result<Option<(String, bool)>> {
             // SAFETY: what SAPI allocates is freed here.
             unsafe {
                 // A time-out answers with success too: then there's no event to fetch.
@@ -165,15 +165,16 @@ mod sapi {
                     return Ok(None);
                 };
                 let phrase = result.GetPhrase()?;
-                // -1 low, 0 normal, 1 high. A closed list always matches something: low is noise.
-                let sure = (*phrase).Base.Rule.Confidence >= 0;
+                // -1 low, 0 normal, 1 high. A closed list always matches something: low is noise, and normal is often
+                // another word altogether ("no way" as "wait").
+                let confidence = (*phrase).Base.Rule.Confidence;
                 CoTaskMemFree(Some(phrase.cast()));
                 let mut text = PWSTR::null();
                 let all = u32::MAX; // SP_GETWHOLEPHRASE
                 result.GetText(all, all, true, &mut text, None)?;
                 let heard = text.to_string().unwrap_or_default();
                 CoTaskMemFree(Some(text.0.cast_const().cast()));
-                Ok(sure.then_some(heard))
+                Ok((confidence >= 0).then_some((heard, confidence > 0)))
             }
         }
     }
@@ -199,6 +200,6 @@ mod tests {
             .hear(|| {})
             .unwrap();
         println!("{heard:?} in {:?}", start.elapsed());
-        assert_eq!(heard.as_deref(), Some("landing gear down"));
+        assert_eq!(heard, Some(("landing gear down".into(), true)));
     }
 }

@@ -10,6 +10,7 @@ import AlertsWidget from './AlertsWidget.svelte';
 import TimersWidget from './TimersWidget.svelte';
 import NotesWidget from './NotesWidget.svelte';
 import MaterialsWidget from './MaterialsWidget.svelte';
+import GillyWidget from './GillyWidget.svelte';
 import RadioWidget from './RadioWidget.svelte';
 import CompassWidget from './CompassWidget.svelte';
 import TargetWidget from './TargetWidget.svelte';
@@ -41,6 +42,7 @@ export const WIDGETS = [
   { id: 'ready', label: 'READY CHECK', component: ReadyWidget },
   { id: 'alerts', label: 'ALERTS', component: AlertsWidget },
   { id: 'materials', label: 'MATERIALS', component: MaterialsWidget },
+  { id: 'gilly', label: 'GILLY HELPER', component: GillyWidget },
   { id: 'timers', label: 'TIMERS', component: TimersWidget },
   { id: 'notes', label: 'NOTES', component: NotesWidget },
   { id: 'radio', label: 'RADIO', component: RadioWidget },

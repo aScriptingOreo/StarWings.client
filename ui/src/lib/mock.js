@@ -80,6 +80,25 @@ const event = (kind, text, minutes, who = null) => ({
   who,
 });
 
+// `?tab=ops&gilly`: a run under way with you as pilot, `=gunner` with Kestrel; `&gilly=new` before one, `&gilly=done` after, split by parts.
+if (new URLSearchParams(location.search).has('gilly')) {
+  const [start, asked] = [Date.now() - 95 * 60_000, new URLSearchParams(location.search).get('gilly')];
+  const one = (id, title, by, holders, done, pay, crew = ['me', 'kestrel', 'gunner']) => [id, { id, title, by, at: start, held: Object.fromEntries(Object.entries(holders).map(([who, gone]) => [who, { at: start + 60_000, gone: gone && start + gone * 60_000 }])), done: done && start + done * 60_000, failed: false, crew: done ? crew : [], pay }];
+  localStorage.setItem('gilly', JSON.stringify(asked === 'new' ? null : {
+    pilot: asked === 'gunner' ? 'kestrel' : 'me', started: start, stopped: asked === 'done' ? Date.now() : null, last: null, spare: null,
+    crew: { me: { name: 'Vesper', on: true, paid: 125_000, part: 1 }, kestrel: { name: 'Kestrel', on: true, paid: 0, part: asked === 'done' ? 2 : 1 }, gunner: { name: 'Lynx', on: true, paid: asked === 'done' ? 65_625 : 0, part: 1 } },
+    missions: Object.fromEntries([
+      one('g1', 'Combat Gauntlet - Scenario #5', 'me', { me: 3, kestrel: 20 }, 20, 250_000, ['me', 'kestrel']),
+      one('g2', 'Combat Gauntlet - Scenario #6', 'gunner', { gunner: 22, kestrel: 51 }, 51, 262_500),
+      one('g3', 'Combat Gauntlet - Scenario #7', 'me', { me: 50, kestrel: 88 }, 88, null),
+      one('g4', 'Neutralize <EM3>High Value Target</EM3> [BP]*', 'gunner', { gunner: null, kestrel: null }, null, null),
+      one('g5', 'Combat Gauntlet - Scenario #6', 'me', { me: null }, null, null),
+      one('g6', 'Patrol the Aaron Halo', 'gunner', { gunner: 60 }, null, null),
+    ]),
+  }));
+  dispatchEvent(new StorageEvent('storage', { key: 'gilly' })); // lib/gilly.svelte.js has read it by now
+}
+
 if (new URLSearchParams(location.search).has('timers')) {
   localStorage.setItem('hangarMark', JSON.stringify({ opened: Date.now() - 100 * 60_000 }));
   localStorage.setItem('timers', JSON.stringify([{ id: 'r', name: 'Refinery: Quantanium', ends: Date.now() + 5_000_000 }, { id: 'c', name: 'Gladius claim', ends: Date.now() - 100_000 }]));
@@ -198,6 +217,7 @@ export function mock() {
         target: { on: true, x: 0.5, y: 0.2, scale: 1 }, // `#overlay` with `?target` or `?target=<name>`
         alerts: { on: true, x: 0.5, y: 0.72, scale: 1 },
         materials: { on: new URLSearchParams(location.search).has('materials'), x: 0.98, y: 0.5, scale: 1 },
+        gilly: { on: new URLSearchParams(location.search).has('gilly'), x: 0.98, y: 0.4, scale: 1 },
         notes: { on: new URLSearchParams(location.search).has('notes'), x: 0.98, y: 0.25, scale: 1 },
         radio: { on: true, x: 0.98, y: 0.75, scale: 1 },
         timers: { on: new URLSearchParams(location.search).has('timers'), x: 0.98, y: 0.98, scale: 1 },

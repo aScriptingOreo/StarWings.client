@@ -100,6 +100,8 @@ pub struct Tally {
     /// Titles of the contracts completed, in order.
     pub completed: Vec<String>,
     pub failed: u32,
+    /// Every contract that ended: its id, and whether it failed.
+    pub endings: Vec<(String, bool)>,
     pub kills: Vec<String>,
     pub losses: Vec<String>,
     pub downs: u32,
@@ -399,6 +401,7 @@ impl Parser {
             }
             _ => return,
         };
+        tally.endings.push((clip(id, 40), word == "Failed"));
         let key = format!("ended:{id}");
         self.event(line, key, "contract", format!("{word} {title}"), None);
     }
@@ -1201,6 +1204,7 @@ mod tests {
         parser.line("<2026-12-29T00:21:00.000Z> [Notice] <EndMission> Ending mission for player. MissionId[b2] Player[me] PlayerId[1] CompletionType[Complete] Reason[Mission Ended] [Team_MissionFeatures][Missions]");
         parser.line("<2026-12-29T00:21:00.000Z> [Notice] <MissionEnded> Received MissionEnded push message for: mission_id b2 - mission_state MISSION_STATE_COMPLETED [Team_GameServices][Missions]");
         assert_eq!(parser.intel.tally.completed, ["Haul b2"]);
+        assert_eq!(parser.intel.tally.endings, [("b2".to_string(), false)]);
         parser.line("<2026-12-29T00:30:00.000Z> [Notice] <SystemQuit> ");
         assert!(held(&parser).is_empty());
         // After a crash the game announces the ones that lived on.

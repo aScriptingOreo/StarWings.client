@@ -1,17 +1,27 @@
 <script>
+  import Gilly from './Gilly.svelte';
   import OpForm from './OpForm.svelte';
   import OpInfo from './OpInfo.svelte';
   import Section from '../hud/Section.svelte';
+  import Tabs from '../hud/Tabs.svelte';
   import Tag from '../hud/Tag.svelte';
   import { clock } from '../lib/clock.svelte.js';
   import { hhmm } from '../lib/hud.js';
   import { nav } from '../lib/nav.svelte.js';
   import { agenda, ANSWERS, colorOf, countdown, seats, STATES } from '../lib/ops.js';
   import { ops } from '../lib/ops.svelte.js';
-  import { remember, remembered } from '../lib/store.svelte.js';
+  import { show } from '../lib/move.js';
+  import { remember, remembered, remote } from '../lib/store.svelte.js';
 
   // OPS: what the org plans to fly, by day. A click opens the plan: briefing, steps, roles and who comes.
   ops.refresh();
+  // The book of a run is kept on the PC the game runs on.
+  const TABS = [['plan', 'SCHEDULE'], ['gilly', 'GILLY HELPER']];
+  const asked = new URLSearchParams(location.search);
+  let page = $state(remote ? 'plan' : asked.has('gilly') ? 'gilly' : asked.has('op') ? 'plan' : remembered('opsPage', 'plan'));
+  nav('opsPage', () => page, (was) => (show(), (page = was)));
+  let strip = $state(0); // the pinned strip's height: the split pins right under it
+  const turn = (id) => (show(), remember('opsPage', (page = id)));
   let minute = $derived(Math.floor(clock.now / 60_000) * 60_000);
   let list = $derived(agenda(ops.data.ops, minute));
   let picked = $state(new URLSearchParams(location.search).get('op') ?? '');
@@ -46,6 +56,8 @@
   </article>
 {/snippet}
 
+{#if !remote}<div class="pinned subtabs" bind:offsetHeight={strip}><Tabs tabs={TABS} tab={page} size={13} onselect={turn} /></div>{/if}
+{#if page === 'gilly'}<div style:--pin="{strip}px"><Gilly /></div>{:else}
 <div class="bar">
   {#if ops.data.plans}<button class="main" onclick={() => (form = {})}>+ PLAN AN OPERATION</button>
   {:else}<span class="dim">Commanders and up plan operations. Say below whether you come.</span>{/if}
@@ -58,6 +70,7 @@
 {/each}
 {#if list.past.length}
   <Section title="BEHIND US" accent="var(--grey)" open={behind} ontoggle={() => (behind = !behind)}>{#each list.past as op (op.id)}{@render card(op)}{/each}</Section>
+{/if}
 {/if}
 
 {#if open}<OpInfo op={open} onclose={() => (picked = '')} onedit={(op) => ((picked = ''), (form = op))} />{/if}

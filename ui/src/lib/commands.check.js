@@ -1,6 +1,6 @@
 // node ui/src/lib/commands.check.js
 import assert from 'node:assert/strict';
-import { held, phrases, report } from './commands.js';
+import { held, phrases, report, spread } from './commands.js';
 
 const actions = ['v_lights', 'v_toggle_landing_system', 'v_eject', 'v_toggle_mining_laser_fire', 'v_self_destruct', 'v_engineering_assignment_weapons_increase'].map((name) => ({ name }));
 const all = phrases({ actions, places: [['stanton1_lorville', 'Lorville']] });
@@ -10,6 +10,17 @@ assert.equal(all.get('weapons up').want, null);
 assert.equal(all.get('route to lorville').id, 'stanton1_lorville');
 assert.equal(all.get('open map').tab, 'map');
 for (const { action } of all.values()) assert.ok(!/eject|destruct|fire/.test(action ?? ''), action);
+
+// Other ways to say it: only for what can be said anyway, and never in place of a command's own name.
+assert.deepEqual(spread('[please] (open|unlock) the door'), ['open the door', 'unlock the door', 'please open the door', 'please unlock the door']);
+{
+  const aliases = { 'v_lights off': ['kill the lights', 'open map'], v_eject: ['get me out'], 'status report': ['how are we doing'], 'open map': 'no list', nothing: ['staggered', 'open map'] };
+  const more = phrases({ actions, aliases });
+  assert.deepEqual([more.get('kill the lights'), more.get('how are we doing'), more.get('open map').tab], [more.get('lights off'), more.get('status report'), 'map']);
+  assert.equal(more.get('staggered').tool, 'nothing');
+  assert.ok(!more.has('get me out') && !more.has('no list'));
+  assert.ok(!phrases({ actions, aliases, off: new Set(['press.v_lights']) }).has('kill the lights'));
+}
 
 const off = { vehicle: { state: {} } };
 assert.match(held(off, all.get('lights off')), /can't see/);

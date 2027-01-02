@@ -41,6 +41,7 @@
   import { followChat, followTarget, followVitals } from './lib/mentions.svelte.js';
   import { followVoice } from './lib/voice.svelte.js';
   import { followPay } from './lib/pay.svelte.js';
+  import { followGilly, followGillyPay } from './lib/gilly.svelte.js';
   import { followFlight } from './lib/flight.svelte.js';
   import FirstFlight from './pages/FirstFlight.svelte';
   import Radio from './pages/Radio.svelte';
@@ -111,7 +112,7 @@
   $effect(followDays);
   if (!popped) $effect(followPay); // another device counts for itself
   // Once is enough: these act for you, or make a sound, in the main window on the PC StarWing runs on.
-  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followTarget, followVitals, followOps, followVoice]) $effect(follow);
+  if (!remote && !popped) for (const follow of [followLog, followSpot, followMarks, shareGoal, followWings, followRadio, shareRadio, followChat, followTarget, followVitals, followOps, followVoice, followGilly, followGillyPay]) $effect(follow);
   // The radio and the settings are about the PC StarWing runs on: other devices don't get them.
   const here = ([id]) => !remote || (id !== 'radio' && id !== 'settings');
   // Right-click on a tab: a window of its own, for another screen. Not the radio (its audio runs in the main window) or the settings.
