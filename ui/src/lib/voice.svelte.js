@@ -2,7 +2,7 @@
 // it on this PC (app/src/voice.rs), out of the sentences we give it; the answer is spoken and shown on the overlay.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { held, phrases, report } from './commands.js';
+import { held, phrases, report, verdict } from './commands.js';
 import { menuNames } from './displays.js';
 import { answerRally, goal } from './goal.svelte.js';
 import { groundMap } from './ground.svelte.js';
@@ -14,6 +14,8 @@ import { jump } from './missions.svelte.js';
 import { app, call, gameActions, gameFrame, inTauri, liveFile, mapFile, pressAction } from './store.svelte.js';
 
 let busy = false;
+let last = null; // the command heard, but not clearly: `{ command, at }`
+const PATIENCE = 6000; // ms after the press in which someone else's talk or a noise doesn't end the listening
 
 /** `reply`: only says what was done, which can be switched off; the overlay still shows it. */
 async function say(text, reply = false) {
@@ -58,11 +60,17 @@ async function heard() {
   busy = true;
   try {
     const all = phrases(await known());
-    const [sentence, sure] = (await invoke('recognize', { phrases: [...all.keys()] })) ?? [];
-    const command = all.get(sentence);
-    // What acts in the game has to be heard clearly: "staggered" once switched the master mode.
-    if (command && command.tool !== 'nothing' && (sure || command.tool !== 'press')) await run(command);
-    else say("I didn't catch that");
+    const list = [...all.keys()];
+    const until = Date.now() + PATIENCE;
+    let command, what;
+    do {
+      const [sentence, sure] = (await invoke('recognize', { phrases: list })) ?? [];
+      command = all.get(sentence);
+      what = verdict(command, sure, last, Date.now());
+    } while (what === 'none' && Date.now() < until);
+    last = what === 'again' ? { command, at: Date.now() } : null;
+    if (what === 'run') await run(command);
+    else say(what === 'again' ? `${command.name}? Say it again` : "I didn't catch that");
   } catch (error) {
     say(String(error));
   } finally {

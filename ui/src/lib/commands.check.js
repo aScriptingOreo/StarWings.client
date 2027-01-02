@@ -1,6 +1,6 @@
 // node ui/src/lib/commands.check.js
 import assert from 'node:assert/strict';
-import { held, phrases, report, spread } from './commands.js';
+import { held, phrases, report, spread, verdict } from './commands.js';
 
 const actions = ['v_lights', 'v_toggle_landing_system', 'v_eject', 'v_toggle_mining_laser_fire', 'v_self_destruct', 'v_engineering_assignment_weapons_increase'].map((name) => ({ name }));
 const all = phrases({ actions, places: [['stanton1_lorville', 'Lorville']] });
@@ -30,4 +30,11 @@ assert.match(held(open, { action: 'v_toggle_all_doors', name: 'doors', want: tru
 assert.equal(held(open, { action: 'v_toggle_all_doors', name: 'doors', want: false }), null);
 assert.equal(report(null, 'status'), 'No data from the game');
 assert.equal(report({ type: 'Ship', hull: 87.4, annunciators: [['HIT', 2]] }, 'damage'), 'Hull 87 percent, no warnings');
+
+// Not heard clearly: only the same command again runs it, and soon.
+const [lights, dark] = [all.get('lights'), all.get('lights off')];
+assert.deepEqual([verdict(lights, true, null, 0), verdict(lights, false, null, 0)], ['run', 'again']);
+assert.deepEqual([9000, 20_000].map((now) => verdict(lights, false, { command: lights, at: 0 }, now)), ['run', 'again']);
+assert.equal(verdict(dark, false, { command: lights, at: 0 }, 9000), 'again');
+assert.deepEqual([verdict(undefined, false, null, 0), verdict({ tool: 'nothing' }, true, null, 0), verdict({ tool: 'tab' }, false, null, 0)], ['none', 'none', 'run']);
 console.log('commands ok');

@@ -1,10 +1,17 @@
+<script module>
+  // The crew of the next run, before it starts: id -> `{ name, on }`. Kept while other tabs are open.
+  let draft = $state({});
+  let picked = $state(null);
+</script>
+
 <script>
   import Rich from '../hud/Rich.svelte';
+  import Search from '../hud/Search.svelte';
   import Section from '../hud/Section.svelte';
   import Sure from '../hud/Sure.svelte';
   import Tag from '../hud/Tag.svelte';
   import { clock } from '../lib/clock.svelte.js';
-  import { divided, even, flying, spareCopies, split, stateOf, turns, weight } from '../lib/gilly.js';
+  import { FEE, divided, even, flying, spareCopies, split, stateOf, turns, weight } from '../lib/gilly.js';
   import { gilly } from '../lib/gilly.svelte.js';
   import { spent } from '../lib/recap.js';
   import { app } from '../lib/store.svelte.js';
@@ -16,19 +23,34 @@
 
   let run = $derived(gilly.run);
   let view = $derived(app.view);
-  // Your own wing, also when you see the whole org; whoever has left it since stays in the run.
+  // Your own wing, also when you see the whole org: only its apps say what they hold.
   let wing = $derived((view.wing?.members ?? []).filter((one) => view.activeOrg?.wingId && one.wingId === view.activeOrg.wingId));
-  let people = $derived([...wing.map((one) => [one.memberId, one.displayName]), ...Object.entries(run?.crew ?? {}).filter(([id]) => !wing.some((one) => one.memberId === id)).map(([id, { name }]) => [id, name])]);
   let online = $derived(new Set(wing.filter((one) => one.connected).map((one) => one.memberId)));
 
-  // Before the start: everyone linked is in, and you fly until someone else is picked.
-  let changed = $state({});
-  let picked = $state(null);
-  let pilot = $derived(run?.pilot ?? picked ?? view.ownId);
-  const on = (id) => id === pilot || (run ? (run.crew[id]?.on ?? false) : (changed[id] ?? online.has(id)));
-  const flip = (id, name) => (run ? gilly.toggle(id, name) : (changed[id] = !on(id)));
-  const lead = (id, name) => (run ? gilly.fly(id, name) : (picked = id));
-  const begin = () => gilly.start(pilot, Object.fromEntries(people.filter(([id]) => on(id))));
+  // Nobody is in until added by name; the first one in flies until someone else is picked.
+  let crew = $derived(run?.crew ?? draft);
+  let people = $derived(Object.entries(crew));
+  let pilot = $derived(run?.pilot ?? (draft[picked] ? picked : Object.keys(draft)[0]));
+  const on = (id) => id === pilot || crew[id].on;
+  const flip = (id) => (run ? gilly.toggle(id) : (draft[id].on = !on(id)));
+  const lead = (id) => (run ? gilly.fly(id) : (picked = id));
+  const remove = (id) => (run ? gilly.remove(id) : delete draft[id]);
+  function begin() {
+    gilly.start(pilot, Object.fromEntries(people.map(([id, { name }]) => [id, { name, on: on(id) }])));
+    draft = {};
+    picked = null;
+  }
+
+  let others = $derived(wing.filter((one) => !crew[one.memberId]).map((one) => ({ id: one.memberId, name: one.displayName, kind: one.connected ? '' : 'OFFLINE' })));
+  let [chosen, query, missed] = $state(['', '', '']);
+  function add() {
+    const one = others.find((other) => other.id === chosen);
+    missed = one ? '' : query.trim();
+    if (!one) return;
+    if (run) gilly.add(one.id, one.name);
+    else draft[one.id] = { name: one.name, on: true };
+    chosen = query = '';
+  }
 
   let now = $derived(Math.floor(clock.now / 1000) * 1000);
   let list = $derived(
@@ -66,10 +88,11 @@
 </script>
 
 {#if run}
-  <div class="pinned"><Section title="SPLIT" accent="var(--amber)" hint="Every mission is split between the pilot and the gunners who were on when it was completed; under each mission it says who gets what of it. Everyone has one part, so it is equal, until the pilot changes the parts: someone with 2 gets twice as much as someone with 1, in every mission of this run. Nothing of this is sent anywhere until the pilot presses SEND TO WING CHAT, which also says how it was split. Tick a gunner off once you've paid them in the game; if more comes in after that, it says how much is still to pay.">
+  <div class="pinned"><Section title="SPLIT" accent="var(--amber)" hint="Every mission is split between the pilot and the gunners who were on when it was completed; under each mission it says who gets what of it. Everyone has one part, so it is equal, until the pilot changes the parts: someone with 2 gets twice as much as someone with 1, in every mission of this run. The game's service fee on sending money comes off first, so everyone ends up with the same for the same parts and the pilot doesn't pay it alone: send exactly the amount shown, the game adds the fee. Nothing of this is sent anywhere until the pilot presses SEND TO WING CHAT, which also says how it was split. COUNT IN ALL gives someone who was added late a share of every mission completed so far. Tick a gunner off once you've paid them in the game; if more comes in after that, it says how much is still to pay.">
     {#snippet stats()}{#if sums.open}<span class="warn">{sums.open} WITHOUT AN AMOUNT · </span>{/if}{even(run) ? 'EQUAL SPLIT' : 'SPLIT BY PARTS'}{/snippet}
     <div class="sums">
       <div><span class="label">TOTAL</span><b class="total">{money(sums.total)}</b></div>
+      <div><span class="label">FEES {FEE * 100}%</span><b>{money(sums.fee)}</b></div>
       <div><span class="label">aUEC / HOUR</span><b>{minutes >= 5 ? money(Math.round((sums.total / minutes) * 60)) : '--'}</b></div>
       <div><span class="label">COMPLETED</span><b>{sums.done}</b></div>
     </div>
@@ -78,6 +101,7 @@
       {@const paid = Number(run.crew[id].paid)}
       <div class="share">
         <b>{name(id)}</b><span class="dim">{id === run.pilot ? 'PILOT' : 'GUNNER'} · {count} {count === 1 ? 'MISSION' : 'MISSIONS'}{flying(run).includes(id) ? ` · ${Math.round(weight(run, id) * 100)}%` : ''}</span>
+        {#if count < sums.done}<button onclick={() => gilly.count(id, true)}>COUNT IN ALL</button>{/if}
         {#if mine}<label class="framed part"><span>PARTS</span><input inputmode="decimal" aria-label="Parts for {name(id)}" value={run.crew[id].part ?? 1} onchange={(event) => weigh(event, id)} /></label>{/if}
         <b class="sum" class:paid={paid > 0 && paid >= sum && id !== run.pilot}>{money(sum)}</b>
         {#if id === run.pilot}<span class="keeps">KEEPS</span>{:else}<label><input type="checkbox" checked={paid > 0 && paid >= sum} disabled={!sum && !paid} onchange={() => gilly.paid(id, paid > 0 && paid >= sum ? 0 : sum)} /> PAID</label>{/if}
@@ -92,15 +116,20 @@
   </Section></div>
 {/if}
 
-<Section title="CREW" hint="Switch on whoever flies along and pick the pilot, who keeps the missions and the money. Gunners fetch contracts, share them, and abandon their own copy once the pilot has it, so their cooldown starts sooner. Everyone needs StarWing running and has to be in your wing. Whoever you switch on later shares only in what is completed from then on.">
+<Section title="CREW" hint="Add everyone who flies along by name and pick the pilot, who keeps the missions and the money. Gunners fetch contracts, share them, and abandon their own copy once the pilot has it, so their cooldown starts sooner. Everyone needs StarWing running and has to be in your wing. Whoever you add or switch on later shares only in what is completed from then on, and whoever you switch off keeps their share of what was completed before. × is for someone added by mistake: it takes them out of the whole run, as if they had never been in it.">
   {#snippet stats()}{#if run}{run.stopped ? 'ENDED' : 'RUNNING'} {spent(minutes)}{/if}{/snippet}
   {#if !wing.length && !run}
     <p class="dim">You need a wing for this: ask an admin to put you in one.</p>
   {:else}
+    <div class="add">
+      <Search items={others} bind:value={chosen} bind:query placeholder="Add someone from your wing" onenter={add} />
+      {#if missed}<span class="warn">Nobody else in your wing is called "{missed}".</span>{/if}
+    </div>
     <div class="crew">
-      {#each people as [id, who] (id)}
-        <label class="seat" class:on={on(id)} class:pilot={id === pilot}><input type="checkbox" checked={on(id)} disabled={id === pilot || Boolean(run?.stopped)} onchange={() => flip(id, who)} /> {who}{#if !online.has(id)}<small>OFFLINE</small>{/if}
-          <button type="button" aria-label="{who} flies" aria-pressed={id === pilot} disabled={Boolean(run?.stopped)} onclick={() => lead(id, who)}>{id === pilot ? 'PILOT' : on(id) ? 'GUNNER' : 'OUT'}</button>
+      {#each people as [id, { name: who, paid }] (id)}
+        <label class="seat" class:on={on(id)} class:pilot={id === pilot}><input type="checkbox" checked={on(id)} disabled={id === pilot || Boolean(run?.stopped)} onchange={() => flip(id)} /> {who}{#if !online.has(id)}<small>OFFLINE</small>{/if}
+          <button type="button" aria-label="{who} flies" aria-pressed={id === pilot} disabled={Boolean(run?.stopped)} onclick={() => lead(id)}>{id === pilot ? 'PILOT' : on(id) ? 'GUNNER' : 'OUT'}</button>
+          {#if !run || id !== pilot}<Sure onsure={() => remove(id)} ask={paid > 0 ? `PAID ${money(paid)}, REMOVE?` : 'REMOVE?'} label="Remove {who}" title="Added by mistake: take {who} out of the whole run">×</Sure>{/if}
         </label>
       {/each}
     </div>
@@ -132,7 +161,12 @@
         <span class="by">by {name(mission.by)}</span>
         {#if kind === 'done'}
           <label class="framed pay"><span>aUEC</span><input inputmode="numeric" placeholder="AMOUNT" aria-label="Paid for {mission.title}" value={mission.pay == null ? '' : money(mission.pay)} onchange={(event) => typed(event, mission.id)} /></label>
-          {#if mission.pay != null}<span class="each">{divided(run, mission).map(([id, sum]) => `${name(id)} ${money(Math.floor(sum + 1e-6))}`).join(' · ')}</span>{/if}
+          {@const sharing = new Map(divided(run, mission))}
+          <div class="each">
+            {#each Object.entries(run.crew) as [id, { name: who }] (id)}
+              <label title="Whether {who} shares in this mission"><input type="checkbox" checked={sharing.has(id)} disabled={sharing.size === 1 && sharing.has(id)} onchange={() => gilly.count(id, !sharing.has(id), [mission.id])} /> {who}{#if sharing.has(id) && mission.pay != null}<b>{money(Math.floor(sharing.get(id) + 1e-6))}</b>{/if}</label>
+            {/each}
+          </div>
         {:else if spare.length}<span class="next">{spare.map(name).join(', ')}: ABANDON YOURS</span>
         {:else if kind === 'gunner' && !run.stopped}<span class="next">SHARE WITH {name(run.pilot)}</span>{/if}
       </div>
@@ -159,9 +193,9 @@
     color: var(--grey);
   }
   /* The plate's right end, slanted like a Hint's in app.css: who flies. */
-  .seat button,
-  .seat button:hover:not(:disabled),
-  .seat button:active:not(:disabled) {
+  .seat :global(button),
+  .seat :global(button:hover:not(:disabled)),
+  .seat :global(button:active:not(:disabled)) {
     align-self: stretch;
     position: relative;
     isolation: isolate;
@@ -172,7 +206,7 @@
     color: var(--amber);
     font-size: 13px;
   }
-  .seat button::before {
+  .seat :global(button)::before {
     content: '';
     position: absolute;
     inset: 1px 1px 1px 0;
@@ -181,17 +215,29 @@
     background: rgba(255, 153, 0, 0.14);
     transform: skewX(-23.6deg);
   }
-  .seat:not(.on) button {
+  .seat :global(button[aria-label^='Remove']),
+  .seat :global(button.asking) {
+    min-width: 0;
+  }
+  .seat :global(button.asking),
+  .seat :global(button.asking:hover:not(:disabled)) {
+    color: #000;
+  }
+  .seat :global(button.asking)::before,
+  .seat :global(button.asking:hover:not(:disabled))::before {
+    background: var(--red);
+  }
+  .seat:not(.on) :global(button) {
     color: var(--grey);
   }
   .seat.pilot button,
-  .seat button:hover:not(:disabled),
-  .seat button:focus-visible {
+  .seat :global(button:hover:not(:disabled)),
+  .seat :global(button:focus-visible) {
     color: #000;
   }
   .seat.pilot button::before,
-  .seat button:hover:not(:disabled)::before,
-  .seat button:focus-visible::before {
+  .seat :global(button:hover:not(:disabled))::before,
+  .seat :global(button:focus-visible)::before {
     background: var(--orange);
   }
   .row {
@@ -237,7 +283,24 @@
     width: 44px;
     text-align: right;
   }
-  .each,
+  .each {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    flex-basis: 100%;
+  }
+  .each b {
+    margin-left: 8px;
+    color: var(--amber);
+  }
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    margin-bottom: 4px;
+    font-size: 14px;
+  }
   .rest {
     flex-basis: 100%;
     color: var(--amber);

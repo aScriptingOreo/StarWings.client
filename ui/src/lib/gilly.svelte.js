@@ -1,7 +1,7 @@
 // The run GILLY HELPER keeps book of (lib/gilly.js), on this device. The pilot's balance is only looked at on their own
 // PC and only while a run is on; what leaves it is what the pilot sends to the wing's chat (`share`).
 import { untrack } from 'svelte';
-import { begun, earned, resumed, seen, told } from './gilly.js';
+import { begun, counted, earned, resumed, seen, told, without } from './gilly.js';
 import { app, call, gameFrame, remember, remembered } from './store.svelte.js';
 
 const KEY = 'gilly';
@@ -16,14 +16,24 @@ export const gilly = {
   get run() {
     return run;
   },
-  start: (pilot, names) => keep(begun(pilot, names, Date.now())),
+  /** `crew`: id -> `{ name, on }`. */
+  start(pilot, crew) {
+    const next = begun(pilot, Object.fromEntries(Object.entries(crew).map(([id, { name }]) => [id, name])), Date.now());
+    for (const id in crew) next.crew[id].on = crew[id].on;
+    keep(next);
+  },
   stop: () => change({ stopped: Date.now() }),
   resume: () => keep(resumed(run, Date.now())),
   forget: () => keep(null),
   /** In or out of the run from now on; what was completed before stays as it was. */
-  toggle: (id, name) => member(id, { name, on: !run.crew[id]?.on, paid: run.crew[id]?.paid ?? 0, part: run.crew[id]?.part ?? 1 }),
+  toggle: (id) => member(id, { on: !run.crew[id].on }),
+  add: (id, name) => member(id, { paid: 0, part: 1, ...run.crew[id], name, on: true }),
+  /** Added by mistake: out of everything, also what was completed before. */
+  remove: (id) => keep(without(run, id)),
+  /** In or out of completed missions, all of them without `ids`. */
+  count: (id, on, ids) => keep(counted(run, id, on, ids)),
   /** Another pilot: their balance is another one. */
-  fly: (pilot, name) => change({ pilot, last: null, spare: null, crew: { ...run.crew, [pilot]: { paid: 0, part: 1, ...run.crew[pilot], name, on: true } } }),
+  fly: (pilot) => change({ pilot, last: null, spare: null, crew: { ...run.crew, [pilot]: { ...run.crew[pilot], on: true } } }),
   /** What they were handed so far. */
   paid: (id, sum) => member(id, { paid: sum }),
   part: (id, part) => member(id, { part }),

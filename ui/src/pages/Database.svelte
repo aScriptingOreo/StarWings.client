@@ -4,6 +4,7 @@
   import Vehicles from './Vehicles.svelte';
   import Blueprints from './Blueprints.svelte';
   import Crafting from './Crafting.svelte';
+  import CargoFit from './CargoFit.svelte';
   import Patch from './Patch.svelte';
   import Tabs from '../hud/Tabs.svelte';
   import { jump } from '../lib/missions.svelte.js';
@@ -17,6 +18,7 @@
     ['blueprints', 'BLUEPRINTS'],
     ['crafting', 'CRAFTING'],
     ['vehicles', 'VEHICLES'],
+    ['cargofit', 'CARGO FIT'],
   ];
   // What the last patch changed; no tab until the server has two builds to compare.
   let changes = $state.raw(null);
@@ -42,7 +44,7 @@
 
 <div style:--pin="{strip}px">
   <div class="subtabs pinned" bind:offsetHeight={strip}><Tabs tabs={pages} tab={page} size={13} onselect={(id) => (show(), (page = id))} /></div>
-  {#if page === 'missions'}<Missions />{:else if page === 'blueprints'}<Blueprints />{:else if page === 'crafting'}<Crafting />{:else if page === 'vehicles'}<Vehicles />{:else if page === 'patch' && changes}<Patch {changes} />{:else}<Finder />{/if}
+  {#if page === 'missions'}<Missions />{:else if page === 'blueprints'}<Blueprints />{:else if page === 'crafting'}<Crafting />{:else if page === 'vehicles'}<Vehicles />{:else if page === 'cargofit'}<CargoFit />{:else if page === 'patch' && changes}<Patch {changes} />{:else}<Finder />{/if}
 </div>
 
 <style>

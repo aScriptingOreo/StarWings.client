@@ -19,14 +19,17 @@ jobs:
   desktop:
     strategy:
       matrix:
+        # Side by side on machines of their own; the release waits for all of them.
+        task: [test, build]
         # Tags build both; a manual run can pick one.
-        include: >-
+        target: >-
           ${{ fromJSON(
             inputs.platform == 'linux-x64' && '[{"runner":"ubuntu-22.04","platform":"linux-x64"}]' ||
             inputs.platform == 'windows-x64' && '[{"runner":"windows-2022","platform":"windows-x64"}]' ||
             '[{"runner":"windows-2022","platform":"windows-x64"},{"runner":"ubuntu-22.04","platform":"linux-x64"}]'
           ) }}
-    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.task }} ${{ matrix.target.platform }}
+    runs-on: ${{ matrix.target.runner }}
     steps:
       - uses: actions/checkout@v6
       - name: Install Linux build packages
@@ -43,12 +46,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: cargo test --workspace --locked
+      - if: matrix.task == 'test'
+        run: npm run check
+      - if: matrix.task == 'test'
+        run: cargo test --workspace --locked
       - name: Read a target off a window on a real X server
-        if: runner.os == 'Linux'
+        if: matrix.task == 'test' && runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo test -p starwing --locked real_window -- --ignored
       - name: Build the Tauri app
+        if: matrix.task == 'build'
         shell: bash
         env:
           # Every bundle is signed: with the updater configured, Tauri won't build without the key.
@@ -63,7 +69,7 @@ jobs:
             npx tauri build $args
           fi
       - name: Package Windows
-        if: runner.os == 'Windows'
+        if: matrix.task == 'build' && runner.os == 'Windows'
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -81,7 +87,7 @@ jobs:
           Get-ChildItem dist | ForEach-Object { "$($_.Name): $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY }
           Get-FileHash dist/*
       - name: Package Linux
-        if: runner.os == 'Linux'
+        if: matrix.task == 'build' && runner.os == 'Linux'
         run: |
           mkdir -p dist
           for f in target/release/bundle/appimage/*.AppImage*; do
@@ -90,8 +96,9 @@ jobs:
           echo "Linux x64 AppImage size: $(stat -c %s dist/StarWing-x86_64.AppImage) bytes" >> "$GITHUB_STEP_SUMMARY"
           sha256sum dist/*
       - uses: actions/upload-artifact@v7
+        if: matrix.task == 'build'
         with:
-          name: starwing-${{ matrix.platform }}
+          name: starwing-${{ matrix.target.platform }}
           path: dist/*
           if-no-files-found: error
           # Storage is billed: `cleanup` deletes older ones, this catches runs that never get there.

@@ -8,6 +8,8 @@ import { normal } from './markup.js';
 
 const DROPPED = 20_000; // ms a contract may be gone before it counts as dropped: its ending, or a game that reloads, comes later
 const PAID = 30_000; // ms between a contract's end and its money, either way round
+/** The game's service fee on sending money, paid by the sender on top. */
+export const FEE = 0.006;
 const FULL = 8; // contracts a wingmate's app sends; past that the oldest goes unsaid
 
 export const begun = (pilot, names, now) => ({
@@ -17,6 +19,32 @@ export const begun = (pilot, names, now) => ({
 
 /** Going on after a stop: the break counts neither as time flown nor as money earned. */
 export const resumed = (run, now) => ({ ...run, started: run.started + now - run.stopped, stopped: null, last: null, spare: null });
+
+/** Someone counted in, or out, of completed missions after the fact: `ids`, all of them without. Nobody left in one leaves it to the pilot. */
+export function counted(run, id, on, ids = Object.keys(run.missions)) {
+  const missions = { ...run.missions };
+  for (const key of ids) {
+    const mission = missions[key];
+    if (!mission.done || mission.failed || mission.crew.includes(id) === on) continue;
+    const crew = on ? [...mission.crew, id] : mission.crew.filter((one) => one !== id);
+    missions[key] = { ...mission, crew: crew.length ? crew : [run.pilot] };
+  }
+  return { ...run, missions };
+}
+
+/** The run as if `id` had never been added: out of every split, and what only they held is gone. Not for the pilot. */
+export function without(run, id) {
+  if (id === run.pilot) return run;
+  const { [id]: _, ...crew } = run.crew;
+  const missions = {};
+  for (const [key, mission] of Object.entries(counted(run, id, false).missions)) {
+    const { [id]: own, ...held } = mission.held;
+    const left = Object.entries(held).sort(([, a], [, b]) => a.at - b.at);
+    // One with an amount was paid, whoever held it.
+    if (left.length || mission.pay != null) missions[key] = { ...mission, held, by: mission.by === id ? (left[0]?.[0] ?? run.pilot) : mission.by };
+  }
+  return { ...run, crew, missions };
+}
 
 /** Who is flying: the pilot always, and every gunner switched on. */
 export const flying = (run) => Object.keys(run.crew).filter((id) => id === run.pilot || run.crew[id].on);
@@ -113,14 +141,22 @@ const partOf = (run, id) => run.crew[id].part ?? 1;
 /** Whether everyone has the same part. */
 export const even = (run) => new Set(Object.keys(run.crew).map((id) => partOf(run, id))).size < 2;
 /** What one person gets of each mission from now on, 0 to 1. */
-export const weight = (run, id) => divided(run, { crew: flying(run), pay: 1 }).find(([one]) => one === id)?.[1] ?? 0;
-/** Who gets what of one mission, `[[id, sum]]`: by parts, between whoever flew when it was completed. */
-export function divided(run, { crew, pay }) {
+export const weight = (run, id) => weights(run, flying(run)).find(([one]) => one === id)?.[1] ?? 0;
+function weights(run, crew) {
   const all = crew.reduce((sum, id) => sum + partOf(run, id), 0);
-  return crew.map((id) => [id, (pay ?? 0) * (all ? partOf(run, id) / all : 1 / crew.length)]);
+  return crew.map((id) => [id, all ? partOf(run, id) / all : 1 / crew.length]);
+}
+/**
+ * Who gets what of one mission, `[[id, sum]]`: by parts, between whoever flew when it was completed. The fee for sending the
+ * gunners theirs comes off the top, so the pilot doesn't carry it alone.
+ */
+export function divided(run, { crew, pay }) {
+  const each = weights(run, crew);
+  const cost = each.reduce((sum, [id, weight]) => sum + weight * (id === run.pilot ? 1 : 1 + FEE), 0);
+  return each.map(([id, weight]) => [id, ((pay ?? 0) * weight) / cost]);
 }
 
-/** `{ total, done, open (completed without an amount), shares: [[id, sum, missions]] }` over the whole run. */
+/** `{ total, fee (for sending the shares), done, open (completed without an amount), shares: [[id, sum, missions]] }` over the whole run. */
 export function split(run) {
   const done = Object.values(run.missions).filter((one) => one.done && !one.failed);
   const shares = new Map(Object.keys(run.crew).map((id) => [id, [0, 0]]));
@@ -131,6 +167,7 @@ export function split(run) {
   }
   return {
     total: done.reduce((sum, one) => sum + (one.pay ?? 0), 0),
+    fee: Math.round([...shares].reduce((sum, [id, [one]]) => sum + (id === run.pilot ? 0 : one * FEE), 0)),
     done: done.length,
     open: done.filter((one) => one.pay == null).length,
     shares: [...shares].filter(([id, [, count]]) => count || id === run.pilot || run.crew[id].on).map(([id, [sum, count]]) => [id, Math.floor(sum + 1e-6), count]),
@@ -140,9 +177,9 @@ export function split(run) {
 const MOST = 200; // letters in a chat line
 /** The split as chat lines for the wing, saying how it was made. */
 export function told(run) {
-  const { total, done, shares } = split(run);
+  const { total, fee, done, shares } = split(run);
   const money = (sum) => sum.toLocaleString('en-US');
-  const lines = [`Gilly run: ${done} ${done === 1 ? 'mission' : 'missions'}, ${money(total)} aUEC, ${even(run) ? 'split equally' : 'split by parts'}.`];
+  const lines = [`Gilly run: ${done} ${done === 1 ? 'mission' : 'missions'}, ${money(total)} aUEC, ${even(run) ? 'split equally' : 'split by parts'}${fee ? ` after ${money(fee)} in fees` : ''}.`];
   for (const [id, sum, count] of shares) {
     const why = [!even(run) && `${partOf(run, id)}x`, count < done && `${count} of ${done}`].filter(Boolean).join(', ');
     const part = `${run.crew[id].name.slice(0, 60)} ${money(sum)}${why && ` (${why})`}`;

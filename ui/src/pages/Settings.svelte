@@ -6,6 +6,7 @@
   import Status from '../hud/Status.svelte';
   import HotkeyInput from '../hud/HotkeyInput.svelte';
   import Pilot from './Pilot.svelte';
+  import Credits from './Credits.svelte';
   import { did, flight } from '../lib/flight.svelte.js';
   import { jump } from '../lib/missions.svelte.js';
   import { calm, setCalm } from '../lib/calm.svelte.js';
@@ -35,6 +36,7 @@
   const setLimit = (key, value) => setSettings({ alerts: { ...settings.alerts, [key]: value } });
 
   /** Which slides are open, as in DATABASE > VEHICLES. */
+  let credits = $state(new URLSearchParams(location.search).has('credits')); // `?credits` in previews
   let open = $state({ overlay: true, widgets: true, keys: true, app: true, game: false, account: false, voice: true, ...remembered('settingsSlides', {}) });
   $effect(() => remember('settingsSlides', $state.snapshot(open)));
 
@@ -235,6 +237,8 @@
   {/if}
 {/snippet}
 
+{#if credits}<Credits onclose={() => (credits = false)} />{/if}
+
 {#snippet accountSlide()}
   {#if view.session}
     {#if view.origin}<Status label="SERVER" value={view.origin} />{/if}
@@ -250,6 +254,7 @@
   <Status label="VERSION" value={version ? `StarWing ${version}` : '–'} />
   <div class="row">
     <button onclick={async () => (report = await call('save_report'))}>SAVE PROBLEM REPORT</button>
+    <button onclick={() => (credits = true)}>CREDITS</button>
     <Hint text="A text file in Downloads: version, system, a few settings and any crash notes, without your passphrase, keys or anything about others. Read it, then attach it to your bug report." />
   </div>
   {#if report}<Status label="SAVED TO" value={report} />{/if}

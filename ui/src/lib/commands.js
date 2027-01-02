@@ -93,3 +93,14 @@ export function report(hud, what) {
     : [percent('Health', hud.health), percent('Oxygen', hud.oxygen), percent('Food', hud.hunger), percent('Water', hud.thirst)];
   return said.filter(Boolean).join(', ') || 'No data from the game';
 }
+
+/**
+ * What to do with what was heard: 'run', 'again' (say it once more) or 'none'. What acts in the game has to be heard clearly
+ * ("staggered" once switched the master mode) or twice within 15 s; `last` is the one before: `{ command, at }`.
+ */
+export function verdict(command, sure, last, now) {
+  if (!command || command.tool === 'nothing') return 'none';
+  if (sure || command.tool !== 'press') return 'run';
+  const same = last && now - last.at <= 15_000 && last.command.action === command.action && last.command.want === command.want;
+  return same ? 'run' : 'again';
+}

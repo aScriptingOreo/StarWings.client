@@ -1,6 +1,6 @@
 // node ui/src/lib/gilly.check.js
 import assert from 'node:assert/strict';
-import { begun, divided, earned, even, resumed, seen, spareCopies, split, stateOf, told, turns, weight } from './gilly.js';
+import { FEE, begun, counted, divided, earned, even, resumed, seen, spareCopies, split, stateOf, told, turns, weight, without } from './gilly.js';
 
 const T = Date.UTC(2027, 0, 1);
 const held = (id, title, at = T) => ({ id, title, acceptedAt: new Date(at).toISOString() });
@@ -33,7 +33,12 @@ run = earned(earned(run, 21_000, T + 210_000), 41_001, T + 220_000);
 run = look(run, T + 221_000, [who('p'), who('a'), who('c')], [ended('m1'), ended('m2'), ended('m3')]);
 run = earned(run, 41_001, T + 222_000);
 assert.deepEqual([run.missions.m2.pay, run.missions.m3.pay], [10_001, 10_000], 'two at once: half each, nothing lost');
-assert.deepEqual(split(run), { total: 50_001, done: 3, open: 0, shares: [['p', 16_667, 3], ['a', 16_667, 3], ['b', 10_000, 1], ['c', 6667, 2]] });
+// The fee for sending gunners theirs comes off the top: same for everyone, and it adds up.
+const sums = split(run);
+const due = (pay) => pay / (1 + 2 * (1 + FEE));
+assert.deepEqual(sums.shares, [['p', Math.floor(due(50_001)), 3], ['a', Math.floor(due(50_001)), 3], ['b', Math.floor(due(30_000)), 1], ['c', Math.floor(due(20_001)), 2]]);
+assert.deepEqual([sums.total, sums.fee, sums.done, sums.open], [50_001, 199, 3, 0]);
+assert.ok(Math.abs(sums.shares.reduce((sum, [, one]) => sum + one, sums.fee) - sums.total) <= 4);
 // Money long after any contract is someone else's.
 assert.equal(earned(run, 99_000, T + 400_000).missions, run.missions);
 
@@ -54,14 +59,15 @@ assert.equal(word(full, 'x0', T + 90_000), 'ACCEPTED');
 assert.equal(look({ ...run, stopped: T }, T, []).stopped, T);
 const lines = told({ ...run, crew: Object.fromEntries(Object.entries(run.crew).map(([id, one]) => [id, { ...one, name: one.name.repeat(20) }])) });
 assert.ok(lines.length > 1 && lines.every((line) => line.length <= 200), JSON.stringify(lines));
-assert.equal(told(run)[0], 'Gilly run: 4 missions, 50,001 aUEC, split equally. Pilot 16,667, Ann 16,667, Bo 10,000 (1 of 4), Cy 6,667 (3 of 4)');
+assert.equal(told(run)[0], 'Gilly run: 4 missions, 50,001 aUEC, split equally after 199 in fees. Pilot 16,600, Ann 16,600, Bo 9,960 (1 of 4), Cy 6,640 (3 of 4)');
 
 // Parts: the pilot takes double, in every mission.
 const parts = { ...run, crew: { ...run.crew, p: { ...run.crew.p, part: 2 } } };
 assert.deepEqual([even(run), even(parts), weight(parts, 'p'), weight(parts, 'b')], [true, false, 0.5, 0]);
-assert.deepEqual(divided(parts, run.missions.m1), [['p', 15_000], ['a', 7500], ['b', 7500]]);
-assert.ok(Math.abs(split(parts).shares.reduce((sum, [, one]) => sum + one, 0) - 50_001) <= 4, 'nothing made up, nothing lost but fractions');
-assert.match(told(parts)[0], /split by parts\. Pilot 25,000 \(2x\), Ann 12,500 \(1x\)/);
+const [[, pilots], [, anns]] = divided(parts, run.missions.m1);
+assert.ok(Math.abs(pilots - 2 * anns) < 1e-6 && Math.abs(pilots + 2 * anns * (1 + FEE) - 30_000) < 1e-6);
+assert.ok(Math.abs(split(parts).shares.reduce((sum, [, one]) => sum + one, split(parts).fee) - 50_001) <= 4, 'nothing made up, nothing lost but fractions');
+assert.match(told(parts)[0], /split by parts after 150 in fees\. Pilot 24,925 \(2x\), Ann 12,462 \(1x\)/);
 const none = { ...run, crew: Object.fromEntries(Object.entries(run.crew).map(([id, one]) => [id, { ...one, part: 0 }])) };
 assert.deepEqual(split(none).shares, split(run).shares, 'nobody has a part: equal');
 
@@ -89,4 +95,20 @@ turn = look(turn, T + 2000, crew([held('r1', 'Run')], [], [], [held('r2', 'Run <
 turn = look(turn, T + 3000, crew([held('r1', 'Run')]));
 assert.deepEqual([turns(turn).length, line(turn)], [1, 'bac'], 'titles match without markup');
 assert.equal(line({ ...turn, crew: { ...turn.crew, b: { ...turn.crew.b, on: false } } }), 'ac', 'whoever is out is skipped');
+// Corrected afterwards: Cy, added late, counted in everything; then taken out of one again.
+const all = counted(run, 'c', true);
+assert.deepEqual(['m1', 'm2', 'm3', 'm4', 'm5'].map((id) => all.missions[id].crew.includes('c')), [true, true, true, true, false], 'a failed one pays nobody');
+assert.ok(!counted(all, 'c', false, ['m1']).missions.m1.crew.includes('c') && counted(all, 'c', false, ['m1']).missions.m2.crew.includes('c'));
+// Ann was a mistake: gone from every split, the money goes to the rest, what only she held is gone, the total stays.
+let wrong = look(run, T + 600_000, [who('p'), who('a', held('hers', 'Hers')), who('c')]);
+assert.ok(wrong.missions.hers);
+const right = without(wrong, 'a');
+assert.ok(!right.missions.hers && !JSON.stringify(right.missions).includes('"a"') && right.missions.m1.by === 'p');
+assert.deepEqual([split(right).total, split(right).shares.map(([id]) => id)], [50_001, ['p', 'b', 'c']]);
+assert.ok(Math.abs(split(right).shares.reduce((sum, [, one]) => sum + one, split(right).fee) - 50_001) <= 4);
+assert.equal(look(right, T + 601_000, [who('p'), who('a', held('hers', 'Hers')), who('c')]).missions.hers, undefined, 'and stays out');
+assert.equal(without(wrong, 'p'), wrong, 'never the pilot');
+// The old pilot flew alone, then handed over and was removed: theirs falls to the new one.
+const solo = { ...begun('b', { a: 'Ann', b: 'Bo' }, T), missions: { s: { ...run.missions.m1, held: { a: { at: T, gone: null } }, crew: ['a'] } } };
+assert.deepEqual(without(solo, 'a').missions.s.crew, ['b']);
 console.log('gilly ok');
